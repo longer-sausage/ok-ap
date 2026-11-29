@@ -118,6 +118,16 @@ msgstr ""
 "Start the task on the lock screen to calibrate the color bands and unlock "
 "the chest."
 
+#: src/tasks/onetime/daily_task.py
+msgid "启动 AP 时自动运行一键日常"
+msgstr "Run One-Click Daily at Startup"
+
+#: src/tasks/onetime/daily_task.py
+msgid "需在「基本设置」中开启「程序启动时候自动启动游戏」。游戏窗口就绪后，本次启动自动运行一次。"
+msgstr ""
+"Enable “Auto Start Game When App Starts” in Basic Options. Runs once after "
+"the game window is ready."
+
 msgid "家园每日"
 msgstr "Home Daily"
 
