@@ -44,7 +44,8 @@ class TestToolGatheringTask(unittest.TestCase):
             default_horizontal_variance=template_settings["default_horizontal_variance"],
             default_vertical_variance=template_settings["default_vertical_variance"],
             default_threshold=template_settings["default_threshold"],
-            template_folder=template_settings.get("template_folder", str(REPO_ROOT / "assets" / "templates")),
+            # 单独验证发行用的 COCO 图集包含 F 提示。
+            template_folder=None,
         )
 
     def frame_with_tool(self, kind):
