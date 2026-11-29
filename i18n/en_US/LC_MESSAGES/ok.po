@@ -189,3 +189,19 @@ msgid "检测到可拾取提示时自动连按 F，直到提示消失。"
 msgstr ""
 "Automatically presses F repeatedly when a pickup prompt is detected until it"
 " disappears."
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "快捷键启动"
+msgstr "Hotkey Start"
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "游戏保持前台，按下热键直接启动音游/祖赞卡之梯/宝箱开锁任务，无需切回工具窗口。"
+msgstr ""
+"Keep the game in the foreground and press a hotkey to start the rhythm game, "
+"Zuzanka's Ladder, or treasure unlock task without switching back to the app."
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "填写键名（如 F7、F10、insert），需与游戏按键和 Start/Stop 热键错开。"
+msgstr ""
+"Enter a key name (e.g. F7, F10, insert). It must differ from in-game keys and "
+"the Start/Stop hotkey."

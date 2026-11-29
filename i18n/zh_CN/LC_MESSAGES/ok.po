@@ -174,3 +174,15 @@ msgstr "自动拾取"
 #: src/tasks/trigger/auto_pickup_task.py
 msgid "检测到可拾取提示时自动连按 F，直到提示消失。"
 msgstr "检测到可拾取提示时自动连按 F，直到提示消失。"
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "快捷键启动"
+msgstr "快捷键启动"
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "游戏保持前台，按下热键直接启动音游/祖赞卡之梯/宝箱开锁任务，无需切回工具窗口。"
+msgstr "游戏保持前台，按下热键直接启动音游/祖赞卡之梯/宝箱开锁任务，无需切回工具窗口。"
+
+#: src/tasks/trigger/hotkey_task.py
+msgid "填写键名（如 F7、F10、insert），需与游戏按键和 Start/Stop 热键错开。"
+msgstr "填写键名（如 F7、F10、insert），需与游戏按键和 Start/Stop 热键错开。"
