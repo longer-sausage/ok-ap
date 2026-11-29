@@ -34,8 +34,11 @@ class DailyTask(AccountMixin, BaseGameTask):
     # 允许「多账户独立配置」按账号覆盖本任务的参数
     support_multi_account = True
 
+    AUTO_RUN_ON_START = "启动 AP 时自动运行一键日常"
+
     # 这些是全账号共用的开关，按账号覆盖没有意义
     account_config_blacklist = {
+        AUTO_RUN_ON_START,
         "生成汇总文件",
         "自动打开汇总文件",
         "Exit After Task",
@@ -63,6 +66,7 @@ class DailyTask(AccountMixin, BaseGameTask):
     def _init_default_config(self):
         """注册日常任务的配置项。"""
         self.default_config.update({
+            self.AUTO_RUN_ON_START: False,
             "家园每日": True,
             "委托每日": False,
             "每日收菜": False,
@@ -70,6 +74,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             "自动打开汇总文件": False,
         })
         self.config_description.update({
+            self.AUTO_RUN_ON_START: "需在「基本设置」中开启「程序启动时候自动启动游戏」。游戏窗口就绪后，本次启动自动运行一次。",
             "家园每日": "执行家园每日：收菜、做饭、喂饭",
             "委托每日": "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）",
             "每日收菜": "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大月卡",

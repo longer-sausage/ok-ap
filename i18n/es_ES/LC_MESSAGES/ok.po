@@ -118,6 +118,17 @@ msgstr ""
 "Inicia la tarea en la pantalla de la cerradura para calibrar las bandas de "
 "color y abrir el cofre."
 
+#: src/tasks/onetime/daily_task.py
+msgid "启动 AP 时自动运行一键日常"
+msgstr "Ejecutar las tareas diarias al iniciar AP"
+
+#: src/tasks/onetime/daily_task.py
+msgid "需在「基本设置」中开启「程序启动时候自动启动游戏」。游戏窗口就绪后，本次启动自动运行一次。"
+msgstr ""
+"Activa «Iniciar el juego automáticamente al abrir la aplicación» en "
+"Opciones básicas. Las tareas diarias se ejecutan una vez cuando la ventana "
+"del juego esté lista."
+
 msgid "家园每日"
 msgstr "Diario del hogar"
 

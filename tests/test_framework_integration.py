@@ -2,25 +2,102 @@ import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Lock
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
-from ok import og
+from ok import OK, og
 from ok.core import start_controller
 from ok.device.DeviceManager import DeviceManager
 from ok.ui.qt.tasks import config_form
 from ok.util import window as ok_window
+from ok.util.config import Config
 from PySide6.QtWidgets import QApplication
 
 from src.config import config
 from src.core import game_window
+from src.globals import Globals
 from src.gui.account_config_tab import AccountConfigTab, InMemoryConfig
 from src.patches import cascade_dropdown_patch
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
+from src.tasks.onetime.daily_task import DailyTask
 
 
 class TestFrameworkIntegration(unittest.TestCase):
+    def test_daily_startup_only_adds_daily_to_automatic_game_launch(self):
+        executor = Mock()
+        app = SimpleNamespace(config=config, start_controller=Mock(), initialize_overlay=Mock())
+        daily_task = DailyTask(executor, app)
+        explicit_task = SimpleNamespace(name="Explicit task")
+        executor.onetime_tasks = [daily_task, explicit_task]
+        executor.get_task_by_class.return_value = daily_task
+        launch = app.start_controller.start
+        cases = (
+            (False, False, {}, None),
+            (False, True, {}, None),
+            (True, False, {}, call()),
+            (True, True, {}, call(daily_task, exit_after=False)),
+            (True, True, {"task": explicit_task.name, "exit": True}, call(explicit_task, exit_after=True)),
+        )
+        for auto_game, auto_daily, args, expected in cases:
+            with self.subTest(auto_game=auto_game, auto_daily=auto_daily, args=args):
+                launch.reset_mock()
+                daily_task.config = {DailyTask.AUTO_RUN_ON_START: auto_daily}
+                basic_config = {"Auto Start Game When App Starts": auto_game}
+                runtime = OK.__new__(OK)
+                runtime.config = config
+                runtime.args = args
+                runtime._runtime_start_lock = Lock()
+                runtime._runtime_started = False
+                runtime._app = app
+                runtime.global_config = Mock(get_config=Mock(return_value=basic_config))
+                runtime.task_executor = executor
+                runtime.device_manager = Mock()
+                window = SimpleNamespace(config={}, basic_global_config=basic_config)
+
+                with (
+                    patch.object(og, "ok", runtime, create=True),
+                    patch.object(og, "app", app),
+                    patch("src.globals.install_startup_patches"),
+                ):
+                    globals_ = Globals(Event())
+                    globals_.on_show_main_window(window)
+                    self.assertTrue(runtime.start_runtime())
+                    globals_.on_show_main_window(window)
+                    self.assertFalse(runtime.start_runtime())
+
+                self.assertEqual(launch.call_args_list, [] if expected is None else [expected])
+                self.assertEqual(runtime.device_manager.refresh.call_count, int(expected is None))
+                app.start_controller.start()
+                self.assertEqual(launch.call_args, call())
+
+    def test_daily_auto_start_switch_defaults_off_and_persists(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        task_app = SimpleNamespace(tr=str)
+        executor = Mock()
+        task = DailyTask(executor, task_app)
+        key = DailyTask.AUTO_RUN_ON_START
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(Config, "config_folder", directory),
+            patch.object(og, "app", task_app),
+        ):
+            old_config = Path(directory, "DailyTask.json")
+            old_config.write_text('{"家园每日": false}', encoding="utf-8")
+            task.after_init()
+            form = config_form.ConfigForm(
+                task, task.config, task.default_config, task.config_description, task.config_type,
+            )
+            switch = form.config_widget_by_key[key].switch_button
+            self.assertFalse(switch.isChecked())
+            switch.setChecked(True)
+            reloaded_task = DailyTask(executor, task_app)
+            reloaded_task.after_init()
+            self.assertIs(reloaded_task.config[key], True)
+            self.assertIs(reloaded_task.config["家园每日"], False)
+            form.deleteLater()
+            app.processEvents()
+
     def test_native_launcher_passes_arguments_to_windows(self):
         for exe_name in ("AzurPromilia.exe", "AzurPromiliaJP.exe"):
             with TemporaryDirectory(prefix="Azur Promilia ") as directory:

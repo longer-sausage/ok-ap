@@ -1,12 +1,12 @@
 import time
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 from ok import WaitFailedException
 
 from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.ui_mixin import UIMixin
-from src.data.page import Page
+from src.data.page import Page, PageNotFoundError
 
 
 class MockTask(UIMixin):
@@ -192,6 +192,22 @@ class TestPage(unittest.TestCase):
         Page.clear_connection()
         self.assertIsNone(p_a.parent)
         self.assertIsNone(p_b.parent)
+
+
+class TestEnsureMain(unittest.TestCase):
+    def test_unrecognized_page_uses_existing_popup_and_escape_recovery(self):
+        for handled, esc in ((True, True), (False, True), (False, False)):
+            with self.subTest(handled=handled, esc=esc):
+                task = MagicMock(once_sleep_time=0.1)
+                task.ui_ensure.side_effect = PageNotFoundError("game startup screen")
+                task.handle_login.return_value = handled
+                task.handle_confirm.return_value = False
+                task.handle_claim_popup.return_value = False
+
+                self.assertFalse(BaseGameTask._ensure_main(task, esc=esc))
+                task.assert_has_calls([call.handle_login(), call.handle_confirm(), call.handle_claim_popup()])
+                self.assertEqual(task.back.call_count, int(esc and not handled))
+                self.assertEqual(task.sleep.call_args_list, [call(0.1)] if handled or esc else [])
 
 
 class TestUIMixin(unittest.TestCase):

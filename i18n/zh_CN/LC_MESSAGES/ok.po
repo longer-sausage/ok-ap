@@ -111,6 +111,14 @@ msgstr "宝箱开锁"
 msgid "进入开锁界面后启动任务，自动校准颜色条带并开锁。"
 msgstr "进入开锁界面后启动任务，自动校准颜色条带并开锁。"
 
+#: src/tasks/onetime/daily_task.py
+msgid "启动 AP 时自动运行一键日常"
+msgstr "启动 AP 时自动运行一键日常"
+
+#: src/tasks/onetime/daily_task.py
+msgid "需在「基本设置」中开启「程序启动时候自动启动游戏」。游戏窗口就绪后，本次启动自动运行一次。"
+msgstr "需在「基本设置」中开启「程序启动时候自动启动游戏」。游戏窗口就绪后，本次启动自动运行一次。"
+
 msgid "家园每日"
 msgstr "家园每日"
 
