@@ -25,8 +25,7 @@ class TestMorwynTeam(unittest.TestCase):
                 return True
             return key not in task.sent_keys
 
-        with (patch("src.char.base_char.skill_ready", side_effect=ready),
-              patch("src.char.morwyn.skill_ready", side_effect=ready)):
+        with patch("src.char.base_char.skill_ready", side_effect=ready):
             DefaultScheduler(combat).step()
 
         self.assertEqual(task.sent_keys, ["q", "e", "r", "e", "2"])
@@ -48,8 +47,7 @@ class TestMorwynTeam(unittest.TestCase):
                 return True
             return key not in task.sent_keys
 
-        with (patch("src.char.base_char.skill_ready", side_effect=ready),
-              patch("src.char.morwyn.skill_ready", side_effect=ready)):
+        with patch("src.char.base_char.skill_ready", side_effect=ready):
             DefaultScheduler(combat).step()
 
         self.assertEqual(task.sent_keys, ["q", "e", "e", "2"])
@@ -70,8 +68,7 @@ class TestMorwynTeam(unittest.TestCase):
                         task.hud = (True, 2, 3)
 
                 task.click = Mock(side_effect=interrupt)
-                with (patch("src.char.base_char.skill_ready", return_value=False),
-                      patch("src.char.morwyn.skill_ready", return_value=False)):
+                with patch("src.char.base_char.skill_ready", return_value=False):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
                             DefaultScheduler(combat).step()
@@ -122,7 +119,8 @@ class TestMorwynTeam(unittest.TestCase):
             orig_send_key(key)
 
         task.send_key = record_key
-        task.click = Mock(side_effect=lambda **kwargs: events.append(("heavy", kwargs.get("down_time"))))
+        task.executor.interaction.mouse_down.side_effect = lambda key: events.append((key, task.now))
+        task.executor.interaction.mouse_up.side_effect = lambda key: events.append((key, task.now))
 
         def ready(frame, key):
             return key not in task.sent_keys
@@ -130,7 +128,10 @@ class TestMorwynTeam(unittest.TestCase):
         with patch("src.char.base_char.skill_ready", side_effect=ready):
             DefaultScheduler(combat).step()
 
-        self.assertEqual(events, ["r", "e", "q", ("heavy", Metsa.HEAVY_DOWN_TIME), "2"])
+        self.assertEqual(events[:3], ["r", "e", "q"])
+        down, up, switch = events[3:]
+        self.assertEqual((down[0], up[0], switch), ("left", "left", "2"))
+        self.assertAlmostEqual(up[1] - down[1], Metsa.HEAVY_DOWN_TIME, delta=.051)
 
     def test_mitty_casts_skills_hold_attack_then_burst(self):
         combat = make_combat()
@@ -146,7 +147,8 @@ class TestMorwynTeam(unittest.TestCase):
             orig_send_key(key)
 
         task.send_key = record_key
-        task.click = Mock(side_effect=lambda **kwargs: events.append(("hold", kwargs.get("down_time"))))
+        task.executor.interaction.mouse_down.side_effect = lambda key: events.append((key, task.now))
+        task.executor.interaction.mouse_up.side_effect = lambda key: events.append((key, task.now))
 
         def ready(frame, key):
             return key not in task.sent_keys
@@ -154,7 +156,10 @@ class TestMorwynTeam(unittest.TestCase):
         with patch("src.char.base_char.skill_ready", side_effect=ready):
             DefaultScheduler(combat).step()
 
-        self.assertEqual(events, ["e", "q", ("hold", Mitty.HOLD_ATTACK_TIME), "r", "2"])
+        self.assertEqual(events[:2], ["e", "q"])
+        down, up, burst, switch = events[2:]
+        self.assertEqual((down[0], up[0], burst, switch), ("left", "left", "r", "2"))
+        self.assertAlmostEqual(up[1] - down[1], Mitty.HOLD_ATTACK_TIME, delta=.051)
 
     def test_morwyn_team_runs_metsa_mitty_morwyn_even_when_slotted_morwyn_mitty_metsa(self):
         combat = make_combat()

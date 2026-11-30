@@ -17,11 +17,13 @@ from src.combat import (
     CharDeadException,
     CharFactory,
     Combat,
+    CombatOutcome,
     CombatScene,
     CombatState,
     CombatTeamError,
     DefaultScheduler,
     NotInCombatException,
+    SkillCastResult,
     SlotState,
     SwitchPriority,
     TeamManager,
@@ -37,7 +39,8 @@ class GameTask(BaseGameTask):
     """实际任务基类搭配可控时钟和队伍 HUD。每次取帧都经过框架的 scene 失效边界。"""
 
     def __init__(self, *, with_scene=True):
-        executor = SimpleNamespace(frame=None, scene=CombatScene() if with_scene else None, debug=False)
+        executor = SimpleNamespace(frame=object(), scene=CombatScene() if with_scene else None, debug=False,
+                                   interaction=Mock())
         super().__init__(executor, SimpleNamespace(tr=str))
         self.now = 100.0
         self.hud = (True, 0, 3)
@@ -59,7 +62,7 @@ class GameTask(BaseGameTask):
     def sleep(self, seconds):
         self.now += seconds
 
-    def send_key(self, key):
+    def send_key(self, key, down_time=0.02):
         self.sent_keys.append(key)
         if key in ("1", "2", "3"):
             self.hud = (True, int(key) - 1, self.hud[2])
@@ -355,6 +358,103 @@ class TestCombatState(unittest.TestCase):
 
 
 class TestCombatRotations(unittest.TestCase):
+    def test_skill_observation_and_single_cast_with_remaining_charges(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        char = combat.get_current_char()
+        task = combat.task
+        frame = object()
+        with patch("src.char.base_char.skill_ready", return_value=True) as read:
+            now = task.now
+            self.assertTrue(char.skill_ready("e", frame=frame))
+            read.assert_called_once_with(frame, "e")
+            self.assertEqual(task.now, now)
+            self.assertIs(char.cast_skill_once("e"), SkillCastResult.SENT)
+            self.assertEqual(task.sent_keys, ["e"])
+            task.hud = (False, -1, 0)
+            self.assertFalse(char.skill_ready("e", frame=frame))
+            self.assertIs(char.cast_skill_once("e"), SkillCastResult.NOT_SENT)
+            self.assertEqual(task.sent_keys, ["e"])
+        task.hud = (True, 0, 3)
+        with patch("src.char.base_char.skill_ready", side_effect=lambda f, key: key not in task.sent_keys):
+            self.assertIs(char.cast_skill_once("q"), SkillCastResult.CONFIRMED)
+            self.assertIs(char.cast_skill_once("q"), SkillCastResult.NOT_SENT)
+            self.assertEqual(task.sent_keys, ["e", "q"])
+
+    def test_casts_use_the_character_readiness_rule_and_preserve_the_actor_guard(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        char, off_field, _ = combat.chars
+
+        def ready(key, *, frame):
+            return key == "e" and key not in combat.task.sent_keys
+
+        with patch.object(char, "skill_ready", side_effect=ready):
+            self.assertFalse(char.cast_skill("r"))
+            self.assertTrue(char.cast_skill("e"))
+            self.assertFalse(char.cast_skill_once("e"))
+            combat.task.sent_keys.clear()
+            self.assertIs(char.cast_skill_once("e"), SkillCastResult.CONFIRMED)
+        with patch.object(off_field, "skill_ready", return_value=True) as read:
+            self.assertFalse(off_field.cast_skill_once("e"))
+            read.assert_not_called()
+        self.assertEqual(combat.task.sent_keys, ["e"])
+        self.assertTrue(SkillCastResult.SENT)
+
+    def test_movement_and_guard_only_send_for_the_observed_actor(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        actor, other, _ = combat.chars
+        task = combat.task
+        task.send_key = Mock()
+        task.click = Mock()
+        for char, expected in ((other, False), (actor, True)):
+            self.assertEqual([char.dodge(), char.jump(), char.block()], [expected] * 3)
+        self.assertEqual(task.send_key.call_args_list, [call("lshift", down_time=.08), call("space", down_time=.08)])
+        task.click.assert_called_once_with(key="right", down_time=.08)
+
+    def test_hold_releases_original_input_on_switch_disconnect_or_exception(self):
+        for interruption in ("switch", "reconnect", "disabled"):
+            with self.subTest(interruption=interruption):
+                combat = make_combat()
+                self.assertTrue(combat.in_combat())
+                char = combat.get_current_char()
+                task = combat.task
+                original = task.executor.interaction
+
+                def interrupt(key):
+                    if interruption == "disabled":
+                        task.next_frame = Mock(side_effect=TaskDisabledException)
+                    elif interruption == "switch":
+                        task.hud = (True, 1, 3)
+                    else:
+                        task.executor.interaction = Mock()
+
+                original.mouse_down.side_effect = interrupt
+                if interruption == "disabled":
+                    with self.assertRaises(TaskDisabledException):
+                        char.hold_attack(1.4)
+                else:
+                    self.assertFalse(char.hold_attack(1.4))
+                original.mouse_up.assert_called_once_with(key="left")
+                if interruption == "reconnect":
+                    task.executor.interaction.mouse_up.assert_not_called()
+
+    def test_allies_acted_uses_completed_turns_and_optional_filter(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        a, b, c = combat.chars
+        self.assertFalse(combat.allies_acted_since(a, -10))
+        combat.record_perform(b)
+        self.assertFalse(combat.allies_acted_since(a, 5, predicate=lambda ally: ally is b))
+        combat.slot_state(b).last_perform_end = 6
+        self.assertTrue(combat.allies_acted_since(a, 5, predicate=lambda ally: ally is b))
+        self.assertFalse(combat.allies_acted_since(a, 6, predicate=lambda ally: ally is b))
+        self.assertFalse(combat.allies_acted_since(a, 5))
+        combat.slot_state(c).last_perform_end = 7
+        self.assertTrue(combat.allies_acted_since(a, 5))
+        self.assertTrue(combat.allies_acted_since(a, 10, predicate=lambda ally: False))
+
     def test_default_retries_blocked_r_then_casts_e_q_before_switching(self):
         combat = make_combat()
         self.assertTrue(combat.in_combat())
@@ -390,6 +490,10 @@ class TestCombatRotations(unittest.TestCase):
         start = task.now
         attacks = []
         task.click = lambda down_time: attacks.append((task.now - start, down_time))
+        held_at = []
+        task.executor.interaction.mouse_down.side_effect = lambda **kw: held_at.append(task.now)
+        task.executor.interaction.mouse_up.side_effect = lambda **kw: attacks.append(
+            (held_at[-1] - start, round(task.now - held_at[-1], 2)))
 
         def fan(frame):
             elapsed = task.now - start
@@ -402,13 +506,14 @@ class TestCombatRotations(unittest.TestCase):
             return FanReading(60, False)
 
         with (patch("src.char.base_char.skill_ready", return_value=False),
-              patch("src.char.tushan_xiaoyu.skill_ready", return_value=False),
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=fan)):
             DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["2"])
         self.assertGreaterEqual(task.now - start, 29)
         self.assertLess(task.now - start, 30)
-        self.assertEqual({duration for when, duration in attacks if when < 18}, {0.045, 0.65})
+        early = {duration for when, duration in attacks if when < 18}
+        self.assertIn(0.045, early)
+        self.assertTrue(any(0.65 <= duration <= 0.75 for duration in early))
         self.assertEqual({duration for when, duration in attacks if 20 < when < 29}, {0.045})
         self.assertGreater(attacks[-1][0], 28.6)
 
@@ -449,7 +554,6 @@ class TestCombatRotations(unittest.TestCase):
             return FanReading(42, True) if 7 < task.now - start < 8 else None
 
         with (patch("src.char.base_char.skill_ready", side_effect=ready),
-              patch("src.char.tushan_xiaoyu.skill_ready", side_effect=ready),
               patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", side_effect=obscured)):
             DefaultScheduler(combat).step()
         self.assertEqual(task.sent_keys, ["r", "2"])
@@ -470,7 +574,6 @@ class TestCombatRotations(unittest.TestCase):
                         task.hud = (True, 2, 3)
                 task.click = Mock(side_effect=interrupt)
                 with (patch("src.char.base_char.skill_ready", return_value=False),
-                      patch("src.char.tushan_xiaoyu.skill_ready", return_value=False),
                       patch("src.char.tushan_xiaoyu.read_xiaoyu_fan", return_value=None)):
                     if end_battle:
                         with self.assertRaises(NotInCombatException):
@@ -713,6 +816,39 @@ class TestMetadataDictionary(unittest.TestCase):
 
 
 class TestCombatScheduling(unittest.TestCase):
+    def test_custom_opener_is_selected_once_regardless_of_current_slot(self):
+        for initial in range(3):
+            with self.subTest(initial=initial):
+                combat = make_combat()
+                combat.task.hud = (True, initial, 3)
+                self.assertTrue(combat.in_combat())
+                target = combat.chars[2]
+                scheduler = DefaultScheduler(combat)
+                scheduler.choose_opener = Mock(return_value=target)
+                scheduler.choose_switch_target = Mock(return_value=None)
+                with patch.object(target, "do_perform") as perform:
+                    scheduler.step()
+                    scheduler.step()
+                    self.assertEqual(perform.call_count, 2 if initial == 2 else 1)
+                scheduler.choose_opener.assert_called_once_with(combat.chars[initial])
+                self.assertIs(combat.get_current_char(), target)
+
+    def test_result_distinguishes_a_switch_timeout_from_hud_exit(self):
+        combat = make_combat()
+        self.assertIsNone(combat.last_result)
+        combat.switch_char_time_out = .25
+        combat.task.send_key = Mock()
+        with patch.object(DefaultScheduler, "run", side_effect=lambda: combat.switch_to(combat.chars[1])):
+            self.assertTrue(combat.combat_once())
+        self.assertIs(combat.last_result.outcome, CombatOutcome.SWITCH_TIMEOUT)
+        self.assertTrue(combat.last_result.entered)
+        self.assertGreaterEqual(combat.last_result.duration, .25)
+        self.assertIn("failed switch", combat.last_result.reason)
+        with patch.object(DefaultScheduler, "step", side_effect=lambda: setattr(combat.task, "battle_visible", False)):
+            self.assertTrue(combat.combat_once())
+        self.assertIs(combat.last_result.outcome, CombatOutcome.ENDED)
+        self.assertEqual(combat.last_result.reason, "combat ended")
+
     def test_xiaoyu_follows_every_teammate_each_round_from_any_slot_and_opener(self):
         for size in (1, 2, 3):
             for xiaoyu_slot in range(size):
@@ -910,6 +1046,9 @@ class TestCombatScheduling(unittest.TestCase):
         for wait in (0.0, 0.15):
             with self.assertRaises(WaitFailedException):
                 combat.combat_once(wait_combat_time=wait)
+            self.assertIs(combat.last_result.outcome, CombatOutcome.NOT_ENTERED)
+            self.assertFalse(combat.last_result.entered)
+            self.assertEqual(combat.last_result.duration, 0)
         combat.task.battle_visible = True
         combat.task.hud = (False, -1, 0)
         self.assertFalse(combat.combat_once(raise_if_not_found=False))
@@ -931,6 +1070,7 @@ class TestCombatScheduling(unittest.TestCase):
         factory.side_effect = DefaultScheduler
         with patch.object(DefaultScheduler, "run"):
             self.assertTrue(combat.combat_once())
+        self.assertIs(combat.last_result.outcome, CombatOutcome.SCHEDULER_RETURNED)
         self.assertEqual(factory.call_args_list, [call(combat)] * 4)
 
     def test_factory_cannot_reuse_the_previous_fights_scheduler(self):
@@ -962,7 +1102,9 @@ class TestCombatScheduling(unittest.TestCase):
         self.assertIsNone(combat.scheduler)
 
     def test_errors_clear_shared_state_and_restore_host_without_normal_end_hook(self):
-        for error in (TaskDisabledException(), CharDeadException("char died"), RuntimeError("action failed")):
+        for error, expected in ((TaskDisabledException(), CombatOutcome.TASK_DISABLED),
+                                (CharDeadException("char died"), CombatOutcome.CHAR_DEAD),
+                                (RuntimeError("action failed"), CombatOutcome.INTERRUPTED)):
             with self.subTest(error=type(error)):
                 combat = make_combat()
                 combat.task.sleep_check_interval = 0.75
@@ -973,6 +1115,8 @@ class TestCombatScheduling(unittest.TestCase):
                 ):
                     combat.combat_once()
                 end.assert_not_called()
+                self.assertIs(combat.last_result.outcome, expected)
+                self.assertTrue(combat.last_result.entered)
                 self.assertIsNone(combat.scheduler)
                 self.assertFalse(combat.state.active)
                 self.assertIsNone(combat.state.current_index)

@@ -12,7 +12,7 @@ from ok import BaseScene, TaskDisabledException, WaitFailedException
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
-from src.combat.combat_state import CombatState, SlotState
+from src.combat.combat_state import CombatOutcome, CombatResult, CombatState, SlotState
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
 from src.image.combat_hud import BossState, battle_visible
@@ -34,6 +34,10 @@ class NotInCombatException(Exception):
 
 class CharDeadException(NotInCombatException):
     """战斗因角色阵亡而中断。"""
+
+
+class SwitchTimeoutException(NotInCombatException):
+    """等待 HUD 确认切人超时。"""
 
 
 class CombatScene(BaseScene):
@@ -77,6 +81,7 @@ class Combat:
         self.frame_action: Callable[[], bool] | None = None
         self._dispatch_lock = Lock()
         self.state = CombatState()
+        self.last_result: CombatResult | None = None
         self.chars: list[BaseChar] = []
         self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
         self._last_battle_hud = -inf
@@ -210,6 +215,13 @@ class Combat:
     def record_perform(self, char: BaseChar) -> None:
         self.slot_state(char).last_perform = self.task.active_time()
 
+    def allies_acted_since(self, char: BaseChar, since: float, *,
+                          predicate: Callable[[BaseChar], bool] | None = None) -> bool:
+        """所选队友是否都在 since 之后完成过行动。没有符合条件的队友时为真。"""
+        self.slot_state(char)
+        return all(ally.last_perform_end >= 0 and ally.last_perform_end > since for ally in self.chars
+                   if ally is not char and (predicate is None or predicate(ally)))
+
     def load_chars(self) -> bool:
         """从同一帧识别队伍并初始化所有槽位，只在配队变化时报告角色名。"""
         frame = self.task.frame
@@ -334,13 +346,15 @@ class Combat:
         if self.state.active and not self.state.skip_combat_check and not self.in_combat():
             self.raise_not_in_combat(self.state.end_reason)
 
-    def raise_not_in_combat(self, message: str) -> NoReturn:
+    def raise_not_in_combat(
+        self, message: str, *, error_type: type[NotInCombatException] = NotInCombatException,
+    ) -> NoReturn:
         self.task.logger.info(message)
         dead = self.is_char_dead()
         self._leave(message)
         if dead:
             raise CharDeadException(message)
-        raise NotInCombatException(message)
+        raise error_type(message)
 
     def sleep_check(self) -> None:
         """ok-script 在调用此守卫前已获取新帧。"""
@@ -383,7 +397,7 @@ class Combat:
             if last_send < 0 or now - last_send >= self.switch_key_interval:
                 self.send_switch_char_key(target)
                 last_send = now
-        self.raise_not_in_combat(f"failed switch chars {current} -> {target}")
+        self.raise_not_in_combat(f"failed switch chars {current} -> {target}", error_type=SwitchTimeoutException)
 
     def wait_combat(self, time_out: float = 10.0, raise_if_not_found: bool = True) -> bool:
         for _ in self.task.loop(time_out=time_out, raise_if_time_out=False):
@@ -415,43 +429,58 @@ class Combat:
         if not self._dispatch_lock.acquire(blocking=False):
             raise RuntimeError("combat_once is already running for this Combat")
         try:
-            entered = self._dispatch_combat(wait_combat_time, raise_if_not_found)
-            if entered:
-                self.combat_end()
-            return entered
+            return self._dispatch_combat(wait_combat_time, raise_if_not_found)
         finally:
             self._scheduler = None
             self._dispatch_lock.release()
 
     def _dispatch_combat(self, wait_combat_time: float, raise_if_not_found: bool) -> bool:
         entered = False
+        started_at = 0.0
+        outcome = CombatOutcome.NOT_ENTERED
+        reason = "wait_combat timed out" if wait_combat_time > 0 else "not in combat"
         try:
-            with self.task.use_sleep_check(self.sleep_check, self.sleep_check_interval):
-                if wait_combat_time > 0:
-                    entered = self.wait_combat(wait_combat_time, raise_if_not_found)
-                else:
-                    entered = self.in_combat()
-                    if not entered and raise_if_not_found:
-                        raise WaitFailedException("not in combat")
-                if entered:
+            try:
+                with self.task.use_sleep_check(self.sleep_check, self.sleep_check_interval):
+                    entered = (self.wait_combat(wait_combat_time, False) if wait_combat_time > 0 else self.in_combat())
+                    if not entered:
+                        if raise_if_not_found:
+                            raise WaitFailedException(reason)
+                        return False
+                    started_at = self.state.started_at
                     self._scheduler = self._create_scheduler()
                     self._scheduler.run()
+                    outcome = CombatOutcome.SCHEDULER_RETURNED if self.state.active else CombatOutcome.ENDED
+                    reason = self.state.end_reason or "scheduler returned"
+            except CharDeadException:
+                raise
+            except NotInCombatException as exc:
+                reason = str(exc)
+                outcome = CombatOutcome.SWITCH_TIMEOUT if isinstance(exc, SwitchTimeoutException) else CombatOutcome.ENDED
+                self._leave(reason)
+                self.task.logger.info(f"combat_once out of combat: {exc}")
+            if entered:
+                self.combat_end()
+            return entered
         except TaskDisabledException:
-            self.reset_combat_state("task disabled")
+            outcome, reason = CombatOutcome.TASK_DISABLED, "task disabled"
+            self.reset_combat_state(reason)
             raise
         except CharDeadException as exc:
-            self._leave(str(exc))
+            outcome, reason = CombatOutcome.CHAR_DEAD, str(exc)
+            self._leave(reason)
             self.state.reset_team(len(self.chars))
             raise
-        except NotInCombatException as exc:
-            self._leave(str(exc))
-            self.task.logger.info(f"combat_once out of combat: {exc}")
-        except Exception:
+        except Exception as exc:
+            reason = str(exc) or type(exc).__name__
+            if entered or not isinstance(exc, WaitFailedException):
+                outcome = CombatOutcome.INTERRUPTED
             if entered or self.state.active:
                 self.reset_combat_state("combat interrupted")
             raise
-
-        return entered
+        finally:
+            duration = max(0.0, self.task.active_time() - started_at) if entered else 0.0
+            self.last_result = CombatResult(entered, outcome, reason, duration)
 
     def combat_end(self) -> None:
         reason = self.state.end_reason or "combat ended"

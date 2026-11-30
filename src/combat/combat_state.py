@@ -1,7 +1,28 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
+
+
+class CombatOutcome(StrEnum):
+    NOT_ENTERED = "not_entered"
+    ENDED = "ended"
+    SCHEDULER_RETURNED = "scheduler_returned"
+    SWITCH_TIMEOUT = "switch_timeout"
+    CHAR_DEAD = "char_dead"
+    TASK_DISABLED = "task_disabled"
+    INTERRUPTED = "interrupted"
+
+
+@dataclass(frozen=True)
+class CombatResult:
+    """最近一次调度尝试的结果。duration 是入战后经过的活跃秒数。"""
+
+    entered: bool
+    outcome: CombatOutcome
+    reason: str
+    duration: float
 
 
 @dataclass

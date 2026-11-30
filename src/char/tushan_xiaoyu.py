@@ -1,7 +1,6 @@
 from math import inf
 
 from src.char.base_char import BaseChar, SwitchPriority
-from src.image.combat_hud import skill_ready
 from src.image.xiaoyu_fan import read_xiaoyu_fan
 
 
@@ -12,10 +11,8 @@ class TushanXiaoyu(BaseChar):
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         """队友各完成一次行动后轮到小玉，下一轮从她这次行动结束重新计起。"""
-        last_turn = self.last_perform_end
-        if any(ally.last_perform_end <= last_turn for ally in self.combat.chars if ally is not self):
-            return SwitchPriority.LOW
-        return SwitchPriority.HIGH
+        return (SwitchPriority.HIGH if self.combat.allies_acted_since(self, self.last_perform_end)
+                else SwitchPriority.LOW)
 
     def do_perform(self) -> None:
         burst_cast = self.cast_rotation()
@@ -36,7 +33,7 @@ class TushanXiaoyu(BaseChar):
             saw_bond = bonded
 
             charging = not bonded and now >= burst_until
-            if charging and now >= next_burst and skill_ready(frame, "r"):
+            if charging and now >= next_burst and self.skill_ready("r", frame=frame):
                 if self.cast_skill("r"):
                     burst_until = self.task.active_time() + 6.0
                 next_burst = self.task.active_time() + 2.0
@@ -44,10 +41,10 @@ class TushanXiaoyu(BaseChar):
             if now >= next_attack:
                 if charging and now >= next_heavy:
                     # 重击每次命中积攒缘结值，两次长按之间衔接普通攻击。
-                    self.task.click(down_time=0.65)
+                    self.hold_attack(0.65)
                     next_heavy = now + 1.6
                 else:
-                    self.task.click(down_time=0.045)
+                    self.normal_attack(interval=0)
                 next_attack = self.task.active_time() + 0.15
 
     def _finish_bond(self, frames, fan, burst_until: float) -> None:
@@ -70,5 +67,5 @@ class TushanXiaoyu(BaseChar):
                     return
 
             if now >= next_attack:
-                self.task.click(down_time=0.045)
+                self.normal_attack(interval=0)
                 next_attack = self.task.active_time() + 0.15

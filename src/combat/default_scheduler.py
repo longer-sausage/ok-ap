@@ -44,11 +44,10 @@ class DefaultScheduler(BaseScheduler):
             combat.raise_not_in_combat("cannot find current char")
         if self._opening:
             self._opening = False
-            if current.defer_opening:
-                target = self.choose_switch_target(current)
-                if target is not None and not target.defer_opening:
-                    combat.switch_to(target)
-                    return
+            opener = self.choose_opener(current)
+            if opener is not current:
+                combat.switch_to(opener)
+                return
         current.perform()
         if not combat.state.active or combat.get_current_char() is not current:
             return
@@ -57,6 +56,14 @@ class DefaultScheduler(BaseScheduler):
             combat.sleep(0.1)
         else:
             combat.switch_to(target)
+
+    def choose_opener(self, current: BaseChar) -> BaseChar:
+        """只在本场第一次行动前选首发；固定配队可直接返回 require_char() 的结果。"""
+        if current.defer_opening:
+            target = self.choose_switch_target(current)
+            if target is not None and not target.defer_opening:
+                return target
+        return current
 
     def choose_switch_target(self, current: BaseChar) -> BaseChar | None:
         """优先级最高的一组中优先选冷却已结束、最久未上场的角色，平局按槽位。"""

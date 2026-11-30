@@ -92,6 +92,12 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 调度和角色收尾期间，`combat.scheduler` 可读取本场实例。退出后该属性恢复为 `None`。同一个 `Combat` 下一次成功入战时会创建新的调度器。
 取帧、暂停感知计时和键鼠输入使用传入的任务。战斗期间，框架的睡眠检查也能中断正在执行的动作。
 
+`combat_once()` 的布尔返回值表示是否入战。每次调用结束后，`combat.last_result` 保存不可变的 `CombatResult`，
+包含 `entered`、`outcome`、`reason` 和入战后的活跃秒数 `duration`。调用前初始值为 `None`。
+`CombatOutcome` 可区分未入战（`NOT_ENTERED`）、检测到脱战（`ENDED`）、调度器提前返回（`SCHEDULER_RETURNED`）、
+切换超时（`SWITCH_TIMEOUT`）、阵亡（`CHAR_DEAD`）、停用（`TASK_DISABLED`）和异常中断（`INTERRUPTED`）。
+发生异常时也会记录结果，原来的异常照常传给宿主。委托是否通关以游戏的目标或结算画面为准。
+
 `combat.state` 是本队唯一的战斗状态，每个队员的 `char.state` 都指向它。`current_index` 标记出战槽位，
 `slots[i]` 记录该槽位最近的切出、切入、`perform()` 开始和完整行动结束时间，动画冻结记录由全队共用。
 `combat.frames()` 在每个调度帧同步队伍 HUD 并检查脱战。需要在动作中途读取最新出战角色时，可用新帧调用
@@ -110,6 +116,21 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 `DefaultScheduler.step()` 调用出战角色的 `perform()`，动作返回后选择下一位。
 它排除优先级为 `SwitchPriority.NO` 的队员，在最高优先级中优先选择切人冷却已结束、最久未上场的角色。
 
+`combat.allies_acted_since(char, since, predicate=None)` 查询其他队友是否全部在指定时间之后完成过行动，
+可用 `predicate=lambda ally: not ally.defer_opening` 只等待先手队友。没有符合条件的队友时返回 `True`。
+末音和小玉以自己的 `last_perform_end` 作为每轮的起点，米蒂使用先手队友过滤。
+
+角色动作均在当前出战者的可操作帧执行。自定义角色可以直接使用以下接口。
+
+| 角色方法 | 输入与返回值 |
+|----------|--------------|
+| `skill_ready(key, *, frame=None)` | 查询小写 `r`、`e`、`q`。传入已有帧时只读该帧，新取帧时等待当前角色可操作。 |
+| `cast_skill(key)`、`cast_skill_once(key, *, settle=0.35)` | 两者均使用角色的 `skill_ready` 判定。前者可重试并返回是否确认施放。后者最多发一次键，观察后摇期间的图标，返回 `SkillCastResult.NOT_SENT`、`SENT` 或 `CONFIRMED`。布尔判断和 `.sent` 都表示已发键，末音据此接续普攻，让两层 E 分别施放。 |
+| `normal_attack(count=1, *, interval=None, down_time=None)` | 默认短按左键 0.045 秒，各段和末段后默认等 0.28 秒。角色可以覆盖 `ATTACK_DOWN_TIME`、`ATTACK_INTERVAL`，单次立即交回控制可传 `interval=0`。 |
+| `hold_attack(duration, *, settle=0)` | 保持左键指定秒数并等待后摇。切人、失去队伍 HUD、破盾抢占或输入设备重连时提前松开，异常也通过原输入设备释放。 |
+| `dodge()`、`jump()`、`block()` | 分别短按左 Shift、空格和鼠标右键。布尔值表示是否向当前出战者发出了输入，格挡是否命中取决于敌人的攻击时机。 |
+| `wait_action(duration=0)` | 等到指定的活跃时长过去，且 HUD 确认仍是当前角色时返回 `True`。适合技能后摇和连招衔接。 |
+
 `BaseChar` 与星临者依次使用就绪的 R、E、Q，根据充能环和冷却秒数确认施放。涂山小玉使用同一套技能顺序。
 在角色管理中将头像绑定为「涂山小玉」后，每轮先由另外两名队员各完成一次行动，再切入小玉。开战时小玉已经在场也会先让队友行动。
 小玉打完技能后用普攻衔接长按重击积攒缘结值。缘结值满 100 点或星决技施放成功都能触发「与君结缘」，蓄能中星决技转为就绪也会施放。
@@ -119,6 +140,7 @@ ok-script 维护安装根目录的 `configs/`（任务参数和界面设置）�
 | 继承的类 | 实现或覆写的方法 | 适用场景 |
 |----------|------------------|----------|
 | `BaseScheduler` | `run()` | 唯一的抽象方法。接管整场流程，按需迭代 `self.combat.frames()`，自行决定破盾时机 |
+| `DefaultScheduler` | `choose_opener(current)` | 每场第一次行动时选择首发。返回当前队员可直接开打，返回另一名队员则先等待 HUD 确认切换。 |
 | `DefaultScheduler` | `choose_switch_target(current)` | 调整轮换顺序，沿用角色的专属动作和自动破盾 |
 | `DefaultScheduler` | `step()` | 由默认循环优先处理破盾，再逐帧执行自定义技能、按键或切人 |
 | `DefaultScheduler` | `try_break_shield()` | 自定义破盾响应，返回 `True` 时本帧跳过常规动作 |
@@ -144,20 +166,14 @@ from src.combat import DefaultScheduler
 
 
 class SkillStarborn(Starborn):
-    def cast_skill(self):
-        self.task.send_key("e")
+    def do_perform(self):
+        if self.cast_skill_once("e").sent:
+            self.normal_attack(2)
 
 
 class SkillScheduler(DefaultScheduler):
-    def __init__(self, combat):
-        super().__init__(combat)
-        self.actor = combat.require_char(SkillStarborn)
-
-    def step(self):
-        if not self.actor.is_current_char:
-            self.combat.switch_to(self.actor)
-        elif self.combat.task.skill_ready():
-            self.actor.cast_skill()
+    def choose_opener(self, current):
+        return self.combat.require_char(SkillStarborn)
 ```
 
 同包的 `meta.py` 导入这两个类。
@@ -171,7 +187,7 @@ META = {
 }
 ```
 
-在实现了 `detect_in_combat()` 和 `skill_ready()` 的任务中，导入这份 `META`，调用 `Combat(self, META).combat_once()` 即可执行。
+在任务中导入这份 `META`，调用 `Combat(self, META).combat_once()` 即可执行。内置战斗检测支持委托和野外敌人血条。
 
 ## 小游戏触发任务
 
