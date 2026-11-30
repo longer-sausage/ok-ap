@@ -275,11 +275,12 @@ class BaseGameTask(RuntimeMixin, UIMixin, FrameworkOverrideMixin, BaseTask):
             self._logged_in = True
             return True
         except PageNotFoundError:
-            if any(
+            handled = (
                 self.handle_login(),
                 self.handle_confirm(),
                 self.handle_claim_popup(),
-            ):
+            )
+            if any(handled):
                 self.sleep(self.once_sleep_time)
             elif esc:
                 self.back()
