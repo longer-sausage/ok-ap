@@ -117,5 +117,6 @@ config = {
         ["src.tasks.trigger.treasure_unlock_task", "TreasureUnlockTask"],
         ["src.tasks.trigger.tool_gathering_task", "AutoMiningTask"],
         ["src.tasks.trigger.tool_gathering_task", "AutoLoggingTask"],
+        ["src.tasks.trigger.travel_confirm_task", "TravelConfirmTask"],
     ],
 }
