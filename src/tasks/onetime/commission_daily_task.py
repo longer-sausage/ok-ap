@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from ok import CannotFindException
 
 from src.core.account_override_mixin import AccountOverrideMixin
@@ -85,6 +87,29 @@ COMMISSION_RETURN_BUTTON = ButtonThresholds.for_dark_button(
     center_x_range=(0.15, 0.85),
     box_name="commission_return",
 )
+
+# ── 战斗结束后的宝箱结算弹窗 ──
+# 移植自蔚蓝助手 CommissionTask 的奖励页流程：先确认「打开宝箱」标题，
+# 再 OCR 点击「领取结算」，避免 ok-ap 只找旧版结算页「返回」按钮而静默空转。
+# 坐标取自 3840×2160 实机截图归一化，搜索框略放大以适配不同分辨率。
+COMMISSION_CHEST_TITLE_BOX = (0.19, 0.25, 0.29, 0.31)
+COMMISSION_CHEST_BUTTONS_BOX = (0.50, 0.65, 0.80, 0.73)
+COMMISSION_CHEST_TITLE_NAMES = ('打开宝箱',)
+COMMISSION_CHEST_CLAIM_NAMES = ('领取结算', '领取并结算')
+COMMISSION_CHEST_SKIP_NAMES = ('不领取结算',)
+# 倍数下拉：顶部门票显示「消耗 N 倍领取」，点开后列出「消耗 1/2/3 倍领取」。
+# 坐标取自 3840x2160 全屏帧归一化：按钮在 x≈0.605-0.670 / y≈0.366-0.392，
+# 下拉列表在其正下方 x≈0.56-0.63 / y≈0.41-0.52。框留余量以适配不同分辨率。
+COMMISSION_CHEST_MULTIPLIER_BOX = (0.59, 0.35, 0.70, 0.40)
+COMMISSION_CHEST_DROPDOWN_BOX = (0.60, 0.40, 0.72, 0.52)
+COMMISSION_MULTIPLIER_PATTERN = re.compile(r'消耗\s*([1-3])\s*倍领取')
+# 「原初之流不足」提示弹窗：点了领取但体力不够时会弹出，需点「取消」退出。
+COMMISSION_LOW_STAMINA_TITLE_BOX = (0.44, 0.09, 0.57, 0.15)
+# 用正则兼容「原初之流不足！/！/无标点」；字符串是精确匹配会因感叹号漏掉。
+COMMISSION_LOW_STAMINA_TITLE_NAMES = (re.compile(r'原初之流不足'),)
+COMMISSION_LOW_STAMINA_BUTTONS_BOX = (0.55, 0.80, 0.85, 0.92)
+COMMISSION_LOW_STAMINA_CANCEL_NAMES = ('取消',)
+COMMISSION_MAX_MULTIPLIER = 3
 
 
 class CommissionDailyTask(BaseGameTask):
@@ -196,13 +221,56 @@ class CommissionDailyTask(BaseGameTask):
         return bool(names and self.ocr(match=names, box=box, frame=frame))
 
     def _get_power(self):
+        # 体力文本位于右上角深灰条内。框需覆盖整条数值区域（含半透明遮罩状态），
+        # 过窄会把「49/300」裁成「49/3」导致解析失败；相邻噪声字符不影响解析。
         for _ in self.loop(3, raise_if_time_out=CannotFindException('Failed to get power.')):
-            boxes = self.ocr(box=self.box_of_screen(0.8635, 0.0417, 0.9187, 0.0593))
-            if not boxes or not (result := boxes[0].name):
-                continue
-            if result.count('/') != 1:
-                continue
-            return int(result.split('/')[0])
+            boxes = self.ocr(box=self.box_of_screen(0.82, 0.0, 1.0, 0.08))
+            for box in boxes:
+                result = box.name
+                if not result or result.count('/') != 1:
+                    continue
+                try:
+                    return int(result.split('/')[0])
+                except ValueError:
+                    continue
+
+    def _read_multiplier(self, frame=None):
+        """读宝箱弹窗当前选中的领取倍数（1/2/3），读不到返回 None。"""
+        boxes = self.ocr(box=self.box_of_screen(*COMMISSION_CHEST_MULTIPLIER_BOX), frame=frame)
+        for box in boxes:
+            if box.name and (match := COMMISSION_MULTIPLIER_PATTERN.search(box.name)):
+                return int(match.group(1))
+        return None
+
+    def _select_multiplier(self, target, frame=None):
+        """把领取倍数切到 target。对齐蔚蓝助手 SelectMultiplierAsync：
+        点开下拉 → 选中目标倍数 → 重新读取确认，任一环节失败返回 False 不领取。"""
+        button = self.ocr(box=self.box_of_screen(*COMMISSION_CHEST_MULTIPLIER_BOX), frame=frame)
+        if not button:
+            return False
+        self.click(button[0])
+        self.sleep(self.once_sleep_time)
+        wanted = re.compile(rf'消耗\s*{target}\s*倍领取')
+        for _ in self.loop(10, raise_if_time_out=False):
+            options = self.ocr(match=wanted, box=self.box_of_screen(*COMMISSION_CHEST_DROPDOWN_BOX))
+            if options:
+                self.click(options[0])
+                self.sleep(self.once_sleep_time)
+                return self._read_multiplier() == target
+            self.sleep(0.1)
+        return False
+
+    def _handle_low_stamina_popup(self, frame=None):
+        """点了领取后若弹出「原初之流不足」，点「取消」关掉，返回 True。"""
+        if not self.ocr(match=COMMISSION_LOW_STAMINA_TITLE_NAMES,
+                        box=self.box_of_screen(*COMMISSION_LOW_STAMINA_TITLE_BOX), frame=frame):
+            return False
+        cancel = self.ocr(match=COMMISSION_LOW_STAMINA_CANCEL_NAMES,
+                          box=self.box_of_screen(*COMMISSION_LOW_STAMINA_BUTTONS_BOX), frame=frame)
+        if cancel:
+            self.click(cancel[0])
+            self.sleep(self.once_sleep_time)
+        return True
 
     def run_once(self):
         stage = self.commission_name
@@ -246,7 +314,58 @@ class CommissionDailyTask(BaseGameTask):
                 self.sleep(0.1)
                 continue
 
+        # 战斗结束后等待结算。按蔚蓝助手的流程分两段：
+        # 1) 宝箱奖励弹窗 → OCR 识别「打开宝箱」并点「领取结算」；
+        # 2) 结算页 → 旧版「返回」按钮或委托页出现即结束。
+        # 原实现只认旧版结算页按钮，新版宝箱弹窗会导致静默空转至超时。
         for frame in self.loop(480):
+            if self._handle_low_stamina_popup(frame):
+                continue
+
+            if self.ocr(match=COMMISSION_CHEST_TITLE_NAMES,
+                        box=self.box_of_screen(*COMMISSION_CHEST_TITLE_BOX), frame=frame):
+                cost = COMMISSION_COSTS[group]
+                power = self._get_power()
+                # 按当前体力算可负担倍数，对齐蔚蓝助手 CommissionResourcePlan.Multiplier：
+                # 宁可少领几倍，也不按默认 2 倍硬领导致「原初之流不足」。
+                affordable = min(power // cost, COMMISSION_MAX_MULTIPLIER) if power is not None else 0
+                if affordable <= 0:
+                    # 一次都领不起：按蔚蓝助手的 skip 分支，不领取直接结算。
+                    skip = self.ocr(match=COMMISSION_CHEST_SKIP_NAMES,
+                                    box=self.box_of_screen(*COMMISSION_CHEST_BUTTONS_BOX), frame=frame)
+                    if skip:
+                        self.click(skip[0])
+                        self.sleep(self.once_sleep_time)
+                    continue
+
+                current = self._read_multiplier(frame)
+                if current is None:
+                    self.log_info(f'宝箱弹窗：读不到当前领取倍数（体力{power}/消耗{cost}，可领{affordable}倍），等待重试')
+                    self.sleep(self.once_sleep_time)
+                    continue
+                if current > affordable:
+                    if not self._select_multiplier(affordable, frame):
+                        # 切档失败就不要点领取，等下一帧重试，避免误按高消耗。
+                        self.sleep(self.once_sleep_time)
+                        continue
+                    # 切档成功后 current 仍是旧值（如 2），日志会误报「以 2 倍领取」。
+                    # 重新读回实际倍数，保证日志与真实点击一致。
+                    current = self._read_multiplier() or affordable
+
+                if button := self.ocr(match=COMMISSION_CHEST_CLAIM_NAMES,
+                                      box=self.box_of_screen(*COMMISSION_CHEST_BUTTONS_BOX)):
+                    self.log_info(f'宝箱弹窗：体力{power}/消耗{cost}，以{current}倍领取结算')
+                    self.click(button[0])
+                    self.sleep(self.once_sleep_time)
+                    # 体力判断有偏差时游戏会弹「原初之流不足」，下一帧由上面的分支取消掉。
+                    # 等弹窗真正消失再继续，防止关闭动画期间重复点击导致多扣体力。
+                    for _ in self.loop(10, raise_if_time_out=False):
+                        if not self.ocr(match=COMMISSION_CHEST_TITLE_NAMES,
+                                        box=self.box_of_screen(*COMMISSION_CHEST_TITLE_BOX)):
+                            break
+                        self.sleep(0.1)
+                    continue
+
             if self.find_one(FeatureList.auto_combat_setting, frame=frame):
                 self.sleep(self.once_sleep_time)
                 continue
