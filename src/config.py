@@ -118,5 +118,6 @@ config = {
         ["src.tasks.trigger.minigame_tasks", "TreasureUnlockTriggerTask"],
         ["src.tasks.trigger.tool_gathering_task", "AutoMiningTask"],
         ["src.tasks.trigger.tool_gathering_task", "AutoLoggingTask"],
+        ["src.tasks.trigger.item_submit_task", "ItemSubmitTask"],
     ],
 }
