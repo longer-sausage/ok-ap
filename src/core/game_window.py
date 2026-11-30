@@ -1,5 +1,6 @@
 import time
 
+import numpy as np
 import psutil
 import pywintypes
 import win32gui
@@ -71,6 +72,11 @@ def capture_manual_frame(device):
     if frame is None:
         raise ManualCaptureError("未能获取游戏画面，请重试。")
     return frame
+
+
+def matches_window_sample(previous: tuple[int, np.ndarray] | None, hwnd: int, pixels: np.ndarray) -> bool:
+    """窗口相同、采样像素也相同时，画面仍停在上次中断的位置。"""
+    return previous is not None and previous[0] == hwnd and np.array_equal(previous[1], pixels)
 
 
 def find_game_hwnd(window_config: dict, timeout: float = 10.0, interval: float = 0.2,

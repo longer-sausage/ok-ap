@@ -173,9 +173,15 @@ META = {
 
 在实现了 `detect_in_combat()` 和 `skill_ready()` 的任务中，导入这份 `META`，调用 `Combat(self, META).combat_once()` 即可执行。
 
+## 小游戏触发任务
+
+框架轮流调用已启用小游戏的 `run()`。每次调用先检查当前帧，界面不匹配就立即返回。
+识别到对应玩法后，该任务在本次调用中持续处理后续帧。玩法结束或前台窗口改变时，把执行权交还给框架。
+
 ## 花瓣音游：自动演奏
 
-按 F 进入花瓣音游，再从一次性任务列表启动「自动音游」，结束后自动释放按键。
+在「触发任务」中开启「自动音游」。脚本运行时，在游戏前台按 F 进入花瓣音游，
+任务识别到演奏界面后自动演奏，结束后释放按键。可在该开关的设置中调整「输入延迟 (ms)」。
 蓝色用 A、红色用 D、紫色同时按 A/D；长条持续按住至尾部经过判定点。
 游戏需要保持前台，程序和游戏的权限等级应一致。
 
@@ -188,7 +194,7 @@ META = {
   渐隐区域的颜色边界只作为长度下界；完整轨道用于测尾部，清晰区用于建轨迹。
   头部被命中特效覆盖时从右侧身体继续测尾部，圆角拟合拆开粘连的短音符。
   只归一化小 ROI，WGC 的 BGRA 截图也无需先复制整张画面。
-- `src/tasks/onetime/auto_rhythm_task.py`：在清晰区域建立轨迹，多帧直线拟合滚动速度，预测被
+- `src/tasks/trigger/auto_rhythm_task.py`：在清晰区域建立轨迹，多帧直线拟合滚动速度，预测被
   命中特效遮挡的音符。速度拟合至少需要三个观测、80 ms 的时间跨度；未完成拟合时，
   关联范围随帧间隔扩大，适应低帧率。使用 `perf_counter` 和画面生成时间补偿截图、
   识别延迟；按下和长条松开使用 UI 配置「输入延迟 (ms)」，默认提前 50 ms，范围 0..150 ms。
@@ -233,9 +239,9 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
 当前候选及不同分辨率、截图方式的整轮验收记录见上述文档。
 日服 1920×1080 森林关卡经 ok MCP 实测，重试后从 0/12 连续运行约 49 秒，完成 12/12 并获得三星，9 次 Perfect、3 次 Good。
 
-进入玩法后，从一次性任务列表启动「自动祖赞卡之梯」并保持游戏前台。任务根据画面
-自动对齐、放置。界面消失、暂停、失焦、窗口重建、截图中断或分辨率改变时结束当前跟踪会话，
-画面恢复或重新进入玩法后，可手动再次启动任务。
+在「触发任务」中开启「自动祖赞卡之梯」。脚本运行时，在游戏前台进入玩法，任务会自动对齐并放置图腾。
+界面消失、暂停、失焦、窗口重建、截图中断或分辨率改变时结束当前跟踪会话。
+开关启用期间，画面恢复或重新进入玩法后会自动接管。
 每次接管与会话退出都清除旧塔顶高度、造型、运动轨迹和会话模板，支持完成后重开、
 中途启用及程序重启后接管。手动停用或退出程序时结束任务，停用及异常均释放按键；
 窗口重连时仍通过原交互对象释放已按下的键。
@@ -264,7 +270,7 @@ Good / Normal / Miss / Wrong 全部为 0，总完成度 99.86%；另用 WGC 实�
   不让局部躯干持续成为新的完整上端。兔子的耳部另保留原有完整轮廓恢复路径。
   塔顶缓存带小角度转动变体；缓存失配时优先重查该造型，通过纹理、位置及置信度
   检查才接受，否则回退到全部造型，不把弱匹配当作有效跟踪。
-- `src/tasks/onetime/auto_jenga_task.py`：`JengaPlayer` 从鸟的横向轨迹恢复八字相位和
+- `src/tasks/trigger/auto_jenga_task.py`：`JengaPlayer` 从鸟的横向轨迹恢复八字相位和
   像素/世界单位比例，完整图腾底边独立测量高度；顶部提示条及光照造成的鸟颈
   下缘变化不会进入相位或横向速度。按原生 1/30 秒固定步先更新重力速度，
   用重力 49.05、终端速度 10 及最后一步的实际接触位置求解下落时间，保留
@@ -375,12 +381,12 @@ TreasureBandDetector.hit_by_center_y(bands, 580)  # 钥匙 center_y 落在哪条
 占比（`presence`），不看形状。真实截图实测：条带在 0.99，被抹掉后 0.00，
 阈值 0.15 有充足余量。
 
-### 开锁任务 `src/tasks/onetime/treasure_unlock_task.py`
+### 开锁任务 `src/tasks/trigger/treasure_unlock_task.py`
 
-进入宝箱开锁界面后手动启动，每次从识别宝箱重新开始：
+在「触发任务」中开启「宝箱开锁」。脚本运行且游戏在前台时，同时识别到宝箱、钥匙和可操作条带才会自动接管。每次开锁都会重新校准。
 
 ```text
-WAIT_TREASURE ──treasure_icon──> CALIBRATING_BANDS ──连续多帧稳定──> UNLOCKING
+WAIT_TREASURE ──宝箱、钥匙和条带可见──> CALIBRATING_BANDS ──连续多帧稳定──> UNLOCKING
                                                                         │
                               钥匙 Y 命中缓存 bbox → 点击 → 稳定消失 → 移出 active
                                                                         ↓
@@ -698,6 +704,13 @@ python tools/gen_lang_stubs.py          # 重新生成 src/data/lang/_lang_typed
 python scripts/lang_fill_missing.py     # 补全 assets/lang/*.json 缺失语言（--dry-run 可预览）
 python tools/repair_po_locales.py --apply   # 修复 .po 中语言写错的条目
 ```
+
+### 每日委托名称的来源
+
+委托配置和账号覆盖保存国服关名。选关时，列表与详情标题都匹配该关已核实的各服名称，因此脚本界面和游戏可以使用不同语言。OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 gettext 目录中。待核实的语言节点留空。
+
+- 日服 20 项均来自日服客户端版本 `3273853` 的 `dungeon_material` 表。多个难度共用一个关名，中日对应也经双语原文核对。[日服客户端原文镜像](https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl) · [中日对照语料](https://github.com/Airbone2107/AzurPromiliaVietnameseTranslation/blob/42d7e7792dcca08037278ceaeddc1cae3f776dc4/cn_jp_vi_corpus.json)
+- 日服「千錘百錬」在小字号截图中会被 OCR 读成「千鍾百錬」。仅该关的匹配规则接受这个字形，菜单显示客户端原文。[Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
 
 ## 测试
 

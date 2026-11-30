@@ -109,8 +109,13 @@ msgstr ""
 msgid "宝箱开锁"
 msgstr "宝箱開錠"
 
-msgid "进入开锁界面后启动任务，自动校准颜色条带并开锁。"
-msgstr "解錠画面でタスクを開始すると、カラーバンドを調整して宝箱を開けます。"
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "检测到开锁界面时，自动校准颜色条带并开锁。"
+msgstr "解錠画面を検出すると、カラーバーの位置を調整して宝箱を開けます。"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "画调试框"
+msgstr "デバッグ枠を表示"
 
 msgid "家园每日"
 msgstr "ホームデイリー"
@@ -121,19 +126,19 @@ msgstr "ホームデイリータスクを完了"
 msgid "执行家园每日：收菜、做饭、喂饭"
 msgstr "ホームデイリーを実行：収穫・料理・餌やり"
 
-#: src/tasks/onetime/auto_jenga_task.py
+#: src/tasks/trigger/auto_jenga_task.py
 msgid "自动祖赞卡之梯"
 msgstr "ズザンカの梯子自動操作"
 
-#: src/tasks/onetime/auto_jenga_task.py
-msgid "进入祖赞卡之梯后启动任务，自动放置图腾。"
-msgstr "ズザンカの梯子に入ってからタスクを開始すると、トーテムを自動で配置します。"
+#: src/tasks/trigger/auto_jenga_task.py
+msgid "检测到祖赞卡之梯界面自动完成。"
+msgstr "ズザンカの梯子の画面を検出すると自動で進行します。"
 
-#: src/tasks/onetime/auto_jenga_task.py
+#: src/tasks/trigger/auto_jenga_task.py
 msgid "正在对准图腾"
 msgstr "トーテムの位置を合わせています"
 
-#: src/tasks/onetime/auto_jenga_task.py
+#: src/tasks/trigger/auto_jenga_task.py
 msgid "祖赞卡之梯辅助已停止"
 msgstr "ズザンカの梯子の補助を停止しました"
 
@@ -149,8 +154,17 @@ msgstr "依頼デイリー"
 msgid "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）"
 msgstr "依頼デイリーを実行：体力を消費して選択したデイリー依頼を周回（先にオートバトルの解放が必要）"
 
-msgid "进入音游后启动任务，自动演奏当前曲目。"
-msgstr "音楽ゲームに入ってからタスクを開始すると、現在の曲を自動で演奏します。"
+#: src/tasks/trigger/auto_rhythm_task.py
+msgid "自动音游"
+msgstr "リズムゲーム自動演奏"
+
+#: src/tasks/trigger/auto_rhythm_task.py
+msgid "检测到音游界面时，自动演奏当前曲目。"
+msgstr "リズムゲームの画面を検出すると、現在の曲を自動で演奏します。"
+
+#: src/tasks/trigger/auto_rhythm_task.py
+msgid "输入延迟 (ms)"
+msgstr "入力遅延 (ms)"
 
 #: src/tasks/trigger/auto_sprint_task.py
 msgid "自动冲刺"
@@ -375,3 +389,115 @@ msgstr "自動戦闘"
 #: src/tasks/trigger/auto_combat_task.py
 msgid "检测到进入战斗时自动战斗。"
 msgstr "戦闘に入ったことを検出すると自動で戦闘します。"
+
+#: src/tasks/trigger/tool_gathering_task.py
+msgid "自动挖矿"
+msgstr "自動採掘"
+
+#: src/tasks/trigger/tool_gathering_task.py
+msgid "确认选中了可挖矿的资源后按一次 F，等待交互提示变化。"
+msgstr "採掘できる資源の選択を確認してから F を一度押し、操作の表示が変わるまで待ちます。"
+
+#: src/tasks/trigger/tool_gathering_task.py
+msgid "自动砍树"
+msgstr "自動伐採"
+
+#: src/tasks/trigger/tool_gathering_task.py
+msgid "确认选中了可砍伐的树木后按一次 F，等待交互提示变化。"
+msgstr "伐採できる木の選択を確認してから F を一度押し、操作の表示が変わるまで待ちます。"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "选择委托"
+msgstr "依頼を選択"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "每日委托-基础材料"
+msgstr "デイリー依頼 - 基本素材"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "每日委托-首领挑战"
+msgstr "デイリー依頼 - ボス挑戦"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "每日委托-武备获取"
+msgstr "デイリー依頼 - 装備獲得"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "银光闪闪"
+msgstr "銀の輝き"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "结晶萃取"
+msgstr "結晶抽出"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "千锤百炼"
+msgstr "千錘百錬"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "无惧之战砧"
+msgstr "恐れなき戦場"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "凋零的挽歌"
+msgstr "凋落の挽歌"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "温和的雷鸣"
+msgstr "穏やかな雷鳴"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "深巢梦魇"
+msgstr "深巣の悪夢"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "林间幻梦"
+msgstr "森に舞う幻夢"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "吞噬之渊"
+msgstr "貪食の深淵"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "焚灼之域"
+msgstr "灼熱の領域"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "苍雷之卫"
+msgstr "蒼雷の護り"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "烈炎之佑"
+msgstr "烈炎の護り"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "常青之庇"
+msgstr "常青の庇護"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "湍流之守"
+msgstr "急流の護り"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "丘薮之陲"
+msgstr "丘陵の辺境"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "长风之护"
+msgstr "大気の護り"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "厚岩之盾"
+msgstr "厚岩の重盾"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "严寒之屏"
+msgstr "厳寒の壁"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "日月之捍"
+msgstr "日月の守り"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "急炽之御"
+msgstr "急熾の守り"
