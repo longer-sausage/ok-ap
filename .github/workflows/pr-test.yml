@@ -69,6 +69,16 @@ jobs:
         run: |
           uv run --locked --no-sync python scripts/release/gen_release_requirements.py --check
 
+      - name: Build and test the native overlay
+        shell: pwsh
+        run: ./lite/build.ps1 -Test
+
+      - name: Upload the native overlay
+        uses: actions/upload-artifact@v6
+        with:
+          name: ok-ap-lite-windows-x64
+          path: build/lite/ok-ap-lite.exe
+
       - name: inline_ok_requirements
         env:
           RELEASE_TAG: ${{ steps.ref.outputs.branch }}

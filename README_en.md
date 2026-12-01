@@ -56,6 +56,10 @@ ok-script stores task and UI settings in `configs/`, logs in `logs/`, and diagno
 
 ## 📥 Download & Install
 
+**Lite overlay (story skip and Star Link)**. Releases that include the overlay provide a standalone `ok-ap-lite-*.exe`. Open it, check either feature, drag the title bar to move it, and close it to exit. It runs on x64 Windows 10 version 1703 or newer. Keep the game in the foreground with a visible 16:9 client in windowed or borderless mode. Switching away suspends capture until the game regains focus. If the game runs elevated, run the overlay elevated as well.
+
+To build the overlay, run `./lite/build.ps1 -Test` with PowerShell, Python with Pillow, and either MSVC x64 C++ tools or Zig. The executable is written to `build/lite/ok-ap-lite.exe`. Both features use built-in recognition settings. When running the full assistant alongside the overlay, enable each task in only one of the two applications.
+
 Installers and portable archives are available on [GitHub Releases](https://github.com/longer-sausage/ok-ap/releases).
 
 - **Mainland China**: Recommended to download `ok-ap-win32-China-setup-*.exe` (bundled runtime environment, uses domestic mirror for faster and more stable updates).

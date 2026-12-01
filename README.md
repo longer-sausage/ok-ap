@@ -50,6 +50,10 @@
 
 ## 📥 下载与安装
 
+**轻量浮窗（跳剧情、辅助星结）**　带有轻量版的 Release 提供单文件 `ok-ap-lite-*.exe`。双击后按需勾选两个开关，拖动标题栏可调整位置，关闭窗口即退出。运行只需 Windows 10 1703 或更新版本的 x64 系统。游戏需在前台，以窗口或无边框模式显示 16:9 画面，并保持识别区域可见。切出游戏自动暂停，切回后恢复。若游戏以管理员权限运行，浮窗也需以管理员权限启动。
+
+从源码构建浮窗需要带 Pillow 的 Python、PowerShell，以及 MSVC x64 C++ 工具或 Zig。运行 `./lite/build.ps1 -Test`，可执行文件在 `build/lite/ok-ap-lite.exe`。两个任务使用图集模板、按钮颜色和圆弧识别，独立运行时使用内置判据。完整版里启用的同名任务可先关闭，以免两边同时点击。
+
 - [Mirror酱](https://mirrorchyan.com/zh/projects?rid=OK-AzurPromilia)
 - [夸克网盘](https://pan.quark.cn/s/5f0cb1150fc4)
 - [百度网盘](https://pan.baidu.com/s/1gz4JZyMtvcXL6lL9xIPEQQ?pwd=okap)

@@ -402,6 +402,9 @@ jobs:
             Rename-Item -LiteralPath $_.FullName -NewName "$($_.BaseName)-$version$($_.Extension)"
           }
 
+          ./lite/build.ps1 -Test
+          Copy-Item -LiteralPath build/lite/ok-ap-lite.exe -Destination "pyappify_dist/ok-ap-lite-$version.exe"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v6
         with:
@@ -445,6 +448,7 @@ jobs:
 
             | 文件 / File | 适用情况 / When to use | 下载 / Download |
             | --- | --- | --- |
+            | `ok-ap-lite-${{ needs.prepare.outputs.safe_tag }}.exe` | 跳剧情和辅助星结的独立轻量浮窗。<br>*Standalone story-skip and Star Link overlay.* | [下载](https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.tag }}/ok-ap-lite-${{ needs.prepare.outputs.safe_tag }}.exe) |
             | `ok-ap-win32-China-setup-${{ needs.prepare.outputs.safe_tag }}.exe` | **中国大陆推荐。** 安装包自带运行环境，更新源为 CNB，国内下载与更新速度更快。<br>*Recommended in mainland China. The installer bundles its own runtime and updates from CNB, which is faster within China.* | [下载](https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.tag }}/ok-ap-win32-China-setup-${{ needs.prepare.outputs.safe_tag }}.exe) |
             | `ok-ap-win32-China-portable-${{ needs.prepare.outputs.safe_tag }}.7z` | 中国大陆免安装版。<br>*Portable for mainland China.* | [下载](https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.tag }}/ok-ap-win32-China-portable-${{ needs.prepare.outputs.safe_tag }}.7z) |
             | `ok-ap-win32-Global-setup-${{ needs.prepare.outputs.safe_tag }}.exe` | **海外推荐。** 安装包自带运行环境，更新源为 GitHub，无需访问国内服务。<br>*Recommended outside mainland China. The installer bundles its own runtime and updates from GitHub, with no dependency on China-only services.* | [下载](https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.tag }}/ok-ap-win32-Global-setup-${{ needs.prepare.outputs.safe_tag }}.exe) |
