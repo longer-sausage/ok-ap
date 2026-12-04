@@ -62,6 +62,8 @@ class Combat:
         *,
         team_manager: TeamManager | None = None,
         detect_in_combat: Callable[[], bool] | None = None,
+        battle_visible: Callable[[], bool] | None = None,
+        keep_battle_visible: Callable[[], bool] | None = None,
     ) -> None:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
@@ -83,8 +85,16 @@ class Combat:
         self.state = CombatState()
         self.last_result: CombatResult | None = None
         self.chars: list[BaseChar] = []
-        self._detector = detect_in_combat if detect_in_combat is not None else getattr(task, "detect_in_combat", None)
+        # 显式传入 battle_visible 时以证据模式工作，不再回退到任务自带的完整检测器。
+        self._detector = detect_in_combat if detect_in_combat is not None else (
+            None if battle_visible is not None else getattr(task, "detect_in_combat", None)
+        )
+        # HUD 证据只回答“画面上有没有战斗信号”；入战与脱战决策统一走 detect_in_combat 的宽限逻辑。
+        self._battle_evidence = battle_visible
+        # 战斗中可改用更宽松的证据，血条残缺也视为仍在战斗。
+        self._keep_evidence = keep_battle_visible
         self._last_battle_hud = -inf
+        self._force_combat_until = -inf
         self.combat_end_condition: Callable[[], bool] | None = None
         self.sleep_check_interval = 0.4
         self.switch_char_time_out = 5.0
@@ -156,19 +166,39 @@ class Combat:
         if missing:
             raise CombatTeamError(f"Required character missing from detected team: {', '.join(sorted(missing))}")
 
+    def request_combat(self, seconds: float = 3.0) -> None:
+        """用户主动按下技能键时延后脱战判定，避免 HUD 短暂隐藏导致提前退出战斗。"""
+        if seconds <= 0:
+            return
+        until = self.task.active_time() + seconds
+        if until > self._force_combat_until:
+            self._force_combat_until = until
+
+    def force_combat_active(self) -> bool:
+        """当前是否处于用户按键带来的强制战斗窗口内。"""
+        return self.task.active_time() < self._force_combat_until
+
     def detect_in_combat(self) -> bool:
-        """场景可覆盖默认的委托倒计时与敌方血条判据。"""
+        """入战与脱战的统一判据：证据刷新计时，宽限期内保持战斗。"""
+        now = self.task.active_time()
+        # 用户刚按过 E/R 说明仍在战斗，直接视为在战斗并刷新 HUD 计时。
+        if now < self._force_combat_until:
+            self._last_battle_hud = now
+            return True
         if self._detector is not None:
             return self._detector()
-        frame = self.task.frame
-        now = self.task.active_time()
-        if battle_visible(frame):
+        if self.state.active and self._keep_evidence is not None:
+            # 战斗中用更宽松的脱战证据：血条被特效遮挡一部分也继续战斗。
+            evidence = self._keep_evidence()
+        else:
+            evidence = self._battle_evidence() if self._battle_evidence is not None else battle_visible(self.task.frame)
+        if evidence:
             self._last_battle_hud = now
             return True
         if not self.state.active:
             return False
         # 星决技演出隐藏整个 HUD。队伍仍可见时只容忍短暂的转镜头和换波。
-        hud_visible, _, _ = self.team_manager.team_state(frame)
+        hud_visible, _, _ = self.team_manager.team_state(self.task.frame)
         return now - self._last_battle_hud < (0.8 if hud_visible else 6.0)
 
     def detect_enter_combat(self) -> bool:
@@ -304,6 +334,8 @@ class Combat:
         self.state.clear_hud()
         if isinstance(scene := self.task.scene, CombatScene):
             scene.checked.discard(self)
+        # 状态发布放在所有清理完成后，避免翻译/UI 异常打断场景与队伍状态回收。
+        self.task.info_set("战斗状态", self.task.tr("非战斗"))
         return False
 
     def reset_combat_state(self, reason: str = "combat reset") -> None:
@@ -327,6 +359,7 @@ class Combat:
                     return self._leave("combat ended")
         elif self.detect_enter_combat() and self.load_chars():
             self.state.active = True
+            self.task.info_set("战斗状态", self.task.tr("战斗中"))
         else:
             return False
         if isinstance(scene, CombatScene):

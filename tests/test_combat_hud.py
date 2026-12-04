@@ -123,3 +123,24 @@ class TestCombatHud(unittest.TestCase):
             for size in ((1280, 720), (1920, 1080), (2560, 1440)):
                 with self.subTest(sample=index, size=size):
                     self.assertFalse(battle_visible(cv2.resize(frame, size)))
+
+    def test_configurable_bar_and_timer_thresholds(self):
+        frame, = hud_frames("enemy_bar.png", 1, 936, 440)
+        resized = cv2.resize(frame, (2560, 1440))
+        # 不传参数必须与上游默认行为一致。
+        self.assertTrue(battle_visible(resized))
+        self.assertTrue(battle_visible(resized, bar_threshold=0.55, red_threshold=1.0))
+        # 更严格（提高灵敏度 / 提高色带比例）应拒绝该血条。
+        self.assertFalse(battle_visible(resized, red_threshold=3.0))
+        timer, = hud_frames("timers.png", 1, 835, 146)
+        self.assertTrue(battle_visible(timer))
+        self.assertFalse(battle_visible(timer, detect_timer=False))
+
+    def test_lenient_exit_threshold_still_rejects_xiaoyu_fan(self):
+        """脱战放宽红色灵敏度后，小玉挥扇特效仍不能被误判成血条。"""
+        for index, frame in enumerate(hud_frames("xiaoyu_attacks.webp", 3, 860, 600)):
+            for size in ((1280, 720), (1920, 1080), (2560, 1440)):
+                with self.subTest(sample=index, size=size):
+                    # 脱战默认：色带比例保持 0.55，仅放宽红色灵敏度到 0.70。
+                    self.assertFalse(battle_visible(cv2.resize(frame, size),
+                                                    bar_threshold=0.55, red_threshold=0.70))

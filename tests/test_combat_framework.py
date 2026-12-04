@@ -323,6 +323,117 @@ class TestCombatState(unittest.TestCase):
             combat.check_combat()
         self.assertFalse(combat.state.active)
 
+    def test_evidence_mode_holds_combat_and_never_reidentifies_mid_fight(self):
+        """证据模式：HUD 消失在宽限期内保持战斗，中途恢复也不重新识别队伍。"""
+        task = GameTask()
+        visible = {"hud": True}
+
+        def evidence():
+            return visible["hud"]
+
+        manager = TeamManager()
+        manager.team_state = lambda frame: task.hud
+        with patch.object(manager, "instantiate", side_effect=manager.instantiate) as identify:
+            combat = Combat(task, META, team_manager=manager, battle_visible=evidence)
+            task.info_set = Mock()
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            self.assertTrue(combat.state.active)
+            first = combat.chars[0]
+            # HUD 被技能演出遮挡：宽限期内仍视为战斗，不重新识别。
+            visible["hud"] = False
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            self.assertTrue(combat.state.active)
+            self.assertIs(combat.chars[0], first)
+            # 血条重新出现：继续同一场战斗，队伍对象不变。
+            visible["hud"] = True
+            task.next_frame()
+            self.assertTrue(combat.in_combat())
+            self.assertIs(combat.chars[0], first)
+            identify.assert_called_once()
+            # 队伍可见且持续看不到战斗信号，超过宽限后才确认脱战。
+            visible["hud"] = False
+            task.now += 0.9
+            task.next_frame()
+            self.assertFalse(combat.in_combat())
+            self.assertFalse(combat.state.active)
+            identify.assert_called_once()
+            self.assertEqual(
+                [call.args[1] for call in task.info_set.call_args_list if call.args[0] == "战斗状态"],
+                ["战斗中", "非战斗"],
+            )
+
+    def test_evidence_mode_forces_entry_on_skill_key_without_hud(self):
+        """证据模式下按 E/R：即使画面没有战斗信号也立即入战。"""
+        task = GameTask()
+        manager = TeamManager()
+        manager.team_state = lambda frame: task.hud
+        combat = Combat(task, META, team_manager=manager, battle_visible=lambda: False)
+        combat.request_combat(3.0)
+        self.assertTrue(combat.force_combat_active())
+        task.next_frame()
+        self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.state.active)
+
+    def test_dual_evidence_enters_strict_and_holds_lenient(self):
+        """入战只用严格证据；战斗中改用宽松证据维持，宽松证据也消失才走宽限脱战。"""
+        task = GameTask()
+        manager = TeamManager()
+        manager.team_state = lambda frame: task.hud
+        enter = Mock(return_value=False)
+        keep = Mock(return_value=True)
+        combat = Combat(task, META, team_manager=manager, battle_visible=enter, keep_battle_visible=keep)
+        task.next_frame()
+        # 入战阶段只看严格证据：严格证据不出现就不得入战，宽松证据不参与。
+        self.assertFalse(combat.in_combat())
+        enter.assert_called()
+        keep.assert_not_called()
+        # 按键强制入战后，脱战判定切换到宽松证据。
+        combat.request_combat(3.0)
+        self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.state.active)
+        task.now += 3.1
+        task.next_frame()
+        self.assertTrue(combat.in_combat())
+        keep.assert_called()
+        # 宽松证据持续出现：即使超过 HUD 宽限（0.8/6 秒）也保持战斗。
+        task.now += 7.0
+        task.next_frame()
+        self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.state.active)
+        # 宽松证据也消失，超过队伍可见的宽限后才确认脱战。
+        keep.return_value = False
+        task.now += 1.0
+        task.next_frame()
+        self.assertFalse(combat.in_combat())
+        self.assertFalse(combat.state.active)
+
+    def test_request_combat_keeps_fight_alive_through_hidden_hud(self):
+        """按下 E/Q/R 后即使 HUD 全黑也保持战斗，窗口结束才允许脱战。"""
+        combat = make_combat()
+        combat.task.next_frame()
+        self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.state.active)
+        # HUD 消失，但用户刚按过技能键 → 仍视为战斗进行中。
+        combat.task.battle_visible = False
+        combat.request_combat(3.0)
+        self.assertTrue(combat.force_combat_active())
+        combat.task.next_frame()
+        self.assertTrue(combat.in_combat())
+        self.assertTrue(combat.state.active)
+        # 强制窗口结束后，HUD 依旧不可见 → 正常脱战。
+        combat.task.now += 3.1
+        combat.task.next_frame()
+        self.assertFalse(combat.in_combat())
+        self.assertFalse(combat.state.active)
+
+    def test_request_combat_ignores_non_positive_duration(self):
+        combat = make_combat()
+        combat.task.next_frame()
+        combat.request_combat(0)
+        self.assertFalse(combat.force_combat_active())
+
     def test_host_owns_reentrancy_flag_and_disabled_propagates(self):
         combat = make_combat()
         for previous in (False, True):
@@ -420,8 +531,8 @@ class TestCombatRotations(unittest.TestCase):
         self.assertEqual(task.send_key.call_args_list, [call("lshift", down_time=.08), call("space", down_time=.08)])
         task.click.assert_called_once_with(key="right", down_time=.08)
 
-    def test_hold_releases_original_input_on_interruption(self):
-        for interruption in ("switch", "reconnect", "disabled", "combat_end"):
+    def test_hold_releases_original_input_on_switch_disconnect_or_exception(self):
+        for interruption in ("switch", "reconnect", "disabled"):
             with self.subTest(interruption=interruption):
                 combat = make_combat()
                 self.assertTrue(combat.in_combat())
@@ -429,11 +540,9 @@ class TestCombatRotations(unittest.TestCase):
                 task = combat.task
                 original = task.executor.interaction
 
-                def interrupt(key, interruption=interruption, task=task):
+                def interrupt(key):
                     if interruption == "disabled":
                         task.next_frame = Mock(side_effect=TaskDisabledException)
-                    elif interruption == "combat_end":
-                        task.battle_visible = False
                     elif interruption == "switch":
                         task.hud = (True, 1, 3)
                     else:
@@ -442,9 +551,6 @@ class TestCombatRotations(unittest.TestCase):
                 original.mouse_down.side_effect = interrupt
                 if interruption == "disabled":
                     with self.assertRaises(TaskDisabledException):
-                        char.hold_attack(1.4)
-                elif interruption == "combat_end":
-                    with self.assertRaises(NotInCombatException):
                         char.hold_attack(1.4)
                 else:
                     self.assertFalse(char.hold_attack(1.4))
