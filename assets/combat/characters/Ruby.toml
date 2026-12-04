@@ -1,0 +1,4 @@
+display_name = "红宝石"
+role = "猛攻"
+# https://azuprohub.com/zh-cn/characters/ruby/
+rotation = [{ skill = "e" }, { hold_attack = 0.55 }, { attack = 5 }, { skill = "r" }, { skill = "q" }]

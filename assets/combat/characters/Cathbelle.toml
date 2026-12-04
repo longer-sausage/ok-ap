@@ -1,0 +1,4 @@
+display_name = "姬瑟贝露"
+role = "破坏"
+# https://azuprohub.com/zh-cn/characters/cathbelle/
+rotation = [{ skill = "e", then = [{ hold_attack = 0.55 }] }, { skill = "r", then = [{ hold_attack = 0.55 }] }, { attack = 2 }, { hold_attack = 0.55 }, { skill = "q" }]

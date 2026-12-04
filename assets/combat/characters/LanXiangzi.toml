@@ -1,0 +1,4 @@
+display_name = "兰香子"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/lan-xiangzi/
+rotation = [{ skill = "e" }, { attack = 4 }, { skill = "r" }, { skill = "q" }]

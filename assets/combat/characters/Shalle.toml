@@ -1,0 +1,4 @@
+display_name = "夏儿"
+role = "爆发"
+# https://azuprohub.com/zh-cn/characters/shalle/
+rotation = [{ skill = "e" }, { hold_attack = 1.0 }, { attack = 2 }, { skill = "r", then = [{ hold_attack = 1.0 }] }, { skill = "q" }]

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from src import char
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
+from src.combat.character_plan import CHARACTER_DIRECTORY, ConfiguredChar, load_character_plans
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -46,14 +47,23 @@ class CharSpec:
 class CharFactory:
     """按专属角色类的稳定类名提供选项并实例化，未知槽位使用基类。"""
 
-    def __init__(self, default_char_cls: type[BaseChar] = BaseChar) -> None:
+    def __init__(self, default_char_cls: type[BaseChar] = BaseChar, *,
+                 configured: bool = False, character_directory=CHARACTER_DIRECTORY) -> None:
         self.default_char_cls = default_char_cls
         self._entries: dict[str, CharSpec] = {}
-        for cls in _char_classes():
+        for cls in (() if configured else _char_classes()):
             name = cls.__name__
             if normalize_binding_name(name) == BASE_CHAR_NAME or name in self._entries:
                 raise ValueError(f"Reserved or duplicate Char name: {name!r} in {cls.__module__}")
             self._entries[name] = CharSpec(name, _display_msgid(cls), cls, {})
+        for plan in load_character_plans(character_directory).values():
+            previous = self.get_spec(plan.name)
+            if configured:
+                spec = CharSpec(plan.name, plan.display_name, ConfiguredChar, {"plan": plan})
+            else:
+                cls = previous.cls if previous else self.default_char_cls
+                spec = CharSpec(plan.name, plan.display_name, cls, {})
+            self._entries[plan.name] = spec
 
     def register(self, name: str, cls: type[BaseChar], *, display_msgid: str | None = None,
                  **kwargs: Any) -> CharSpec:

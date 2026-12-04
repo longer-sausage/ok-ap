@@ -645,3 +645,66 @@ msgstr "아직 시작 지점에 있습니다. 다음 지점으로 이동한 후 
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "새 도착 지점이 다음 구간의 시작 지점과 너무 멀어 기존 구간을 유지했습니다. 다음 구간의 시작 지점 근처에서 기록을 종료하세요."
+
+msgid "单场战斗限时（秒）"
+msgstr "전투당 제한 시간(초)"
+
+msgid "-1 沿用正常脱战判定。超时后等待战斗信号消失，再接管下一场。"
+msgstr "-1이면 기본 전투 종료 판정을 사용합니다. 시간이 지나면 전투 표시가 사라진 뒤 다음 전투를 시작합니다."
+
+msgid "1号位未知角色定位"
+msgstr "1번 슬롯 미확인 캐릭터 역할"
+
+msgid "2号位未知角色定位"
+msgstr "2번 슬롯 미확인 캐릭터 역할"
+
+msgid "3号位未知角色定位"
+msgstr "3번 슬롯 미확인 캐릭터 역할"
+
+msgid "仅在该槽位未识别到角色时使用。"
+msgstr "이 슬롯의 캐릭터를 인식하지 못했을 때만 적용합니다."
+
+msgid "未指定"
+msgstr "미지정"
+
+msgid "爆发"
+msgstr "폭발"
+
+msgid "破坏"
+msgstr "파괴"
+
+msgid "猛攻"
+msgstr "맹공"
+
+msgid "增幅"
+msgstr "증폭"
+
+msgid "赋予"
+msgstr "부여"
+
+msgid "主角"
+msgstr "주인공"
+
+msgid "闪光采样频率（Hz）"
+msgstr "섬광 샘플링 속도(Hz)"
+
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "목표 섬광 샘플링 속도입니다. 실제 속도는 게임과 캡처 방식에 따라 다릅니다."
+
+msgid "战斗闪光采样"
+msgstr "전투 섬광 캡처"
+
+msgid "连续采集三秒，用于检查格挡提示。"
+msgstr "가드 신호를 확인할 수 있도록 3초 동안 화면을 캡처합니다."
+
+msgid "自动闪避与弹反"
+msgstr "자동 회피 및 반격"
+
+msgid "红光闪避键"
+msgstr "붉은 섬광 회피 키"
+
+msgid "黄光弹反键"
+msgstr "노란 섬광 반격 키"
+
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "게임 키 설정과 같게 입력하세요. 마우스 버튼은 mouse_left, mouse_right 또는 mouse_middle을 사용합니다."

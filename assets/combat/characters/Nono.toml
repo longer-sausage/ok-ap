@@ -1,0 +1,4 @@
+display_name = "诺诺"
+role = "破坏"
+# https://azuprohub.com/zh-cn/characters/nono/
+rotation = [{ skill_once = "e", settle = 0.15, then = [{ attack = 1 }] }, { skill = "r", then = [{ attack = 1 }] }, { skill = "q" }, { attack = 2 }]

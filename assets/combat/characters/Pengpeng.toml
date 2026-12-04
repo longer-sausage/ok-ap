@@ -1,0 +1,4 @@
+display_name = "芃芃"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/pengpeng/
+rotation = [{ attack = 4 }, { hold_attack = 0.55 }, { skill = "e" }, { skill = "r" }, { skill = "q" }]

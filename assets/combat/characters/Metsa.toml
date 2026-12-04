@@ -1,0 +1,9 @@
+display_name = "米砂"
+role = "赋予"
+# https://azuprohub.com/zh-cn/characters/metsa/
+rotation = [
+    { skill = "r" },
+    { skill = "e" },
+    { skill = "q" },
+    { hold_attack = 0.65, settle = 0.35 },
+]

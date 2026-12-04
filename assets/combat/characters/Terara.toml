@@ -1,0 +1,4 @@
+display_name = "忒拉拉"
+role = "猛攻"
+# https://azuprohub.com/zh-cn/characters/terara/
+rotation = [{ hold_attack = 1.8 }, { skill = "e" }, { hold_attack = 1.8 }, { skill = "r" }, { skill = "q" }, { attack = 5 }]

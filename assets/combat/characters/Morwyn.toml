@@ -1,0 +1,23 @@
+display_name = "末音"
+role = "猛攻"
+# https://azuprohub.com/zh-cn/characters/morwyn/
+defer_opening = true
+wait_for_allies = "all"
+switch_priority = "HIGH"
+
+[[rotation]]
+skill = "q"
+
+[[rotation]]
+if_skill_ready = "r"
+then = [
+    { attack = 3 },
+    { skill_once = "e", settle = 0.35, then = [{ attack = 3 }] },
+    { skill = "r", then = [{ wait = 0.45 }, { skill_once = "e", settle = 0.35, then = [{ attack = 3 }] }] },
+]
+otherwise = [
+    { attack = 2 },
+    { skill_once = "e", settle = 0.35, then = [{ attack = 2 }] },
+    { skill_once = "e", settle = 0.35, then = [{ attack = 2 }] },
+    { attack = 5 },
+]

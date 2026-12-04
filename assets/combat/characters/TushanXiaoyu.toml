@@ -1,0 +1,8 @@
+display_name = "涂山小玉"
+role = "猛攻"
+# https://azuprohub.com/zh-cn/characters/tushan-xiaoyu/
+defer_opening = true
+wait_for_allies = "all"
+switch_priority = "HIGH"
+# The fan-bond action reads the fan HUD. The value is the effect duration in seconds.
+rotation = [{ fan_bond = 10.0 }]

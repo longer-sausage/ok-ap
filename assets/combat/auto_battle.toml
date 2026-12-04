@@ -1,0 +1,26 @@
+# Leave empty to select character plans by portrait binding.
+# Character IDs are the TOML filenames under characters/, without .toml.
+# Set to "example" to run the configured team. Slots must match the in-game order.
+active_team = ""
+
+[attack]
+# Treat the middle-click lock-on star as a target, even before the health bar appears.
+use_lock_marker = true
+# Pause input after a confirmed target has been missing this long.
+pause_after_missing_ms = 250
+# Require this many consecutive target frames when confirming or reacquiring the target.
+resume_after_visible_frames = 2
+
+[rotation]
+# Give each confirmed on-field character time to finish a useful rotation.
+minimum_field_seconds = 3.0
+
+[hud]
+# Recheck the slot and each queried skill independently after this many new frames.
+# A sent switch or skill key requests a fresh reading on the next frame.
+slot_refresh_frames = 3
+skill_refresh_frames = 4
+
+[teams.example]
+slots = ["Starborn", "Metsa", "Mitty"]
+opener = 1

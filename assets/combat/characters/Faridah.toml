@@ -1,0 +1,4 @@
+display_name = "法兰塔"
+role = "破坏"
+# https://azuprohub.com/zh-cn/characters/faridah/
+rotation = [{ skill_once = "e", settle = 0.15, then = [{ attack = 3 }] }, { skill = "r" }, { skill = "q" }, { attack = 2 }]

@@ -15,15 +15,27 @@ class TushanXiaoyu(BaseChar):
                 else SwitchPriority.LOW)
 
     def do_perform(self) -> None:
-        burst_cast = self.cast_rotation()
-        now = self.task.active_time()
+        FanBondAction(self, self.BOND_DURATION).run()
+
+
+class FanBondAction:
+    """按扇面 HUD 组织蓄能和结缘期间的攻击。"""
+
+    def __init__(self, actor: BaseChar, duration: float):
+        self.actor = actor
+        self.duration = duration
+
+    def run(self):
+        actor = self.actor
+        burst_cast = actor.cast_rotation()
+        now = actor.task.active_time()
         burst_until = now + 6.0 if burst_cast else -inf
         next_heavy = now + 0.45
         next_attack = next_burst = now
         saw_bond = False
-        frames = self.action_frames(inf)
+        frames = actor.action_frames(inf)
         for frame in frames:
-            now = self.task.active_time()
+            now = actor.task.active_time()
             fan = read_xiaoyu_fan(frame)
             # 星决技触发后，扇面刚亮起时也可能完全展开。自然蓄满要看到扇面合拢。
             bonded = fan is not None and (fan.bonded or (now < burst_until and fan.lit))
@@ -33,32 +45,33 @@ class TushanXiaoyu(BaseChar):
             saw_bond = bonded
 
             charging = not bonded and now >= burst_until
-            if charging and now >= next_burst and self.skill_ready("r", frame=frame):
-                if self.cast_skill("r"):
-                    burst_until = self.task.active_time() + 6.0
-                next_burst = self.task.active_time() + 2.0
+            if charging and now >= next_burst and actor.skill_ready("r", frame=frame):
+                if actor.cast_skill("r"):
+                    burst_until = actor.task.active_time() + 6.0
+                next_burst = actor.task.active_time() + 2.0
                 continue
             if now >= next_attack:
                 if charging and now >= next_heavy:
                     # 重击每次命中积攒缘结值，两次长按之间衔接普通攻击。
-                    self.hold_attack(0.65)
+                    actor.hold_attack(0.65)
                     next_heavy = now + 1.6
                 else:
-                    self.normal_attack(interval=0)
-                next_attack = self.task.active_time() + 0.15
+                    actor.normal_attack(interval=0)
+                next_attack = actor.task.active_time() + 0.15
 
     def _finish_bond(self, frames, fan, burst_until: float) -> None:
         """持续普攻至折扇复位。扇面被遮挡时，从确认结缘起等满一次效果时长。"""
-        now = self.task.active_time()
-        obscured_until = now + self.BOND_DURATION
-        expected_end = now + self.BOND_DURATION * fan.angle / 60
+        actor = self.actor
+        now = actor.task.active_time()
+        obscured_until = now + self.duration
+        expected_end = now + self.duration * fan.angle / 60
         next_attack = now
         empty_frames = 0
         for frame in frames:
-            now = self.task.active_time()
+            now = actor.task.active_time()
             fan = read_xiaoyu_fan(frame)
             if fan is not None and (fan.bonded or (now < burst_until and fan.lit)):
-                expected_end = now + self.BOND_DURATION * fan.angle / 60
+                expected_end = now + self.duration * fan.angle / 60
                 empty_frames = 0
             else:
                 empty = fan is not None and not fan.lit and fan.angle >= 58
@@ -67,5 +80,5 @@ class TushanXiaoyu(BaseChar):
                     return
 
             if now >= next_attack:
-                self.normal_attack(interval=0)
-                next_attack = self.task.active_time() + 0.15
+                actor.normal_attack(interval=0)
+                next_attack = actor.task.active_time() + 0.15

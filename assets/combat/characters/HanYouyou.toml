@@ -1,0 +1,4 @@
+display_name = "寒悠悠"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/han-youyou/
+rotation = [{ skill = "e", then = [{ hold_attack = 0.8 }] }, { skill = "r" }, { skill = "q" }]

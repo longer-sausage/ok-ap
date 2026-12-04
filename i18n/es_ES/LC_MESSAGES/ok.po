@@ -657,3 +657,66 @@ msgstr "Sigues en el punto de partida. Avanza hasta el siguiente punto antes de 
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "El nuevo punto final está demasiado lejos del siguiente tramo. Se conservó el tramo original. Termina la grabación cerca del inicio del siguiente tramo."
+
+msgid "单场战斗限时（秒）"
+msgstr "Límite por combate (segundos)"
+
+msgid "-1 沿用正常脱战判定。超时后等待战斗信号消失，再接管下一场。"
+msgstr "Usa -1 para el fin de combate normal. Al agotar el tiempo, espera a que desaparezcan las señales de combate."
+
+msgid "1号位未知角色定位"
+msgstr "Rol desconocido en la ranura 1"
+
+msgid "2号位未知角色定位"
+msgstr "Rol desconocido en la ranura 2"
+
+msgid "3号位未知角色定位"
+msgstr "Rol desconocido en la ranura 3"
+
+msgid "仅在该槽位未识别到角色时使用。"
+msgstr "Solo se aplica si no se reconoce al personaje de esta ranura."
+
+msgid "未指定"
+msgstr "Sin asignar"
+
+msgid "爆发"
+msgstr "Ráfaga"
+
+msgid "破坏"
+msgstr "Ruptura"
+
+msgid "猛攻"
+msgstr "Asalto"
+
+msgid "增幅"
+msgstr "Amplificación"
+
+msgid "赋予"
+msgstr "Imbuición"
+
+msgid "主角"
+msgstr "Protagonista"
+
+msgid "闪光采样频率（Hz）"
+msgstr "Frecuencia de muestreo de destellos (Hz)"
+
+msgid "闪光采样的目标帧率，实际帧率取决于游戏和截图方式。"
+msgstr "Frecuencia objetivo de muestreo. La frecuencia real depende del juego y del método de captura."
+
+msgid "战斗闪光采样"
+msgstr "Capturar destellos de combate"
+
+msgid "连续采集三秒，用于检查格挡提示。"
+msgstr "Captura tres segundos de imágenes para revisar las señales de bloqueo."
+
+msgid "自动闪避与弹反"
+msgstr "Esquiva y contraataque automáticos"
+
+msgid "红光闪避键"
+msgstr "Tecla de esquiva para destello rojo"
+
+msgid "黄光弹反键"
+msgstr "Tecla de contraataque para destello amarillo"
+
+msgid "游戏改键时填写对应键名。鼠标键用 mouse_left、mouse_right 或 mouse_middle。"
+msgstr "Usa la tecla asignada en el juego. Para el ratón, usa mouse_left, mouse_right o mouse_middle."

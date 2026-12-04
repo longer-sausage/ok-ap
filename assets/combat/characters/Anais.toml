@@ -1,0 +1,5 @@
+display_name = "艾妮丝"
+role = "赋予"
+# https://azuprohub.com/zh-cn/characters/anais/
+# Prioritize the healing and Light mark from E.
+rotation = [{ skill = "e" }, { skill = "q" }]

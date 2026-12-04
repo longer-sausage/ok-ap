@@ -1,0 +1,4 @@
+display_name = "卡塔露"
+role = "赋予"
+# https://azuprohub.com/zh-cn/characters/katalua/
+rotation = [{ skill = "e" }, { skill = "r" }, { skill = "q" }, { hold_attack = 3.1, settle = 0.2 }]

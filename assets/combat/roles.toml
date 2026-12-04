@@ -1,0 +1,18 @@
+# Conservative defaults based on team role. Exact character timing belongs in characters/.
+["爆发"]
+rotation = [{ skill = "q" }, { skill = "e" }, { skill = "r" }, { attack = 3 }]
+
+["破坏"]
+rotation = [{ skill = "e" }, { attack = 2 }, { hold_attack = 0.55 }, { skill = "r" }, { skill = "q" }]
+
+["猛攻"]
+rotation = [{ skill = "e" }, { skill = "q" }, { skill = "r" }, { attack = 4 }]
+
+["增幅"]
+rotation = [{ skill = "e" }, { skill = "r" }, { skill = "q" }, { attack = 1 }]
+
+["赋予"]
+rotation = [{ skill = "e" }, { skill = "r" }, { skill = "q" }, { attack = 2 }]
+
+["主角"]
+rotation = [{ skill = "e" }, { skill = "q" }, { skill = "r" }, { attack = 2 }]

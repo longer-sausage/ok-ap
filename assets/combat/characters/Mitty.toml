@@ -1,0 +1,10 @@
+display_name = "米蒂"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/mitty/
+wait_for_allies = "openers"
+rotation = [
+    { skill = "e" },
+    { skill = "q" },
+    { hold_attack = 1.4, settle = 0.25 },
+    { skill = "r" },
+]

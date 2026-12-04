@@ -1,0 +1,4 @@
+display_name = "西芙莉雅"
+role = "猛攻"
+# https://azuprohub.com/zh-cn/characters/symphoria/
+rotation = [{ skill = "e" }, { skill = "q" }, { skill = "r" }, { attack = 4 }]

@@ -1,0 +1,4 @@
+display_name = "枫糖"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/maple/
+rotation = [{ hold_attack = 0.65 }, { skill_once = "e" }, { skill_once = "e" }, { skill = "r" }, { skill = "q" }]

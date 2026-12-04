@@ -1,0 +1,4 @@
+display_name = "阿比"
+role = "破坏"
+# https://azuprohub.com/zh-cn/characters/abby/
+rotation = [{ attack = 3 }, { hold_attack = 0.65 }, { skill = "e" }, { skill = "r" }, { skill = "q" }]

@@ -1,0 +1,4 @@
+display_name = "璐璐卡"
+role = "赋予"
+# https://azuprohub.com/zh-cn/characters/luruka/
+rotation = [{ attack = 3 }, { hold_attack = 0.9, settle = 0.2 }, { skill = "e" }, { skill = "r" }, { skill = "q" }]

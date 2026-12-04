@@ -1,0 +1,4 @@
+display_name = "莉莉"
+role = "增幅"
+# https://azuprohub.com/zh-cn/characters/lily/
+rotation = [{ skill = "e" }, { skill = "r" }, { skill = "q" }]

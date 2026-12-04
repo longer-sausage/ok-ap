@@ -1,0 +1,5 @@
+display_name = "佩佩"
+role = "爆发"
+# https://azuprohub.com/zh-cn/characters/peipei/
+# Fixed charge duration is a fallback until the charge flash can be detected.
+rotation = [{ skill = "e" }, { hold_attack = 1.0 }, { skill = "r", then = [{ hold_attack = 1.0 }] }, { skill = "q" }]

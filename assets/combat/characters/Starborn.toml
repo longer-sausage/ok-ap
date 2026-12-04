@@ -1,0 +1,4 @@
+display_name = "星临者"
+role = "主角"
+# https://azuprohub.com/zh-cn/characters/starborn/
+rotation = [{ skill = "e" }, { skill = "r" }, { skill = "q" }, { attack = 2 }]
