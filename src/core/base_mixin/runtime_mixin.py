@@ -23,6 +23,7 @@ from src.image.button_detector import (
     ButtonThresholds,
 )
 from src.image.frame_processes import isolate_by_hsv_ranges
+from src.interaction.game_bindings import binding, press, release, tap
 from src.interaction.key import move_keys as send_move_keys
 from src.interaction.mouse import (
     active_and_send_mouse_delta as send_mouse_delta,
@@ -391,10 +392,14 @@ class RuntimeMixin:
             y = round(self.height * 0.5)
 
         if alt:
-            self.send_key_down("alt")
-            self.sleep(0.5)
-            run_at_window_pos(hwnd, pyautogui.click, x, y)
-            self.send_key_up("alt")
+            key = binding("alt")
+            if press(self, key) is False:
+                return
+            try:
+                self.sleep(0.5)
+                run_at_window_pos(hwnd, pyautogui.click, x, y)
+            finally:
+                release(self, key)
         else:
             run_at_window_pos(hwnd, pyautogui.click, x, y)
 
@@ -891,7 +896,7 @@ class RuntimeMixin:
         Returns:
             Any: send_key 的返回值。
         """
-        return self.send_key(key, interval=interval, down_time=down_time, after_sleep=after_sleep)
+        return tap(self, key, interval=interval, down_time=down_time, after_sleep=after_sleep)
 
     def move_keys(self, keys, duration, need_back=False):
         """
@@ -925,7 +930,7 @@ class RuntimeMixin:
         move_thread = threading.Thread(target=self.move_keys, args=(direction_key, pre_hold), daemon=True)
         move_thread.start()
         self.sleep(0.005)
-        self.press_key("lshift", down_time=dodge_down_time)
+        tap(self, "lshift", down_time=dodge_down_time)
         move_thread.join(timeout=max(pre_hold + 0.002, 0.05))
         if after_sleep > 0:
             self.sleep(after_sleep)
@@ -1010,7 +1015,9 @@ class RuntimeMixin:
         after_sleep: float = 0,
         key: str = "left",
     ):
-        self.send_key_down("alt")
+        cursor_key = binding("alt")
+        if press(self, cursor_key) is False:
+            return
         try:
             self.sleep(0.5)
             self.click(
@@ -1025,7 +1032,7 @@ class RuntimeMixin:
                 key=key,
             )
         finally:
-            self.send_key_up("alt")
+            release(self, cursor_key)
 
     # ── Action 生命周期 ─────────────────────────────────
 

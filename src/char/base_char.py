@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from ok import Logger
 
 from src.image.combat_hud import skill_ready
+from src.interaction.game_bindings import binding, press, release, tap, tap_dodge
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -151,7 +152,7 @@ class BaseChar:
         if key not in ("r", "e", "q") or not isfinite(settle) or settle < 0:
             raise ValueError("Expected r/e/q and a finite nonnegative settle time")
         for frame in self.action_frames(1.0):
-            if not self.skill_ready(key, frame=frame) or self.task.send_key(key) is False:
+            if not self.skill_ready(key, frame=frame) or tap(self.task, key) is False:
                 return SkillCastResult.NOT_SENT
             break
         else:
@@ -173,7 +174,7 @@ class BaseChar:
                 return last_press is not None
             now = self.task.active_time()
             if last_press is None or now - last_press >= 0.22:
-                self.task.send_key(key)
+                tap(self.task, key)
                 last_press = now
         return False
 
@@ -195,7 +196,7 @@ class BaseChar:
         for _ in self.action_frames(count * (interval + down_time) + 2.0):
             if self.task.active_time() < next_attack:
                 continue
-            if self.task.click(down_time=down_time) is False:
+            if tap(self.task, "mouse_left", down_time=down_time) is False:
                 return False
             count -= 1
             if not count:
@@ -210,25 +211,27 @@ class BaseChar:
         if not self.wait_action():
             return False
         interaction = self.task.executor.interaction
+        physical = binding("mouse_left")
         try:
-            interaction.mouse_down(key="left")
+            if press(interaction, physical) is False:
+                return False
             for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                 self.check_combat()
                 if (self.task.executor.interaction is not interaction or not self.state.active
                         or self.combat.update_state(frame) is not self or self.combat.handle_frame_action()):
                     return False
         finally:
-            interaction.mouse_up(key="left")
+            release(interaction, physical)
         return not settle or self.wait_action(settle)
 
     def dodge(self) -> bool:
-        return self.wait_action() and self.task.send_key("lshift", down_time=0.08) is not False
+        return self.wait_action() and tap_dodge(self.task) is not False
 
     def jump(self) -> bool:
-        return self.wait_action() and self.task.send_key("space", down_time=0.08) is not False
+        return self.wait_action() and tap(self.task, "space", down_time=0.08) is not False
 
     def block(self) -> bool:
-        return self.wait_action() and self.task.click(key="right", down_time=0.08) is not False
+        return self.wait_action() and tap(self.task, "mouse_right", down_time=0.08) is not False
 
     def sleep(self, sec: float, check_combat: bool = True) -> None:
         self.combat.sleep(sec, check_combat=check_combat)

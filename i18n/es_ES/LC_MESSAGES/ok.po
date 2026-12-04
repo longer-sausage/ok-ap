@@ -657,3 +657,133 @@ msgstr "Sigues en el punto de partida. Avanza hasta el siguiente punto antes de 
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "El nuevo punto final está demasiado lejos del siguiente tramo. Se conservó el tramo original. Termina la grabación cerca del inicio del siguiente tramo."
+
+msgid "游戏键位"
+msgstr "Controles del juego"
+
+msgid "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+msgstr ""
+"Usa los mismos controles que en el juego. Los botones laterales del ratón "
+"aparecen como X1 y X2."
+
+msgid "向前移动"
+msgstr "Avanzar"
+
+msgid "向后移动"
+msgstr "Retroceder"
+
+msgid "向左移动"
+msgstr "Moverse a la izquierda"
+
+msgid "向右移动"
+msgstr "Moverse a la derecha"
+
+msgid "呼出鼠标"
+msgstr "Mostrar cursor"
+
+msgid "交互 / 合击"
+msgstr "Interactuar / Ataque conjunto"
+
+msgid "跳跃 / 飞行模式提升高度"
+msgstr "Saltar / Ascender en vuelo"
+
+msgid "切换走/跑 / 飞行模式降低高度"
+msgstr "Alternar entre andar y correr / Descender en vuelo"
+
+msgid "切换角色1"
+msgstr "Cambiar al personaje 1"
+
+msgid "切换角色2"
+msgstr "Cambiar al personaje 2"
+
+msgid "切换角色3"
+msgstr "Cambiar al personaje 3"
+
+msgid "召唤坐骑 / 坐骑轮盘"
+msgstr "Invocar montura / Rueda de monturas"
+
+msgid "普攻"
+msgstr "Ataque normal"
+
+msgid "星鸣技 / 开始耕作"
+msgstr "Habilidad de personaje / Empezar a cultivar"
+
+msgid "星决技"
+msgstr "Habilidad definitiva"
+
+msgid "奇波技能 / 奇波轮盘"
+msgstr "Habilidad de Kibo / Rueda de Kibo"
+
+msgid "反制技"
+msgstr "Contraataque"
+
+msgid "冲刺/闪避"
+msgstr "Esprintar / Esquivar"
+
+msgid "地图"
+msgstr "Mapa"
+
+msgid "普罗米利亚游记"
+msgstr "Diario de viaje de Promilia"
+
+msgid "委托"
+msgstr "Encargos"
+
+msgid "活跃"
+msgstr "Actividad"
+
+msgid "商城"
+msgstr "Tienda"
+
+msgid "进入/离开家园"
+msgstr "Entrar / Salir del hogar"
+
+msgid "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+msgstr ""
+"Mantén pulsado el botón de esprint durante medio segundo para esprintar. "
+"Suéltalo para parar."
+
+msgid "Shift 连按间隔 (ms)"
+msgstr "Intervalo del esprint (ms)"
+
+msgid "单次闪避测试"
+msgstr "Prueba de una esquiva"
+
+msgid "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+msgstr ""
+"Pulsa una vez el botón de esquiva configurado en el mundo abierto y guarda "
+"las capturas anteriores y posteriores."
+
+msgid "当前画面未识别到大世界 HUD，测试已停止。"
+msgstr ""
+"No se detectó la interfaz del mundo abierto. La prueba se ha detenido."
+
+msgid "闪避输入未发送。"
+msgstr "No se envió la orden de esquiva."
+
+msgid "Mouse Left"
+msgstr "Botón izquierdo del ratón"
+
+msgid "Mouse Right"
+msgstr "Botón derecho del ratón"
+
+msgid "Mouse 4 (X1)"
+msgstr "Ratón 4 (X1)"
+
+msgid "Mouse 5 (X2)"
+msgstr "Ratón 5 (X2)"
+
+msgid "Left Shift"
+msgstr "Shift izquierdo"
+
+msgid "Right Shift"
+msgstr "Shift derecho"
+
+msgid "Left Ctrl"
+msgstr "Ctrl izquierdo"
+
+msgid "Right Ctrl"
+msgstr "Ctrl derecho"
+
+msgid "Left Alt"
+msgstr "Alt izquierdo"

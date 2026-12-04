@@ -83,20 +83,25 @@ class BossState:
     broken: bool = False
 
 
-def _shield_prompt(frame):
+def _shield_prompt(frame, default_interact):
     # 金色盾徽下有一个圆形键帽。F 的两条横笔和竖笔须同时比键帽底色亮。
     icon = hud_crop(frame, 1033, 420, 1093, 480)
     gold = cv2.inRange(cv2.cvtColor(icon, cv2.COLOR_BGR2HSV), (2, 65, 83), (34, 255, 255))
     if np.mean(icon.min(axis=2) > 194) < .20 or np.count_nonzero(gold) < .23 * gold.size:
         return False
     key = hud_crop(frame, 1052, 500, 1076, 519).min(axis=2)
+    if not default_interact:
+        # A rebound key can be a letter or mouse pictogram under the same shield emblem.
+        center = key[2:17, 3:21]
+        ink = center >= max(185, np.percentile(center, 30) + 30)
+        return bool(6 <= ink.sum() <= center.size * .65 and np.count_nonzero(ink.any(axis=1)) >= 5)
     strokes = min(key[3:7, 10:15].mean(axis=1).max(), key[8:12, 10:14].mean(axis=1).max(),
                   key[6:16, 8:10].mean())
     backdrop = (key[7:9, 11:15].mean() + key[12:16, 11:15].mean()) / 2
     return bool(strokes > 177 and strokes - backdrop > 14)
 
 
-def read_boss_state(frame) -> BossState:
+def read_boss_state(frame, *, default_interact=True) -> BossState:
     if not valid_frame(frame):
         return BossState()
     bar = hud_crop(frame, 655, 75, 1265, 150)
@@ -122,7 +127,7 @@ def read_boss_state(frame) -> BossState:
     letters = [(x, x + w) for x, y, w, h, area in glyphs
                if y <= 2 and 4 <= w <= 20 and h >= 7 and 16 <= area <= 145]
     broken = len(letters) >= 3 and max(right for _, right in letters) - min(left for left, _ in letters) >= 34
-    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame), broken=bool(broken))
+    return BossState(fury=fury, can_break_shield=not broken and _shield_prompt(frame, default_interact), broken=bool(broken))
 
 
 _RING_ANGLES = np.linspace(0, 2 * np.pi, 32, endpoint=False)

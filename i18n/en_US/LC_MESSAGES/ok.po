@@ -654,3 +654,132 @@ msgstr "You are still at the start. Move to the next point before saving."
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "The new endpoint is too far from the next segment. The original segment was kept. Finish recording near the start of the next segment."
+
+msgid "游戏键位"
+msgstr "Game key bindings"
+
+msgid "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+msgstr ""
+"Match the controls in the game. The side mouse buttons are labeled X1 and "
+"X2."
+
+msgid "向前移动"
+msgstr "Move forward"
+
+msgid "向后移动"
+msgstr "Move backward"
+
+msgid "向左移动"
+msgstr "Move left"
+
+msgid "向右移动"
+msgstr "Move right"
+
+msgid "呼出鼠标"
+msgstr "Show cursor"
+
+msgid "交互 / 合击"
+msgstr "Interact / Joint attack"
+
+msgid "跳跃 / 飞行模式提升高度"
+msgstr "Jump / Ascend in flight"
+
+msgid "切换走/跑 / 飞行模式降低高度"
+msgstr "Toggle walk/run / Descend in flight"
+
+msgid "切换角色1"
+msgstr "Switch to character 1"
+
+msgid "切换角色2"
+msgstr "Switch to character 2"
+
+msgid "切换角色3"
+msgstr "Switch to character 3"
+
+msgid "召唤坐骑 / 坐骑轮盘"
+msgstr "Summon mount / Mount wheel"
+
+msgid "普攻"
+msgstr "Normal attack"
+
+msgid "星鸣技 / 开始耕作"
+msgstr "Character skill / Start farming"
+
+msgid "星决技"
+msgstr "Ultimate skill"
+
+msgid "奇波技能 / 奇波轮盘"
+msgstr "Kibo skill / Kibo wheel"
+
+msgid "反制技"
+msgstr "Counter"
+
+msgid "冲刺/闪避"
+msgstr "Sprint / Dodge"
+
+msgid "地图"
+msgstr "Map"
+
+msgid "普罗米利亚游记"
+msgstr "Promilia travelogue"
+
+msgid "委托"
+msgstr "Commissions"
+
+msgid "活跃"
+msgstr "Activity"
+
+msgid "商城"
+msgstr "Shop"
+
+msgid "进入/离开家园"
+msgstr "Enter / Leave home"
+
+msgid "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+msgstr ""
+"Hold the game's sprint button for half a second to start sprinting. Release "
+"to stop."
+
+msgid "Shift 连按间隔 (ms)"
+msgstr "Sprint input interval (ms)"
+
+msgid "单次闪避测试"
+msgstr "Single dodge test"
+
+msgid "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+msgstr ""
+"Press the configured dodge button once in the open world and save frames "
+"before and after the input."
+
+msgid "当前画面未识别到大世界 HUD，测试已停止。"
+msgstr "The open-world HUD was not detected. The test has stopped."
+
+msgid "闪避输入未发送。"
+msgstr "The dodge input was not sent."
+
+msgid "Mouse Left"
+msgstr "Left mouse button"
+
+msgid "Mouse Right"
+msgstr "Right mouse button"
+
+msgid "Mouse 4 (X1)"
+msgstr "Mouse 4 (X1)"
+
+msgid "Mouse 5 (X2)"
+msgstr "Mouse 5 (X2)"
+
+msgid "Left Shift"
+msgstr "Left Shift"
+
+msgid "Right Shift"
+msgstr "Right Shift"
+
+msgid "Left Ctrl"
+msgstr "Left Ctrl"
+
+msgid "Right Ctrl"
+msgstr "Right Ctrl"
+
+msgid "Left Alt"
+msgstr "Left Alt"

@@ -83,6 +83,12 @@ class FrameworkOverrideMixin:
             match_method, screenshot, limit, target_height,
         )
 
+    def validate_key(self, key):
+        # These physical PC bindings are outside ok-script's named-key list.
+        if isinstance(key, str) and key in {"clear", "menu", "f13", "f14", "f15"}:
+            return key
+        return super().validate_key(key)
+
     def click(self, x=-1, *args, **kwargs):
         """覆写 click，支持直接传入 Hit 对象与 None 空保护。"""
         if "box" in kwargs and hasattr(kwargs["box"], "box"):

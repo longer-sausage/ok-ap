@@ -8,13 +8,17 @@ windows.interaction 中引用。
 import ctypes
 import time
 
+import pywintypes
 import win32api
 import win32con
 import win32gui
 from ok.device.interaction import PostMessageInteraction
+from ok.device.interaction_methods.keys import MK_XBUTTON1, MK_XBUTTON2, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2
 from ok.util.logger import Logger
-from pynput.keyboard import Controller, Key
+from pynput import mouse
+from pynput.keyboard import Controller, Key, KeyCode
 
+from src.interaction.game_bindings import MOUSE, VK
 from src.interaction.mouse import active_and_send_mouse_delta
 
 logger = Logger.get_logger(__name__)
@@ -38,9 +42,11 @@ class GameInteraction(PostMessageInteraction):
         self.cursor_position = None
         self._pressed_keys = {}  # 已成功按下的按键计数映射（规范化身份 -> 次数）
         self.keyboard = Controller()
+        self.mouse = mouse.Controller()
+        self._held_game_buttons = set()
         self.click_pos = None
         self.move_Cursor = False
-        self._mouse_button_down = False
+        self._held_buttons = {}
 
     def _get_mouse_button_messages(self, key):
         """获取鼠标按键对应的 Windows 消息。"""
@@ -51,11 +57,13 @@ class GameInteraction(PostMessageInteraction):
                 win32con.WM_LBUTTONUP,
             )
 
-        return (
-            win32con.WM_RBUTTONDOWN,
-            win32con.MK_RBUTTON,
-            win32con.WM_RBUTTONUP,
-        )
+        if key == "right":
+            return win32con.WM_RBUTTONDOWN, win32con.MK_RBUTTON, win32con.WM_RBUTTONUP
+        if key in ("x1", "x2"):
+            # The high word identifies the button on both down and up.
+            button, flag = (XBUTTON1, MK_XBUTTON1) if key == "x1" else (XBUTTON2, MK_XBUTTON2)
+            return WM_XBUTTONDOWN, (button << 16) | flag, WM_XBUTTONUP
+        raise ValueError(f"Unknown game mouse button: {key}")
 
     def _prepare_mouse_position(self, x, y):
         """准备鼠标点击位置，并记录原始鼠标位置。"""
@@ -85,7 +93,41 @@ class GameInteraction(PostMessageInteraction):
             win32api.SetCursorPos(self.cursor_position)
             self.move_Cursor = False
 
+    def _post_mouse(self, message, flags, position):
+        # The framework's post() only logs failures. A rejected click must fail the task.
+        try:
+            win32gui.PostMessage(self.hwnd, message, flags, position)
+        except pywintypes.error as exc:
+            if exc.winerror == 5:
+                raise PermissionError("Windows 拒绝鼠标输入（错误 5），请核对游戏和脚本的运行权限。") from exc
+            raise
+
+    def _press_game_button(self, key, activate=True):
+        hwnd = self.hwnd_window.hwnd
+        if activate:
+            active_and_send_mouse_delta(hwnd, only_activate=True)
+        if not hwnd or win32gui.GetForegroundWindow() != hwnd:
+            return False
+        def pointer_in_game():
+            target = win32gui.WindowFromPoint(self.mouse.position)
+            return target == hwnd or win32gui.IsChild(hwnd, target)
+
+        if not pointer_in_game():
+            self.mouse.position = self.capture.get_abs_cords(self.capture.width // 2, self.capture.height // 2)
+        if not pointer_in_game() or win32gui.GetForegroundWindow() != hwnd:
+            return False
+        self.mouse.press(getattr(mouse.Button, MOUSE[key]))
+        return True
+
     def click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.001, move=True, key="left"):
+        if key in MOUSE:
+            if not self._press_game_button(key):
+                raise RuntimeError("当前游戏窗口未取得鼠标焦点，已取消输入。")
+            try:
+                time.sleep(down_time)
+            finally:
+                self.mouse.release(getattr(mouse.Button, MOUSE[key]))
+            return
         if key == "middle":
             self._click_middle(x, y, down_time)
             return
@@ -95,32 +137,53 @@ class GameInteraction(PostMessageInteraction):
         self.click_pos, self.move_Cursor = self._prepare_mouse_position(x, y)
         btn_down, btn_mk, btn_up = self._get_mouse_button_messages(key)
 
-        self.post(btn_down, btn_mk, self.click_pos)
-        time.sleep(down_time)
-        self.post(btn_up, 0, self.click_pos)
+        try:
+            self._post_mouse(btn_down, btn_mk, self.click_pos)
+            try:
+                time.sleep(down_time)
+            finally:
+                self._post_mouse(btn_up, btn_mk & 0xFFFF0000, self.click_pos)
+        finally:
+            if x >= 0:
+                self._restore_cursor()
 
-        if x >= 0:
-            self._restore_cursor()
-
-    def mouse_down(self, x=-1, y=-1, name=None, key="right"):
+    def mouse_down(self, x=-1, y=-1, name=None, key="right", *, activate=True):
         """按下鼠标按钮（保持按下状态）。"""
+        if key in MOUSE:
+            if not self._press_game_button(key, activate=activate):
+                return False
+            self._held_game_buttons.add(key)
+            return True
         self.try_activate()
 
         self.click_pos, self.move_Cursor = self._prepare_mouse_position(x, y)
         btn_down, btn_mk, _ = self._get_mouse_button_messages(key)
 
-        self.post(btn_down, btn_mk, self.click_pos)
-        self._mouse_button_down = True
+        try:
+            self._post_mouse(btn_down, btn_mk, self.click_pos)
+        except OSError:
+            if self.move_Cursor:
+                self._restore_cursor()
+            raise
+        self._held_buttons[key] = (self.click_pos, self.cursor_position if self.move_Cursor else None)
 
     def mouse_up(self, name=None, key="right"):
         """释放鼠标按钮。"""
-        if not self._mouse_button_down:
+        if key in MOUSE:
+            if key in self._held_game_buttons:
+                self.mouse.release(getattr(mouse.Button, MOUSE[key]))
+                self._held_game_buttons.remove(key)
             return
-        _, _, btn_up = self._get_mouse_button_messages(key)
-
-        self.post(btn_up, 0, self.click_pos)
-        self._restore_cursor()
-        self._mouse_button_down = False
+        held = self._held_buttons.pop(key, None)
+        if held is None:
+            return
+        position, cursor = held
+        _, flags, btn_up = self._get_mouse_button_messages(key)
+        try:
+            self._post_mouse(btn_up, flags & 0xFFFF0000, position)
+        finally:
+            if cursor is not None:
+                win32api.SetCursorPos(cursor)
 
     def _click_middle(self, x=-1, y=-1, down_time=0.001):
         """真实鼠标事件点击中键。
@@ -259,5 +322,7 @@ class GameInteraction(PostMessageInteraction):
 
         if key in aliases:
             return aliases[key]
+        if key in VK and (key in {"clear", "menu", "f13", "f14", "f15"} or (len(key) == 1 and not key.isalnum())):
+            return KeyCode.from_vk(VK[key])
 
         return getattr(Key, key, key)

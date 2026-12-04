@@ -1,6 +1,7 @@
 import os
 
 from ok.feature.Box import Box
+from src.interaction.game_bindings import GAME_KEYS
 
 from src.interaction.game_interaction import GameInteraction
 
@@ -39,6 +40,7 @@ def make_bottom_left_black(frame):  # 可选. 某些游戏截图时遮挡UID使�
 
 config = {
     "custom_tasks": True,
+    "global_configs": [GAME_KEYS],
     "debug": False,  # Optional, default: False
     "gui": {"type": "qt"},
     # The CLI supplies its own gui mapping and also reads this shared window size.
@@ -100,6 +102,7 @@ config = {
         ["src.tasks.onetime.run_route_task", "RunRouteTask"],
         ["src.tasks.test.test_screenshot_task", "TestScreenshotTask"],
         ["src.tasks.test.test_interaction_task", "TestInteractionTask"],
+        ["src.tasks.test.test_dodge_binding_task", "TestDodgeBindingTask"],
         ["src.tasks.test.test_treasure_band_task", "TestTreasureBandTask"],
         ["src.tasks.test.test_ui_navigate_task", "TestUINavigateTask"],
         ["src.tasks.test.test_teleport_task", "TestTeleportTask"],

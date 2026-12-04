@@ -3,6 +3,7 @@ from enum import StrEnum
 
 from src.image.combat_hud import BossState, read_boss_state
 from src.image.element_marks import ELEMENTS, read_element_marks
+from src.interaction.game_bindings import binding
 
 
 class CombatOutcome(StrEnum):
@@ -60,7 +61,7 @@ class CombatState:
                 if count == self._previous_marks[element]:
                     self.element_marks[element] = count
         self._previous_marks = marks
-        self.boss = read_boss_state(frame)
+        self.boss = read_boss_state(frame, default_interact=binding("f") == "f")
 
     def clear_hud(self) -> None:
         self.element_marks = dict.fromkeys(ELEMENTS, 0)

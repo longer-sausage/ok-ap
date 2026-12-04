@@ -74,6 +74,36 @@ class TestAutoSprintTask(unittest.TestCase):
     def presses(self):
         return [args[0] for args, _ in self.keys.press.call_args_list]
 
+    def test_mouse_sprint_follows_right_or_selected_side_button(self):
+        listener = self.enterContext(patch.object(sprint.mouse, "Listener"))
+        controller = self.enterContext(patch.object(sprint.mouse, "Controller")).return_value
+        layout = {"lshift": "mouse_right", "1": "z"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda action: layout.get(action, action)))
+        for physical, down, up, number in (
+            ("mouse_right", win32con.WM_RBUTTONDOWN, win32con.WM_RBUTTONUP, 0),
+            ("mouse4", 0x020B, 0x020C, 1), ("mouse5", 0x020B, 0x020C, 2),
+        ):
+            with self.subTest(physical=physical):
+                layout["lshift"] = physical
+                self.task.enable()
+                handle = listener.call_args.kwargs["win32_event_filter"]
+                data = SimpleNamespace(flags=0, mouseData=number << 16)
+                handle(down, SimpleNamespace(flags=1, mouseData=data.mouseData))
+                handle(0x020B, SimpleNamespace(flags=0, mouseData=(1 if number != 1 else 2) << 16))
+                self.assertFalse(self.handler.queue)
+                handle(down, data)
+                self.handler.advance_to(self.handler.now + .76)
+                button = getattr(sprint.mouse.Button, sprint.MOUSE[physical])
+                controller.press.assert_called_once_with(button)
+                self.assertEqual(self.presses(), [KeyCode.from_vk(ord("Z"))])
+                handle(up, data)
+                self.handler.advance_to(self.handler.now + 1)
+                self.assertFalse(self.handler.queue)
+                self.task.disable()
+                self.keys.reset_mock()
+                controller.reset_mock()
+        self.listeners.assert_not_called()
+
     def test_settings_show_party_size_and_intervals_with_bounds_and_default(self):
         self.assertEqual(self.task.default_config, {"_enabled": False, COUNT: 2, sprint.SPRINT_GAP: 150, sprint.SWITCH_GAP: 1000})
         self.assertFalse(self.task.needs_frame)

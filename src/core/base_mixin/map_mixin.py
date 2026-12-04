@@ -11,6 +11,7 @@ from src.data.game_map import map_catalog
 from src.data.page import page_main
 from src.image.button_detector import ButtonThresholds
 from src.image.map_location import MapView, PlayerPosition, locate_map_view, locate_player, player_arrow
+from src.interaction.game_bindings import tap
 from src.interaction.mouse import active_and_send_mouse_delta, click_down, click_up, smooth_drag
 
 
@@ -124,7 +125,7 @@ class MapMixin:
                     continue
                 return
             if self._map_hud(frame) and self.active_time() >= next_press:
-                self.send_key("m", down_time=0.09)
+                tap(self, "m", down_time=0.09)
                 next_press = self.active_time() + 1.7
             self.sleep(0.12)
         raise MapUnavailableError("M did not open the player's map")
@@ -194,7 +195,7 @@ class MapMixin:
 
     def _enter_map_home(self, home):
         self._return_map_hud()
-        self.send_key("h", down_time=0.09)
+        tap(self, "h", down_time=0.09)
         for frame in self.loop(time_out=6, raise_if_time_out=False):
             if self._map_text(frame, "leave_home", (0.31, 0.44, 0.69, 0.55)):
                 self._open_player_map()
@@ -367,7 +368,7 @@ class MapMixin:
                 right = dx * math.cos(camera_yaw) - dz * math.sin(camera_yaw)
                 delta, positive, negative = (forward, "w", "s") if abs(forward) > abs(right) else (right, "d", "a")
                 direction, duration = (positive if delta > 0 else negative), min(2.8, max(0.12, abs(delta) / speed))
-            self.send_key(direction, down_time=duration, after_sleep=0.25)
+            tap(self, direction, down_time=duration, after_sleep=0.25)
             self._open_player_map()
             new = self._read_map_position(area)
             self._return_map_hud()

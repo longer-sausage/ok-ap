@@ -645,3 +645,126 @@ msgstr "아직 시작 지점에 있습니다. 다음 지점으로 이동한 후 
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "새 도착 지점이 다음 구간의 시작 지점과 너무 멀어 기존 구간을 유지했습니다. 다음 구간의 시작 지점 근처에서 기록을 종료하세요."
+
+msgid "游戏键位"
+msgstr "게임 키 설정"
+
+msgid "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+msgstr "게임 내 조작 설정과 맞추세요. 마우스 측면 버튼은 X1, X2로 표시됩니다."
+
+msgid "向前移动"
+msgstr "앞으로 이동"
+
+msgid "向后移动"
+msgstr "뒤로 이동"
+
+msgid "向左移动"
+msgstr "왼쪽으로 이동"
+
+msgid "向右移动"
+msgstr "오른쪽으로 이동"
+
+msgid "呼出鼠标"
+msgstr "마우스 커서 표시"
+
+msgid "交互 / 合击"
+msgstr "상호작용 / 합동 공격"
+
+msgid "跳跃 / 飞行模式提升高度"
+msgstr "점프 / 비행 중 상승"
+
+msgid "切换走/跑 / 飞行模式降低高度"
+msgstr "걷기·달리기 전환 / 비행 중 하강"
+
+msgid "切换角色1"
+msgstr "캐릭터 1(으)로 교체"
+
+msgid "切换角色2"
+msgstr "캐릭터 2(으)로 교체"
+
+msgid "切换角色3"
+msgstr "캐릭터 3(으)로 교체"
+
+msgid "召唤坐骑 / 坐骑轮盘"
+msgstr "탈것 소환 / 탈것 휠"
+
+msgid "普攻"
+msgstr "일반 공격"
+
+msgid "星鸣技 / 开始耕作"
+msgstr "캐릭터 스킬 / 경작 시작"
+
+msgid "星决技"
+msgstr "궁극기"
+
+msgid "奇波技能 / 奇波轮盘"
+msgstr "키보 스킬 / 키보 휠"
+
+msgid "反制技"
+msgstr "반격"
+
+msgid "冲刺/闪避"
+msgstr "질주 / 회피"
+
+msgid "地图"
+msgstr "지도"
+
+msgid "普罗米利亚游记"
+msgstr "프로밀리아 여행기"
+
+msgid "委托"
+msgstr "의뢰"
+
+msgid "活跃"
+msgstr "활약도"
+
+msgid "商城"
+msgstr "상점"
+
+msgid "进入/离开家园"
+msgstr "홈 출입"
+
+msgid "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+msgstr "게임의 질주 버튼을 0.5초 누르면 자동으로 질주하고, 놓으면 멈춥니다."
+
+msgid "Shift 连按间隔 (ms)"
+msgstr "질주 입력 간격 (ms)"
+
+msgid "单次闪避测试"
+msgstr "회피 1회 테스트"
+
+msgid "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+msgstr "필드에서 설정한 회피 버튼을 한 번 누르고 동작 전후 화면을 저장합니다."
+
+msgid "当前画面未识别到大世界 HUD，测试已停止。"
+msgstr "필드 HUD를 찾지 못해 테스트를 중지했습니다."
+
+msgid "闪避输入未发送。"
+msgstr "회피 입력을 보내지 못했습니다."
+
+msgid "Mouse Left"
+msgstr "마우스 왼쪽 버튼"
+
+msgid "Mouse Right"
+msgstr "마우스 오른쪽 버튼"
+
+msgid "Mouse 4 (X1)"
+msgstr "마우스 4 (X1)"
+
+msgid "Mouse 5 (X2)"
+msgstr "마우스 5 (X2)"
+
+msgid "Left Shift"
+msgstr "왼쪽 Shift"
+
+msgid "Right Shift"
+msgstr "오른쪽 Shift"
+
+msgid "Left Ctrl"
+msgstr "왼쪽 Ctrl"
+
+msgid "Right Ctrl"
+msgstr "오른쪽 Ctrl"
+
+msgid "Left Alt"
+msgstr "왼쪽 Alt"

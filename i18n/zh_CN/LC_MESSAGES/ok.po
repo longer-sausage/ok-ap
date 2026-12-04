@@ -644,3 +644,126 @@ msgstr "尚未离开起点，请移动到下一点后再保存。"
 
 msgid "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
 msgstr "新终点离下一段起点太远，已保留原路段。请在下一段起点附近结束录制。"
+
+msgid "游戏键位"
+msgstr "游戏键位"
+
+msgid "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+msgstr "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+
+msgid "向前移动"
+msgstr "向前移动"
+
+msgid "向后移动"
+msgstr "向后移动"
+
+msgid "向左移动"
+msgstr "向左移动"
+
+msgid "向右移动"
+msgstr "向右移动"
+
+msgid "呼出鼠标"
+msgstr "呼出鼠标"
+
+msgid "交互 / 合击"
+msgstr "交互 / 合击"
+
+msgid "跳跃 / 飞行模式提升高度"
+msgstr "跳跃 / 飞行模式提升高度"
+
+msgid "切换走/跑 / 飞行模式降低高度"
+msgstr "切换走/跑 / 飞行模式降低高度"
+
+msgid "切换角色1"
+msgstr "切换角色1"
+
+msgid "切换角色2"
+msgstr "切换角色2"
+
+msgid "切换角色3"
+msgstr "切换角色3"
+
+msgid "召唤坐骑 / 坐骑轮盘"
+msgstr "召唤坐骑 / 坐骑轮盘"
+
+msgid "普攻"
+msgstr "普攻"
+
+msgid "星鸣技 / 开始耕作"
+msgstr "星鸣技 / 开始耕作"
+
+msgid "星决技"
+msgstr "星决技"
+
+msgid "奇波技能 / 奇波轮盘"
+msgstr "奇波技能 / 奇波轮盘"
+
+msgid "反制技"
+msgstr "反制技"
+
+msgid "冲刺/闪避"
+msgstr "冲刺/闪避"
+
+msgid "地图"
+msgstr "地图"
+
+msgid "普罗米利亚游记"
+msgstr "普罗米利亚游记"
+
+msgid "委托"
+msgstr "委托"
+
+msgid "活跃"
+msgstr "活跃"
+
+msgid "商城"
+msgstr "商城"
+
+msgid "进入/离开家园"
+msgstr "进入/离开家园"
+
+msgid "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+msgstr "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+
+msgid "Shift 连按间隔 (ms)"
+msgstr "冲刺按键间隔 (ms)"
+
+msgid "单次闪避测试"
+msgstr "单次闪避测试"
+
+msgid "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+msgstr "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+
+msgid "当前画面未识别到大世界 HUD，测试已停止。"
+msgstr "当前画面未识别到大世界 HUD，测试已停止。"
+
+msgid "闪避输入未发送。"
+msgstr "闪避输入未发送。"
+
+msgid "Mouse Left"
+msgstr "鼠标左键"
+
+msgid "Mouse Right"
+msgstr "鼠标右键"
+
+msgid "Mouse 4 (X1)"
+msgstr "鼠标侧键 4 (X1)"
+
+msgid "Mouse 5 (X2)"
+msgstr "鼠标侧键 5 (X2)"
+
+msgid "Left Shift"
+msgstr "左 Shift"
+
+msgid "Right Shift"
+msgstr "右 Shift"
+
+msgid "Left Ctrl"
+msgstr "左 Ctrl"
+
+msgid "Right Ctrl"
+msgstr "右 Ctrl"
+
+msgid "Left Alt"
+msgstr "左 Alt"
