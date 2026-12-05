@@ -18,6 +18,7 @@ from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
 from src.image.combat_hud import BossState, battle_visible
 from src.image.team_portraits import SLOT_COUNT
+from src.interaction.game_bindings import tap
 
 if TYPE_CHECKING:
     import numpy as np
@@ -148,7 +149,7 @@ class Combat:
         return self.task.next_frame()
 
     def send_switch_char_key(self, target: BaseChar) -> None:
-        self.task.send_key(str(target.index + 1))
+        tap(self.task, str(target.index + 1))
 
     def add_freeze_duration(self, start: float, duration: float = -1.0, freeze_time: float = 0.1) -> None:
         now = self.task.active_time()

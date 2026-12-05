@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+import win32api
 import win32con
 from ok import ExitEvent, Handler, og
 from ok.ui.qt.tasks.config_editors import NumberEditor
@@ -19,6 +20,7 @@ from pynput.keyboard import Key, KeyCode
 from PySide6.QtWidgets import QApplication
 
 from src.gui.account_config_tab import InMemoryConfig
+from src.interaction.game_interaction import GameInteraction
 from src.tasks.trigger import auto_sprint_task as sprint
 
 COUNT = sprint.CHAR_COUNT_CONFIG_KEY
@@ -59,9 +61,20 @@ class TestAutoSprintTask(unittest.TestCase):
         self.listeners = self.enterContext(patch.object(sprint.keyboard, "Listener"))
         self.listeners.return_value.is_alive.return_value = True
         self.keys = self.enterContext(patch.object(sprint, "Controller")).return_value
+        self.mouse_listeners = self.enterContext(patch.object(sprint.mouse, "Listener"))
+        self.mouse_listeners.return_value.is_alive.return_value = True
+        self.mouse = self.enterContext(patch.object(sprint.mouse, "Controller")).return_value
+        self.mouse.position = (200, 100)
         self.foreground = self.enterContext(patch.object(sprint.win32gui, "GetForegroundWindow", return_value=42))
+        self.target = self.enterContext(patch.object(sprint.win32gui, "WindowFromPoint", return_value=42))
+        self.enterContext(patch.object(sprint.win32gui, "IsChild", return_value=False))
+        self.enterContext(patch.object(sprint.win32gui, "GetClientRect", return_value=(0, 0, 800, 600)))
+        self.enterContext(patch.object(sprint.win32gui, "ScreenToClient", side_effect=lambda _hwnd, point: point))
+        self.posts = self.enterContext(patch.object(sprint.win32gui, "PostMessage"))
         self.executor = MagicMock(paused=False, exclusive_owner=None, exit_event=ExitEvent())
-        self.executor.device_manager.hwnd_window.hwnd = 42
+        window = SimpleNamespace(hwnd=42, top_hwnd=42, visible_monitors=[])
+        self.executor.device_manager.hwnd_window = window
+        self.executor.interaction = GameInteraction(MagicMock(width=800, height=600), window)
         self.app = SimpleNamespace(tr=str)
         self.task = sprint.AutoSprintTask(self.executor, self.app)
         self.task.config = dict(self.task.default_config)
@@ -73,6 +86,182 @@ class TestAutoSprintTask(unittest.TestCase):
 
     def presses(self):
         return [args[0] for args, _ in self.keys.press.call_args_list]
+
+    def mouse_event(self, msg, number=0, flags=0):
+        callback = self.mouse_listeners.call_args.kwargs["win32_event_filter"]
+        x, y = self.mouse.position
+        return callback(msg, SimpleNamespace(flags=flags, mouseData=number << 16, pt=SimpleNamespace(x=x, y=y)))
+
+    def test_mouse_sprint_follows_right_or_selected_side_button(self):
+        layout = {"lshift": "mouse_right", "1": "z"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda action: layout.get(action, action)))
+        for physical, down, up, number in (
+            ("mouse_right", win32con.WM_RBUTTONDOWN, win32con.WM_RBUTTONUP, 0),
+            ("mouse4", 0x020B, 0x020C, 1), ("mouse5", 0x020B, 0x020C, 2),
+        ):
+            with self.subTest(physical=physical):
+                layout["lshift"] = physical
+                self.task.enable()
+                self.mouse_event(down, number, flags=1)
+                self.mouse_event(0x020B, 1 if number != 1 else 2)
+                self.assertFalse(self.handler.queue)
+                self.mouse_event(down, number)
+                self.handler.advance_to(self.handler.now + .76)
+                pos = win32api.MAKELONG(200, 100)
+                flags = {0: 2, 1: 0x10020, 2: 0x20040}[number]
+                self.assertEqual(self.posts.call_args_list, [
+                    call(42, down, flags, pos), call(42, up, number << 16, pos),
+                ])
+                self.assertEqual(self.presses(), [KeyCode.from_vk(ord("Z"))])
+                self.mouse_event(up, number)
+                self.handler.advance_to(self.handler.now + 1)
+                self.assertFalse(self.handler.queue)
+                self.task.disable()
+                self.keys.reset_mock()
+                self.mouse.reset_mock()
+                self.posts.reset_mock()
+        self.listeners.assert_not_called()
+
+    def test_extended_keys_keep_their_identity_for_takeover_and_party_switch(self):
+        layout = {}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda action: layout.get(action, action)))
+        for trigger, slot, expected_trigger, expected_slot in (
+            ("rctrl", "up", Key.ctrl_r, Key.up),
+            ("left", "delete", Key.left, Key.delete),
+            ("right", "down", Key.right, Key.down),
+        ):
+            with self.subTest(trigger=trigger, slot=slot):
+                layout.update({"lshift": trigger, "1": slot})
+                self.task.enable()
+                self.key(DOWN, sprint.VK[trigger], flags=win32con.LLKHF_EXTENDED)
+                self.handler.advance_to(self.handler.now + .76)
+                self.key(UP, sprint.VK[trigger], flags=win32con.LLKHF_EXTENDED)
+                self.assertEqual(self.keys.mock_calls, [
+                    call.release(expected_trigger), call.press(expected_slot), call.release(expected_slot),
+                    call.press(expected_trigger), call.release(expected_trigger),
+                ])
+                self.task.disable()
+                self.keys.reset_mock()
+
+    def test_mouse_trigger_outside_client_or_leaving_before_takeover_passes_through(self):
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: "mouse_right" if a == "lshift" else a))
+        self.task.enable()
+        for at_down, at_takeover in ((99, 42), (42, 99)):
+            with self.subTest(at_down=at_down, at_takeover=at_takeover):
+                self.target.return_value = at_down
+                self.mouse_event(win32con.WM_RBUTTONDOWN)
+                self.target.return_value = at_takeover
+                self.handler.advance_to(self.handler.now + .8)
+                self.mouse_event(win32con.WM_RBUTTONUP)
+                self.mouse.press.assert_not_called()
+                self.mouse.release.assert_not_called()
+                self.keys.press.assert_not_called()
+                self.mouse_listeners.return_value.suppress_event.assert_not_called()
+
+    def test_rebound_mouse_slot_does_not_click_outside_game_client(self):
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: "mouse5" if a == "1" else a))
+        self.task.enable()
+        self.key(DOWN)
+        # The window under the pointer is still the game, but this point is on its title bar.
+        self.mouse.position = (200, -5)
+        self.handler.advance_to(.6)
+        self.mouse.position = (200, 100)
+        self.handler.advance_to(1.2)
+        self.key(UP)
+        self.mouse.press.assert_not_called()
+        self.mouse.release.assert_not_called()
+        self.posts.assert_not_called()
+        self.assertFalse(self.handler.queue)
+
+    def test_rebound_mouse_slot_releases_original_recipient_after_switch(self):
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: "mouse5" if a == "1" else a))
+        self.task.enable()
+        self.key(DOWN)
+        hold = self.task._input._hold
+
+        def switch_foreground(_timeout):
+            self.foreground.return_value = self.target.return_value = 99
+            self.executor.interaction = None
+            hold.released.set()
+
+        with patch.object(hold.released, "wait", side_effect=switch_foreground):
+            self.handler.advance_to(.51)
+        pos = win32api.MAKELONG(200, 100)
+        self.assertEqual(self.posts.call_args_list, [
+            call(42, 0x20B, 0x20040, pos), call(42, 0x20C, 0x20000, pos),
+        ])
+        self.mouse.release.assert_not_called()
+        self.assertFalse(self.handler.queue)
+
+    def test_repeat_passed_after_focus_loss_keeps_its_release_during_rebind(self):
+        layout = {"lshift": "f"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: layout.get(a, a)))
+        self.task.enable()
+        self.key(DOWN, ord("F"))
+        self.handler.advance_to(.51)
+        self.foreground.return_value = 99
+        self.key(DOWN, ord("F"))
+        layout["lshift"] = "g"
+        self.task.run()
+        self.key(UP, ord("F"))
+        self.listeners.return_value.suppress_event.assert_not_called()
+        self.task.run()
+        self.assertEqual(self.task._input.trigger, "g")
+
+    def test_repeat_during_takeover_cannot_restore_stale_key_ownership(self):
+        layout = {"lshift": "f"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: layout.get(a, a)))
+        self.task.enable()
+        self.key(DOWN, ord("F"))
+
+        def repeat_while_releasing(_key):
+            self.foreground.return_value = 99
+            self.key(DOWN, ord("F"))
+
+        self.keys.release.side_effect = repeat_while_releasing
+        self.handler.advance_to(.51)
+        layout["lshift"] = "g"
+        self.task.run()
+        self.key(UP, ord("F"))
+        self.listeners.return_value.suppress_event.assert_not_called()
+        self.keys.press.assert_not_called()
+
+    def test_rebind_keeps_old_mouse_hook_until_its_physical_release(self):
+        layout = {"lshift": "mouse4"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: layout.get(a, a)))
+        self.task.enable()
+        self.mouse_event(0x020B, 1)
+        self.handler.advance_to(.51)
+        self.mouse.release.assert_called_once_with(sprint.mouse.Button.x1)
+        layout["lshift"] = "f"
+        self.task.run()
+        self.handler.advance_to(2)
+        self.mouse_listeners.return_value.stop.assert_not_called()
+        self.mouse.press.assert_not_called()
+        self.mouse_event(0x020C, 1)
+        self.mouse_listeners.return_value.suppress_event.assert_called_once()
+        self.task.run()
+        self.mouse_listeners.return_value.stop.assert_called_once()
+        self.listeners.assert_called_once()
+        self.key(DOWN, ord("F"))
+        self.handler.advance_to(2.51)
+        self.assertEqual(self.presses(), [ONE, ONE])
+        self.key(UP, ord("F"))
+
+    def test_rebind_before_takeover_leaves_short_press_paired(self):
+        layout = {"lshift": "mouse_right"}
+        self.enterContext(patch.object(sprint, "binding", side_effect=lambda a: layout.get(a, a)))
+        self.task.enable()
+        self.mouse_event(win32con.WM_RBUTTONDOWN)
+        layout["lshift"] = "f"
+        self.task.run()
+        self.handler.advance_to(1)
+        self.mouse_event(win32con.WM_RBUTTONUP)
+        self.mouse.release.assert_not_called()
+        self.keys.press.assert_not_called()
+        self.mouse_listeners.return_value.suppress_event.assert_not_called()
+        self.task.run()
+        self.listeners.assert_called_once()
 
     def test_settings_show_party_size_and_intervals_with_bounds_and_default(self):
         self.assertEqual(self.task.default_config, {"_enabled": False, COUNT: 2, sprint.SPRINT_GAP: 150, sprint.SWITCH_GAP: 1000, sprint.SPRINT_AFTER_SWITCH_KEY: 250})

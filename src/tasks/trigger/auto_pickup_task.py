@@ -10,6 +10,8 @@ from src.core.base_game_task import BaseGameTask
 from src.core.config_migration import migrate_collection_switches
 from src.data.feature_list import FeatureList
 from src.icons import Icons
+from src.image.interaction_prompt import selected_interaction_key
+from src.interaction.game_bindings import binding, tap
 
 logger = Logger.get_logger(__name__)
 
@@ -57,7 +59,7 @@ def _blacklist_patterns(text: str) -> tuple[re.Pattern, ...] | None:
 
 
 class AutoPickupTask(BaseGameTask, TriggerTask):
-    """确认当前选中的是采集行后按 F。"""
+    """确认当前选中的是采集行后按交互键。"""
 
     view_config_while_running = True
 
@@ -102,21 +104,28 @@ class AutoPickupTask(BaseGameTask, TriggerTask):
         compact = "".join(name.split())
         return bool(name) and not any(pattern.search(name) or pattern.search(compact) for pattern in patterns)
 
-    def _can_collect(self, frame) -> bool:
-        if frame is None or not self.feature_exists(FeatureList.interact_collect_key):
-            return False
-        enabled = [(option, feature) for option, feature in COLLECTION_ICONS if self.config[option]]
-        if not enabled:
-            return False
-        # F 随选中行移动，同名资源也只检查 F 所在行。
-        scale = frame.shape[0] / 1080
+    def _selected_key(self, frame, scale):
+        if binding(COLLECT_KEY) != COLLECT_KEY:
+            return selected_interaction_key(frame)
+        if not self.feature_exists(FeatureList.interact_collect_key):
+            return None
         keys = self.find_feature(
             FeatureList.interact_collect_key, box=Box(1075 * scale, 545 * scale, 35 * scale, 335 * scale),
             frame=frame, use_gray_scale=True, limit=2,
         )
-        if len(keys) != 1:
+        return keys[0].center() if len(keys) == 1 else None
+
+    def _can_collect(self, frame) -> bool:
+        if frame is None:
             return False
-        x, y = keys[0].center()
+        enabled = [(option, feature) for option, feature in COLLECTION_ICONS if self.config[option]]
+        if not enabled:
+            return False
+        scale = frame.shape[0] / 1080
+        selected = self._selected_key(frame, scale)
+        if selected is None:
+            return False
+        x, y = selected
         icon_box = Box(x + 57 * scale, y - 22 * scale, 45 * scale, 44 * scale)
         name_box = Box(x + 104 * scale, y - 20 * scale, 285 * scale, 40 * scale)
         for option, feature in enabled:
@@ -126,12 +135,12 @@ class AutoPickupTask(BaseGameTask, TriggerTask):
         return False
 
     def handle_collect(self):
-        """持续按 F，直到选中的交互不再是采集。"""
-        self.send_key(COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
+        """持续按交互键，直到选中的交互不再是采集。"""
+        tap(self, COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
         for frame in self.loop(COLLECT_TIMEOUT, raise_if_time_out=False):
             if not self._can_collect(frame):
                 break
-            self.send_key(COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
+            tap(self, COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
 
     def run(self):
         if self._can_collect(self.frame):

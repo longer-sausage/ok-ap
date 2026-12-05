@@ -9,13 +9,15 @@ from unittest import mock
 
 import cv2
 import numpy as np
-from ok import Box
+from ok import Box, og
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config as app_config
 from src.data.feature_list import FeatureList
 from src.data.lang import get_lang_accessor, get_supported_locales
 from src.icons import Icons
+from src.image.interaction_prompt import selected_interaction_key
+from src.interaction.game_bindings import ACTIONS
 from src.tasks.trigger.auto_pickup_task import (
     COLLECT_AFTER_SLEEP,
     COLLECT_KEY,
@@ -238,6 +240,28 @@ class TestAutoPickupRealScreenshots(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.feature_set = FeatureSet(debug=False, coco_json=None, **app_config["template_matching"])
+
+    @unittest.skipUnless(SINGLE_COLLECT_SCREENSHOT.exists(), "本地缺少单目标拾取截图样本")
+    def test_custom_interact_uses_selected_row_and_sends_configured_key(self):
+        frame = cv2.imread(str(SINGLE_COLLECT_SCREENSHOT))
+        cv2.rectangle(frame, (1085, 560), (1101, 580), (32, 32, 32), cv2.FILLED)
+        cv2.putText(frame, "V", (1087, 577), cv2.FONT_HERSHEY_SIMPLEX, .55, (255, 255, 255), 2)
+        for size in ((1920, 1080), (1280, 720), (2560, 1440)):
+            with self.subTest(size=size):
+                self.assertIsNotNone(selected_interaction_key(cv2.resize(frame, size)))
+        task = _build_task(frame=frame, feature_set=self.feature_set)
+        task.send_key = mock.Mock()
+        task.next_frame = mock.Mock(return_value=np.zeros_like(frame))
+        task.active_time = mock.Mock(side_effect=[0.0, .1])
+        layout = SimpleNamespace(get_config=lambda option: {ACTIONS["f"]: "V"})
+        with mock.patch.object(og, "global_config", layout, create=True):
+            self.assertTrue(task.run())
+            task.send_key.assert_called_once_with("v", after_sleep=.1)
+            ambiguous = frame.copy()
+            ambiguous[610:640, 1076:1144] = frame[556:586, 1076:1144]
+            self.assertFalse(task._can_collect(ambiguous))
+            frame[560:579, 1126:1141] = 0
+            self.assertFalse(task._can_collect(frame))
 
     @unittest.skipUnless(SINGLE_COLLECT_SCREENSHOT.exists(), "本地缺少单目标拾取截图样本")
     def test_collect_stops_and_does_not_restart_when_f_moves_to_another_row(self):

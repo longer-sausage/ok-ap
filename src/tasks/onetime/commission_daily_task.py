@@ -18,6 +18,7 @@ from src.data.page import (
     page_main,
 )
 from src.icons import Icons
+from src.interaction.game_bindings import tap
 from src.image.button_detector import ButtonThresholds
 
 # 中文名用于持久化配置，语义键对应 assets/lang/commission.json 的游戏内名称。
@@ -297,7 +298,7 @@ class CommissionDailyTask(BaseGameTask):
             if find_boxes_by_name(objective, reward):
                 return
             if find_boxes_by_name(objective, investigate):
-                self.send_key('w', down_time=0.6)
+                tap(self, 'w', down_time=0.6)
 
     def run_once(self):
         stage = self.commission_name

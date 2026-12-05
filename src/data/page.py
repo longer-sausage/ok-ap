@@ -8,6 +8,7 @@ from src.core.detector.template_detector import TemplateDetector
 from src.data.feature_list import FeatureList
 from src.image.hsv_config import HSVRange
 from src.image.frame_processes import make_hsv_isolator
+from src.interaction.game_bindings import tap
 
 class PageNotFoundError(Exception):
     """当前画面持续未匹配到任何已注册的 Page 拓扑节点时抛出。"""
@@ -210,7 +211,9 @@ class Page:
         return self
 
 def _send_key(key):
-    return lambda task: task.send_key(key)
+    if key == "esc":
+        return lambda task: task.send_key(key)
+    return lambda task: tap(task, key)
 
 def _click_box(x, y, to_x, to_y):
     return lambda task: task.click(task.box_of_screen(x, y, to_x, to_y))

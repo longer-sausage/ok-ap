@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from src.char.base_char import SwitchPriority
 from src.combat.base_scheduler import BaseScheduler
+from src.interaction.game_bindings import tap
 
 if TYPE_CHECKING:
     from src.char.base_char import BaseChar
@@ -34,7 +35,7 @@ class DefaultScheduler(BaseScheduler):
         now = self.combat.task.active_time()
         if now - self._last_break_press >= 0.35:
             self._last_break_press = now
-            self.combat.task.send_key("f")
+            tap(self.combat.task, "f")
         return True
 
     def step(self) -> None:

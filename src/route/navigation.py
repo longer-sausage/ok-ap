@@ -10,7 +10,6 @@ from threading import Event, Lock, Thread, Timer
 
 import numpy as np
 import win32api
-import win32con
 import win32gui
 from ok import TaskDisabledException
 from ok.task.exceptions import CaptureBusyException
@@ -19,6 +18,7 @@ from src.core.game_window import capture_manual_frame
 from src.data.game_map import map_catalog
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
+from src.interaction.game_bindings import VK, binding, press, release, tap
 from src.route.store import POINT_RADIUS, RoutePose
 
 
@@ -66,16 +66,17 @@ class RouteKeys:
 
     def _release(self, keys):
         for key in keys:
-            self.interaction.send_key_up(key)
+            release(self.interaction, key)
             self.held.remove(key)
 
     def set(self, *keys):
         with self.lock:
             self.until = time.monotonic() + 0.65
+            keys = tuple(binding(key) for key in keys)
             wanted = set(keys) if self.can_move() else set()
             self._release(self.held - wanted)
             for key in keys:
-                if key in wanted and key not in self.held and self.interaction.send_key_down(key, activate=False) is not False:
+                if key in wanted and key not in self.held and press(self.interaction, key, activate=False) is not False:
                     self.held.add(key)
 
     def _watch(self):
@@ -355,7 +356,7 @@ class RouteNavigationMixin:
             if riding == mounted:
                 return True
             if self.active_time() >= next_press:
-                self.send_key("t", down_time=0.09, after_sleep=0.55)
+                tap(self, "t", down_time=0.09, after_sleep=0.55)
                 next_press = self.active_time() + 2
         return False
 
@@ -374,7 +375,10 @@ class RouteNavigationMixin:
         recorder = RouteRecorder()
         last_fix = self.active_time()
         last_position = None
-        jump_down = bool(win32api.GetAsyncKeyState(win32con.VK_SPACE) & 0x8000)
+        jump_vk = VK[binding("space")]
+        descend_vk = VK[binding("ctrl")]
+        steering_vks = tuple(VK[binding(key)] for key in "wasd")
+        jump_down = bool(win32api.GetAsyncKeyState(jump_vk) & 0x8000)
         landing = saving_since = None
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             control.check()
@@ -393,9 +397,9 @@ class RouteNavigationMixin:
                     continue
             # Sample input with the frame. OCR can finish after a short press ends.
             captured = self.active_time()
-            key = win32api.GetAsyncKeyState(win32con.VK_SPACE)
-            descending = bool(win32api.GetAsyncKeyState(win32con.VK_CONTROL) & 0x8000)
-            steering = any(win32api.GetAsyncKeyState(ord(k)) & 0x8000 for k in "WASD")
+            key = win32api.GetAsyncKeyState(jump_vk)
+            descending = bool(win32api.GetAsyncKeyState(descend_vk) & 0x8000)
+            steering = any(win32api.GetAsyncKeyState(vk) & 0x8000 for vk in steering_vks)
             position = locator.locate(frame, radius=42 if first else 24)
             if first and (position is None or not route.can_start(index, position)):
                 raise RouteNavigationError(self.tr("请前往所选路段的起点，并确认小地图地形可见。"))
@@ -461,18 +465,19 @@ class RouteNavigationMixin:
         held = []
         lock = Lock()
 
-        def release():
+        def release_all():
             with lock:
                 while held:
-                    interaction.send_key_up(held.pop())
+                    release(interaction, held.pop())
 
         # Capture or OCR can stall and a paused executor may wait indefinitely. Bound
         # the physical pulse independently, while the task still inspects incoming frames.
-        timer = Timer(seconds, release)
+        timer = Timer(seconds, release_all)
         timer.daemon = True
         try:
-            for key in keys:
-                if interaction.send_key_down(key) is False:
+            for action in keys:
+                key = binding(action)
+                if press(interaction, key) is False:
                     raise RouteNavigationError(self.tr("游戏窗口已失去焦点。"))
                 held.append(key)
             timer.start()
@@ -480,7 +485,7 @@ class RouteNavigationMixin:
                 self.sleep(min(0.035, seconds))
         finally:
             timer.cancel()
-            release()
+            release_all()
 
     def _can_drive(self):
         job = self.executor.current_job
@@ -1062,7 +1067,7 @@ class RouteNavigationMixin:
                 return False
             if step:
                 self._pulse((step,), 0.70)
-            self.send_key("t", down_time=0.09, after_sleep=0.55)
+            tap(self, "t", down_time=0.09, after_sleep=0.55)
             for frame in self.loop(time_out=0.8, raise_if_time_out=False):
                 if self._riding(frame) is True:
                     return True

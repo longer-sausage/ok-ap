@@ -82,6 +82,18 @@ class TestCombatHud(unittest.TestCase):
                     self.assertFalse(read_boss_state(incomplete).can_break_shield)
         self.assertEqual(read_boss_state(None), BossState())
 
+    def test_rebound_shield_prompt_requires_emblem_and_nonempty_keycap(self):
+        bars = list(hud_frames("boss_states.png", 7, 640, 72))
+        prompts = list(hud_frames("shield_prompts.png", 7, 1005, 389))
+        frame = bars[2] | prompts[2]
+        frame[500:519, 1052:1076] = 110
+        self.assertFalse(read_boss_state(frame, default_interact=False).can_break_shield)
+        cv2.putText(frame, "V", (1057, 515), cv2.FONT_HERSHEY_SIMPLEX, .45, (250, 250, 250), 1, cv2.LINE_AA)
+        self.assertTrue(read_boss_state(frame, default_interact=False).can_break_shield)
+        self.assertFalse(read_boss_state(frame).can_break_shield)
+        frame[420:480, 1033:1093] = 0
+        self.assertFalse(read_boss_state(frame, default_interact=False).can_break_shield)
+
     def test_energy_rings_and_skill_cooldown(self):
         keys = ("r", "e", "q")
         states = [(True, True, True), (False, False, True), (False, True, False), (False, False, False)]

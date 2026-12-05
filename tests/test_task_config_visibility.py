@@ -12,6 +12,7 @@
 import unittest
 from unittest import mock
 
+from src.tasks.test.test_dodge_binding_task import TestDodgeBindingTask
 from src.tasks.test.test_interaction_task import TestInteractionTask
 from src.tasks.test.test_screenshot_task import TestScreenshotTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
@@ -24,7 +25,8 @@ from src.tasks.trigger.skip_dialog_task import SkipDialogTask
 from src.tasks.trigger.star_link_assist_task import StarLinkAssistTask
 
 #: 纯调试任务：应满足 visible == debug
-DEBUG_TASKS = [TestScreenshotTask, TestInteractionTask, TestTeleportTask, TestTreasureBandTask, TestUINavigateTask]
+DEBUG_TASKS = [TestScreenshotTask, TestInteractionTask, TestDodgeBindingTask, TestTeleportTask,
+               TestTreasureBandTask, TestUINavigateTask]
 
 #: 正式业务任务：不设 visible，任何模式下都应可见
 BUSINESS_TASKS = [AutoPickupTask, AutoSprintTask, SkipDialogTask, StarLinkAssistTask, AutoMinigameTask]

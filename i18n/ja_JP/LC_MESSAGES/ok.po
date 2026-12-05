@@ -1145,3 +1145,132 @@ msgstr "新しいバージョンは元の作品と同じ種類にしてくださ
 
 msgid "本地文件摘要"
 msgstr "ローカルファイルのハッシュ"
+
+msgid "游戏键位"
+msgstr "ゲームのキー設定"
+
+msgid "与游戏的控制设置保持一致。鼠标侧键分别标为 X1 和 X2。"
+msgstr "ゲーム内の操作設定に合わせてください。マウスのサイドボタンは X1、X2 と表記されます。"
+
+msgid "向前移动"
+msgstr "前に移動"
+
+msgid "向后移动"
+msgstr "後ろに移動"
+
+msgid "向左移动"
+msgstr "左に移動"
+
+msgid "向右移动"
+msgstr "右に移動"
+
+msgid "呼出鼠标"
+msgstr "カーソルを表示"
+
+msgid "交互 / 合击"
+msgstr "インタラクト / 連携攻撃"
+
+msgid "跳跃 / 飞行模式提升高度"
+msgstr "ジャンプ / 飛行中に上昇"
+
+msgid "切换走/跑 / 飞行模式降低高度"
+msgstr "歩き・走り切替 / 飛行中に下降"
+
+msgid "切换角色1"
+msgstr "キャラクター1に切替"
+
+msgid "切换角色2"
+msgstr "キャラクター2に切替"
+
+msgid "切换角色3"
+msgstr "キャラクター3に切替"
+
+msgid "召唤坐骑 / 坐骑轮盘"
+msgstr "騎乗召喚 / 騎乗ホイール"
+
+msgid "普攻"
+msgstr "通常攻撃"
+
+msgid "星鸣技 / 开始耕作"
+msgstr "キャラクタースキル / 耕作開始"
+
+msgid "星决技"
+msgstr "必殺技"
+
+msgid "奇波技能 / 奇波轮盘"
+msgstr "キボのスキル / キボホイール"
+
+msgid "反制技"
+msgstr "カウンター"
+
+msgid "冲刺/闪避"
+msgstr "ダッシュ / 回避"
+
+msgid "地图"
+msgstr "マップ"
+
+msgid "普罗米利亚游记"
+msgstr "プロミリア旅行記"
+
+msgid "委托"
+msgstr "依頼"
+
+msgid "活跃"
+msgstr "活躍度"
+
+msgid "商城"
+msgstr "ショップ"
+
+msgid "进入/离开家园"
+msgstr "ホームに入る / 出る"
+
+msgid "按住游戏冲刺键半秒后自动冲刺，松开即停止。"
+msgstr "ゲームのダッシュキーを0.5秒長押しすると自動ダッシュし、離すと停止します。"
+
+msgid "Shift 连按间隔 (ms)"
+msgstr "ダッシュ入力間隔 (ms)"
+
+msgid "单次闪避测试"
+msgstr "回避1回のテスト"
+
+msgid "在大世界按一次已配置的闪避键，保存动作前后的画面。"
+msgstr "フィールドで設定した回避キーを1回押し、動作の前後を撮影します。"
+
+msgid "当前画面未识别到大世界 HUD，测试已停止。"
+msgstr "フィールドのHUDを認識できなかったため、テストを停止しました。"
+
+msgid "闪避输入未发送。"
+msgstr "回避入力を送信できませんでした。"
+
+msgid "Mouse Left"
+msgstr "マウス左ボタン"
+
+msgid "Mouse Right"
+msgstr "マウス右ボタン"
+
+msgid "Mouse 4 (X1)"
+msgstr "マウス4 (X1)"
+
+msgid "Mouse 5 (X2)"
+msgstr "マウス5 (X2)"
+
+msgid "Left Shift"
+msgstr "左 Shift"
+
+msgid "Right Shift"
+msgstr "右 Shift"
+
+msgid "Left Ctrl"
+msgstr "左 Ctrl"
+
+msgid "Right Ctrl"
+msgstr "右 Ctrl"
+
+msgid "Left Alt"
+msgstr "左 Alt"
+
+msgid "切人后首次冲刺延迟 (ms)"
+msgstr "キャラ切替後の初回ダッシュ待ち時間 (ms)"
+
+msgid "多人轮换时，从切换角色到首次按下冲刺键的等待时间（毫秒）。"
+msgstr "複数のキャラを交代する際、交代してから最初にダッシュボタンを押すまでの待ち時間（ミリ秒）。"

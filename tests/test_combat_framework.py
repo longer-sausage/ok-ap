@@ -130,7 +130,7 @@ class TestCombatState(unittest.TestCase):
             presses.append((key, task.now))
             task.sent_keys.append(key)
 
-        def boss(frame):
+        def boss(frame, *, default_interact):
             visible = presses and presses[0][1] < task.now < presses[0][1] + .85
             return BossState(can_break_shield=bool(visible))
 
@@ -164,7 +164,7 @@ class TestCombatState(unittest.TestCase):
 
         combat = make_combat(meta=META | {"scheduler": SwitchingScheduler})
 
-        def boss(frame):
+        def boss(frame, *, default_interact):
             return BossState(can_break_shield=combat.task.sent_keys == ["2"])
 
         with patch("src.combat.combat_state.read_boss_state", side_effect=boss):
