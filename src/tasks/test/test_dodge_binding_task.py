@@ -31,7 +31,7 @@ class TestDodgeBindingTask(BaseGameTask):
         if not self.can_input_in_foreground(hwnd):
             raise ManualCaptureError(self.tr("游戏窗口已失去焦点。"))
         physical = binding("lshift")
-        method = "foreground mouse" if physical in MOUSE else "keyboard"
+        method = "foreground window mouse messages" if physical in MOUSE else "keyboard"
         self.log_info(f"Dodge input: {LABEL[physical]}, method={method}, hwnd={hwnd}, backend={type(self.executor.interaction).__name__}, "
                       f"admin={is_admin()}, task={__file__}")
         started = monotonic()

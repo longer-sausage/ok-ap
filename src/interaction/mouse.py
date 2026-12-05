@@ -5,6 +5,7 @@ import math
 import time
 
 import pywintypes
+import win32api
 import win32gui
 
 user32 = ctypes.windll.user32
@@ -13,17 +14,21 @@ user32 = ctypes.windll.user32
 MOUSEEVENTF_MOVE = 0x0001
 
 
-def pointer_in_client(hwnd: int, point: tuple[int, int]) -> bool:
-    """Return whether this screen point can deliver a click to the game's client area."""
+def client_mouse_target(hwnd: int, point: tuple[int, int]) -> tuple[int, int] | None:
+    """Resolve the game client under a screen point and pack coordinates relative to that HWND."""
+    if not hwnd:
+        return None
     try:
         target = win32gui.WindowFromPoint(point)
         if not target or (target != hwnd and not win32gui.IsChild(hwnd, target)):
-            return False
-        x, y = win32gui.ScreenToClient(hwnd, point)
-        left, top, right, bottom = win32gui.GetClientRect(hwnd)
-        return left <= x < right and top <= y < bottom
+            return None
+        x, y = win32gui.ScreenToClient(target, point)
+        left, top, right, bottom = win32gui.GetClientRect(target)
+        if left <= x < right and top <= y < bottom:
+            return target, win32api.MAKELONG(x, y)
     except pywintypes.error:
-        return False
+        return None
+    return None
 
 
 def smooth_drag(
