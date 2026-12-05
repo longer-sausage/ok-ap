@@ -458,10 +458,11 @@ class RouteNavigationMixin:
         self._inspect_frame(frame)
         return frame
 
-    def _pulse(self, keys, seconds):
+    def _pulse(self, keys, seconds, *, press=None):
         # Release via the device even if cancellation makes the executor reject ordinary actions.
         self.next_frame()
         interaction = self.executor.interaction
+        press = press or interaction.send_key_down
         held = []
         lock = Lock()
 
@@ -476,7 +477,7 @@ class RouteNavigationMixin:
         timer.daemon = True
         try:
             for key in keys:
-                if interaction.send_key_down(key) is False:
+                if press(key) is False:
                     raise RouteNavigationError(self.tr("游戏窗口已失去焦点。"))
                 held.append(key)
             timer.start()
@@ -500,19 +501,19 @@ class RouteNavigationMixin:
         return self._can_drive() and self.active_and_send_mouse_delta(
             dx=dx, dy=dy, activate=False, steps=3, delay=0.002)
 
-    def _face_departure(self, locator, *, line=None, direction=None):
+    def _face_departure(self, locator, *, line=None, direction=None) -> bool:
         # A stationary rider's chevron keeps its old heading while the view cone turns.
         rotation = locator.area.projection.rotation_deg
         estimate = None
         for frame in self.loop(time_out=2.4, raise_if_time_out=False):
             here = locator.locate(frame)
             if here is None:
-                return
+                return False
             bearing = direction
             if bearing is None:
                 target = line.steer(here, 6.)
                 if math.dist(here, target) < 1:
-                    return
+                    return False
                 bearing = _turn(target[0]-here[0], target[1]-here[1])
             camera = minimap_heading(frame, camera=True)
             if camera is not None:
@@ -522,16 +523,17 @@ class RouteNavigationMixin:
             if estimate is None:
                 arrow = minimap_heading(frame)
                 if arrow is None:
-                    return
+                    return False
                 estimate = arrow - rotation
             error = _angle(bearing-estimate)
             if abs(error) < 5:
-                return
+                return camera is not None and abs(_angle(bearing-camera)) < 5
             dx = round(np.clip(error * 8.5, -460, 460))
             if not self._route_turn(dx, 0):
-                return
+                return False
             estimate += 0.08 * dx
             self.sleep(0.09)
+        return False
 
     def _coast_to_hover(self, locator, pose, keys):
         """On take-off the mount travels a few metres in its previous facing by itself."""

@@ -93,12 +93,13 @@ class CloudInteraction(BaseInteraction):
             mask |= _MODIFIERS.get(key, 0)
         return mask
 
-    def send_key_down(self, key, activate=True):
+    def send_key_down(self, key, activate=True, *, max_hold=None):
         name, code, vk = key_fields(key)
         with self.lock:
             keys = {**self.keys, code: name}
+            deadline = {} if max_hold is None else {"maxHoldMs": max(1, math.ceil(max_hold * 1000))}
             self._call("key", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk,
-                       modifiers=self._modifiers(keys), autoRepeat=code in self.keys)
+                       modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **deadline)
             self.keys = keys
         return True
 

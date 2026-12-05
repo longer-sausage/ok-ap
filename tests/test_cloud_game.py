@@ -1,5 +1,6 @@
 import ctypes
 import os
+import queue
 import shutil
 import subprocess
 import tempfile
@@ -8,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import win32api
 import win32gui
@@ -16,25 +17,86 @@ import win32gui
 from cloud.route import RunRouteTask
 from cloud.session import PROJECT, Session
 from src.interaction.cloud_game import CloudCapture, CloudInteraction, key_fields
-from src.route.navigation import RouteNavigationMixin, RoutePathBlocked
+from src.route.navigation import RouteNavigationError, RouteNavigationMixin, RoutePathBlocked
 from src.route.store import RoutePose
 
 
 class CloudTests(unittest.TestCase):
+    def test_check_only_resumes_and_preserves_a_lost_reply(self):
+        from cloud.launcher import check
+
+        session = Mock()
+        with patch("cloud.launcher.CloudCapture") as capture, patch("cloud.launcher.time.sleep"):
+            capture.return_value.get_frame.side_effect = [None, TimeoutError("frame timeout")]
+            with self.assertRaisesRegex(TimeoutError, "frame timeout"):
+                check(session, 5, enter=True)
+        self.assertEqual(session.call.call_args_list, [call("resume")])
+
+    def test_timeout_closes_the_pipe_and_rejects_late_replies(self):
+        session = object.__new__(Session)
+        session.lock, session.replies = threading.RLock(), queue.Queue()
+        session.process, session.reader = Mock(), Mock()
+        stream = session.process.stdin
+        stream.closed = False
+        stream.close.side_effect = lambda: setattr(stream, "closed", True)
+        with self.assertRaises(TimeoutError):
+            session._reply(0)
+        session.process.kill.assert_not_called()
+        session.replies.put(b'{"value":true}')
+        with self.assertRaises(ConnectionError):
+            session.call("status")
+        stream.write.assert_not_called()
+
     def test_takeoff_requires_the_ground_prompt_and_confirms_altitude_controls(self):
         task = Mock()
         task.lang.cloud_route.matchers_for_all_locales.side_effect = lambda key: [key]
-        task.next_frame.return_value = "ground"
-        task.loop.return_value = ["transition", "air"]
+        task.loop.side_effect = [["ground"], ["transition", "air"], ["air"]]
         task.ocr.side_effect = lambda *_, frame, match: (
             (frame == "ground" and match == ["takeoff"]) or (frame == "air" and match == ["altitude"])
         )
         RunRouteTask._ensure_airborne(task)
         self.assertEqual([call.args for call in task.send_key.call_args_list], [("space",), ("space",)])
         task.send_key.reset_mock()
-        task.next_frame.return_value = "air"
         RunRouteTask._ensure_airborne(task)
         task.send_key.assert_not_called()
+        task.loop.side_effect = [["unknown"], ["unknown"]]
+        task.tr.side_effect = str
+        with self.assertRaises(RouteNavigationError):
+            RunRouteTask._ensure_airborne(task)
+        task.send_key.assert_not_called()
+
+    def test_mount_entries_confirm_takeoff_without_a_lift_waypoint(self):
+        task = object.__new__(RunRouteTask)
+        task._ensure_airborne = Mock()
+        with patch.object(RouteNavigationMixin, "_set_mounted", return_value=True):
+            self.assertTrue(task._set_mounted(False))
+            task._ensure_airborne.assert_not_called()
+            self.assertTrue(task._set_mounted(True))
+        with patch.object(RouteNavigationMixin, "_take_off_near_point", return_value=True):
+            self.assertTrue(task._take_off_near_point())
+        self.assertEqual(task._ensure_airborne.call_count, 2)
+
+    def test_airborne_confirmation_precedes_first_height_check_on_a_level_route(self):
+        task = object.__new__(RunRouteTask)
+        task._can_drive = lambda: True
+        checks = Mock()
+        task._ensure_airborne, task._settle_flight = checks.airborne, checks.height
+        task._follow_line = Mock()
+        start, end = RoutePose((0., 0.), True), RoutePose((5., 0.), True)
+        task._resting_position = Mock(return_value=end.xz)
+        with (patch.object(RunRouteTask, "executor", Mock()),
+              patch.object(RouteNavigationMixin, "_set_mounted", return_value=True)):
+            task.replay_segment(Mock(), 0, [start, end], locator=SimpleNamespace(position=start.xz))
+        self.assertEqual([c[0] for c in checks.mock_calls], ["airborne", "height", "height"])
+
+    def test_departure_requires_an_observed_camera_heading(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        locator.locate.return_value = (0., 0.)
+        for camera in (None, 90.):
+            task.loop.return_value = ["frame"]
+            with patch("src.route.navigation.minimap_heading", side_effect=[camera, 90.]):
+                self.assertEqual(RouteNavigationMixin._face_departure(task, locator, direction=90.), camera is not None)
 
     def test_cloud_recovery_rejoins_the_blocked_fix_before_resuming(self):
         task = object.__new__(RunRouteTask)
@@ -72,6 +134,11 @@ class CloudTests(unittest.TestCase):
         task._resting_position.return_value = (0., 0.)
         task._can_drive.return_value = False
         self.assertFalse(RunRouteTask._nudge_to_fix(task, locator, target, True))
+        task._pulse.assert_not_called()
+        task._can_drive.return_value = True
+        task._face_departure.return_value = False
+        with patch("cloud.route.minimap_heading", return_value=None):
+            self.assertFalse(RunRouteTask._nudge_to_fix(task, locator, target, True))
         task._pulse.assert_not_called()
 
     def test_combat_click_keeps_the_view_after_turning(self):
@@ -176,12 +243,53 @@ class CloudTests(unittest.TestCase):
                     samples.append((x, after[0] - before[0]))
                 for x, dx in samples[1:]:
                     self.assertLess(dx * (1 if x == 1550 else -1), 600, samples)
+                self.assertIsNone(capture.get_frame(), "The initial canvas has no known presentation time")
+                interaction.send_key("F7")
                 frame = capture.get_frame()
                 self.assertEqual(frame.shape, (1080, 1920, 3))
                 for x, channel in [(42, 2), (74, 1), (106, 0), (138, 2), (170, 1)]:
                     pixel = frame[42, x]
                     self.assertGreater(pixel[channel], 240)
                     self.assertLess(sum(int(v) for v in pixel) - int(pixel[channel]), 24)
+                time.sleep(.8)
+                self.assertIsNone(capture.get_frame(), "Polling a frozen canvas must not renew its age")
+                interaction.send_key("b")
+                pixel = capture.get_frame()[42, 310]
+                self.assertGreater(pixel[1], 240, "Changed focus must reject the key")
+                self.assertLess(pixel[2], 24)
+                with self.assertRaisesRegex(RuntimeError, "未就绪"):
+                    interaction.input_text("云")
+                time.sleep(.35)
+                interaction.send_key("F4")
+                interaction.input_text("云")
+                self.assertLess(capture.get_frame()[42, 390, 2], 24)
+                interaction.send_key_down("w", max_hold=.12)
+                session.call("frame", delayMs=850)
+                interaction.send_key_up("w")
+                self.assertIsNone(capture.get_frame(), "An update across a long polling gap has unknown age")
+                interaction.send_key("F7")
+                pixel = capture.get_frame()[42, 270]
+                self.assertGreater(pixel[1], 240, "Host must release W during the frame wait")
+                self.assertLess(pixel[2], 24)
+                interaction.send_key_down("z")
+                interaction.send_key("F8")
+                deadline = time.monotonic() + 5
+                while session.call("status") and time.monotonic() < deadline:
+                    time.sleep(.03)
+                self.assertFalse(session.call("status"))
+                self.assertFalse(session.call("resume"), "The diagnostic must leave the Start button alone")
+                while not session.call("resume"):
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.05)
+                while not session.call("status"):
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.05)
+                interaction.send_key_up("z")
+                self.assertIsNone(capture.get_frame())
+                interaction.send_key("F7")
+                frame = capture.get_frame()
+                self.assertLess(frame[42, 350, 2], 24, "A held key cannot release into the next document")
+                self.assertGreater(frame[42, 350, 1], 240)
                 interaction.send_key("F9")
                 deadline = time.monotonic() + 5
                 while not session.call("status") and time.monotonic() < deadline:
@@ -201,5 +309,12 @@ class CloudTests(unittest.TestCase):
                 self.assertIsNone(capture.get_frame())
                 with self.assertRaisesRegex(RuntimeError, "未就绪"):
                     interaction.click(960, 540)
+                reply = session._reply
+                with (patch.object(session, "_reply", side_effect=lambda _: reply(.15)),
+                      patch.object(session.process, "kill", wraps=session.process.kill) as kill):
+                    with self.assertRaises(TimeoutError):
+                        session.call("frame", delayMs=10000)
+                    kill.assert_not_called()
+                    self.assertEqual(session.process.returncode, 0)
             finally:
                 session.close()

@@ -55,7 +55,9 @@ internal sealed class GameWindow : Form
                 var exited = new TaskCompletionSource();
                 var environment = core.Environment;
                 environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
-                try { await Release(); } finally { view.Dispose(); }
+                try { await Release(); }
+                catch (Exception ex) { Console.Error.WriteLine(ex.Message); }
+                finally { view.Dispose(); }
                 await Task.WhenAny(exited.Task, Task.Delay(3500));
             }
             finally
@@ -98,6 +100,49 @@ internal sealed class GameWindow : Form
         return JsonSerializer.Deserialize<JsonElement>(json);
     }
 
+    // CDP delivers trusted input to the browser's current target. Mark our CDP
+    // events with a reserved timestamp so a capture listener can check the
+    // destination at delivery, including in newly navigated documents/frames.
+    const string InputGuard = """
+      (() => {
+        const surface = () => SURFACE;
+        const [seconds, millis] = crypto.getRandomValues(new Uint32Array(2));
+        const stamp = 4102444800 + seconds + millis % 1000 / 1000; // Unix seconds after 2100-01-01
+        const grants = new Map();
+        const keyTarget = (s, el) => el === document.body || el === document.documentElement ||
+          (s.host.contains(el) && !el.closest('input,textarea,button,a[href],[contenteditable],iframe'));
+        Object.defineProperty(window, '__okApArm', {value:(id, px, py) => {
+          const s = surface();
+          if (!s || window !== top) return null;
+          const focus = document.activeElement;
+          const x = s.x + s.width*px/1920, y = s.y + s.height*py/1080;
+          const target = id === 'mouse' ? document.elementFromPoint(x,y) : focus;
+          if (!target || !(id === 'mouse' ? s.host.contains(target) : keyTarget(s, target))) return null;
+          grants.set(id, {el:s.el, focus, target});
+          return [x,y,stamp];
+        }});
+        function guard(e) {
+          if (!e.isTrusted || e.timeStamp < performance.now() + 3600000) return;
+          const key = e instanceof KeyboardEvent;
+          const grant = grants.get(key ? 'key:' + e.code : 'mouse');
+          const s = grant && surface();
+          if (s && s.el === grant.el && Math.abs(performance.timeOrigin + e.timeStamp - stamp*1000) < 25 &&
+              e.composedPath().includes(grant.target) &&
+              (key ? grant.focus === document.activeElement && keyTarget(s, e.target)
+                   : grant.target === document.elementFromPoint(e.clientX,e.clientY))) {
+            Object.defineProperty(e, 'timeStamp', {value:performance.now()});
+            return;
+          }
+          e.preventDefault();
+          e.stopImmediatePropagation();
+        }
+        for (const type of ['keydown','keypress','keyup','pointerdown','pointerup','pointermove',
+             'pointerover','pointerout','pointerenter','pointerleave','mousedown','mouseup','mousemove',
+             'mouseover','mouseout','mouseenter','mouseleave','wheel','click','auxclick','dblclick','contextmenu'])
+          window.addEventListener(type, guard, {capture:true, passive:false});
+      })()
+      """;
+
     // The compositor can keep presenting an old <video> frame while the window
     // is minimized. Consume the decoded stream directly when WebView2 exposes it.
     const string CaptureFrame = """
@@ -105,14 +150,14 @@ internal sealed class GameWindow : Form
           if (!s) return null;
           const track = s.el.srcObject?.getVideoTracks?.()[0];
           let reader = window.__okApStreamReader;
-          if (reader && reader.track !== track) {
+          if (reader && (reader.track !== track || reader.el !== s.el)) {
             reader.input.cancel().catch(() => {});
             reader.frame?.close();
             reader = window.__okApStreamReader = null;
           }
           if (track && !reader && typeof MediaStreamTrackProcessor === 'function') {
             const processor = new MediaStreamTrackProcessor({track, maxBufferSize:1});
-            const state = {track, input:processor.readable.getReader(), frame:null, updated:0};
+            const state = {el:s.el, track, input:processor.readable.getReader(), frame:null, updated:0};
             reader = window.__okApStreamReader = state;
             (async () => {
               try {
@@ -134,8 +179,18 @@ internal sealed class GameWindow : Form
           if (reader && (!reader.frame || performance.now() - reader.updated > 650)) return null;
           const canvas = window.__okApFrame ??= document.createElement('canvas');
           if (canvas.width !== 1920) { canvas.width=1920; canvas.height=1080; }
+          const sampled = performance.now();
           canvas.getContext('2d').drawImage(reader ? reader.frame : s.el,0,0,1920,1080);
-          return canvas.toDataURL('image/jpeg',.95).split(',')[1];
+          const jpeg = canvas.toDataURL('image/jpeg',.95).split(',')[1];
+          if (reader) return performance.now() - reader.updated <= 650 ? jpeg : null;
+          // A canvas has no frame-arrival event. A changed image proves a draw
+          // occurred after the previous sample, even if polling was suspended.
+          const prior = window.__okApSample;
+          let updated = -Infinity;
+          if (prior?.el === s.el && prior.track === track)
+            updated = prior.jpeg === jpeg ? prior.updated : prior.sampled;
+          window.__okApSample = {el:s.el, track, jpeg, sampled, updated};
+          return performance.now() - updated <= 650 ? jpeg : null;
         })
         """;
 
@@ -149,42 +204,32 @@ internal sealed class GameWindow : Form
             return await Evaluate("""
                 (s => s && ({surface:s.el.tagName, track:!!s.el.srcObject?.getVideoTracks?.().length,
                   direct:!!window.__okApStreamReader?.frame, hidden:document.hidden,
-                  ageMs:window.__okApStreamReader?.updated ? performance.now()-window.__okApStreamReader.updated : null}))
+                  ageMs:performance.now() - (window.__okApStreamReader?.updated || window.__okApSample?.updated)}))
                 """ + "(" + Surface + ")");
-        if (op == "enter")
+        if (op == "resume")
             return await Evaluate("""
                 (() => {
                   if (location.origin !== 'https://azurpromilia.manjuu.com' ||
                       location.pathname.replace(/\/$/, '') !== '/cloudgame') return false;
                   const button = [...document.querySelectorAll('button')].find(e =>
-                    ['开始游戏','继续游戏'].includes(e.innerText.trim()) && !e.disabled && e.offsetWidth);
+                    e.innerText.trim()==='继续游戏' && !e.disabled && e.offsetWidth);
                   if (button) button.click();
                   return !!button;
                 })()
                 """);
-        if (op == "leave")
-            return await Evaluate("""
-                (() => {
-                  if (location.origin !== 'https://azurpromilia.manjuu.com' ||
-                      !/^\/cloudgame\/play\/?$/.test(location.pathname)) return false;
-                  const visible = selector => [...document.querySelectorAll(selector)].filter(e => e.offsetWidth);
-                  const prompt = visible('div[class*="_desc_"]').find(e => e.textContent.trim()==='结束串流并退出云游戏');
-                  const confirm = prompt?.parentElement?.querySelector('button[class*="_confirmBtn_"]');
-                  if (confirm?.innerText.trim()==='确认') { confirm.click(); return true; }
-                  const exit = visible('button').find(e=>e.innerText.trim()==='退出游戏');
-                  if (exit) { exit.click(); return false; }
-                  visible('div[class*="_ball_"]')[0]?.click();
-                  return false;
-                })()
-                """);
         if (op == "text")
         {
-            if ((await Evaluate("Boolean(" + Surface + ")")).ValueKind != JsonValueKind.True) return false;
-            await core.CallDevToolsProtocolMethodAsync("Input.insertText", request.GetProperty("args").GetRawText());
-            return true;
+            var text = request.GetProperty("args").GetProperty("text").GetString();
+            return await Evaluate("(s => !!s && s.host.contains(document.activeElement) && " +
+                "document.execCommand('insertText',false," + JsonSerializer.Serialize(text) + "))(" + Surface + ")");
         }
         if (op == "frame")
+        {
+#if CLOUD_FIXTURE
+            if (request.GetProperty("args").TryGetProperty("delayMs", out var delay)) await Task.Delay(delay.GetInt32());
+#endif
             return await Evaluate(CaptureFrame + "(" + Surface + ")");
+        }
         if (op != "key" && op != "mouse") throw new ArgumentException("未知云端操作");
         var args = request.GetProperty("args");
         var type = args.GetProperty("type").GetString();
@@ -194,37 +239,35 @@ internal sealed class GameWindow : Form
         if (!down && !up && (key || (type != "mouseMoved" && type != "mouseWheel"))) return false;
         string id = key ? "key:" + args.GetProperty("code").GetString()
                         : "mouse:" + (args.TryGetProperty("button", out var btn) ? btn.GetString() : "");
-        // 即使页面离开串流，也只松开本宿主实际按下的键；新输入每次核对官网画面。
         if (up && !held.ContainsKey(id)) return true;
         var fields = args.Deserialize<Dictionary<string, object>>()!;
+        int limit = fields.Remove("maxHoldMs") ? args.GetProperty("maxHoldMs").GetInt32() : 0;
         if (!up)
         {
-            string check = key ? "(s => s && !document.activeElement?.matches('input,textarea,[contenteditable=true]') ? true : null)"
-                               : """
-                                 (s => {
-                                   if (!s) return null;
-                                   const x=s.x+s.width*PX/1920,y=s.y+s.height*PY/1080;
-                                   return s.host.contains(document.elementFromPoint(x,y)) ? [x,y] : null;
-                                 })
-                                 """;
-            if (!key)
-            {
-                int x = args.GetProperty("x").GetInt32(), y = args.GetProperty("y").GetInt32();
-                if (x < 0 || x >= 1920 || y < 0 || y >= 1080) return false;
-                check = check.Replace("PX", x.ToString()).Replace("PY", y.ToString());
-            }
-            var point = await Evaluate(check + "(" + Surface + ")");
-            if (point.ValueKind == JsonValueKind.Null) return false;
+            int x = key ? 0 : args.GetProperty("x").GetInt32(), y = key ? 0 : args.GetProperty("y").GetInt32();
+            if (x < 0 || x >= 1920 || y < 0 || y >= 1080) return false;
+            var point = await Evaluate($"window.__okApArm?.({JsonSerializer.Serialize(key ? id : "mouse")},{x},{y})");
+            if (closing || point.ValueKind != JsonValueKind.Array) return false;
+#if CLOUD_FIXTURE
+            if (id == "key:KeyB") await Evaluate("window.fixtureChangeFocus()");
+#endif
+            fields["timestamp"] = point[2].GetDouble();
             if (!key) { fields["x"] = point[0].GetDouble(); fields["y"] = point[1].GetDouble(); }
         }
-        else if (!key)
+        else
         {
-            fields["x"] = held[id].GetProperty("x"); fields["y"] = held[id].GetProperty("y");
+            var pressed = held[id];
+            fields["timestamp"] = pressed.GetProperty("timestamp");
+            if (!key) { fields["x"] = pressed.GetProperty("x"); fields["y"] = pressed.GetProperty("y"); }
+            held.Remove(id);
         }
         string method = key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent";
-        await core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(fields));
-        if (down) held[id] = JsonSerializer.SerializeToElement(fields);
-        else if (up) held.Remove(id);
+        var sent = core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(fields));
+        if (down)
+        {
+            var pressed = held[id] = JsonSerializer.SerializeToElement(fields);
+            if (key && limit > 0) _ = ExpireKey(id, pressed, limit);
+        }
         else if (type == "mouseMoved")
         {
             foreach (string active in held.Keys.Where(k => k.StartsWith("mouse:")).ToArray())
@@ -233,21 +276,33 @@ internal sealed class GameWindow : Form
                 last["x"] = fields["x"]; last["y"] = fields["y"]; held[active] = JsonSerializer.SerializeToElement(last);
             }
         }
+        await sent;
         return true;
+    }
+
+    async Task ExpireKey(string id, JsonElement pressed, int milliseconds)
+    {
+        await Task.Delay(milliseconds);
+        if (closing || !held.TryGetValue(id, out var current) || !current.Equals(pressed)) return;
+        try { await ReleaseHeld(id, pressed); }
+        catch (Exception) { if (!IsDisposed && !closing) Close(); }
+    }
+
+    async Task ReleaseHeld(string id, JsonElement pressed)
+    {
+        var fields = pressed.Deserialize<Dictionary<string, object>>()!;
+        bool key = id.StartsWith("key:");
+        fields["type"] = key ? "keyUp" : "mouseReleased"; fields["modifiers"] = 0;
+        if (!key) fields["buttons"] = 0;
+        held.Remove(id);
+        await core.CallDevToolsProtocolMethodAsync(key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent",
+                                                   JsonSerializer.Serialize(fields));
     }
 
     async Task Release()
     {
-        foreach (var pair in held.ToArray())
-        {
-            bool key = pair.Key.StartsWith("key:");
-            var fields = pair.Value.Deserialize<Dictionary<string, object>>()!;
-            fields["type"] = key ? "keyUp" : "mouseReleased"; fields["modifiers"] = 0;
-            if (!key) fields["buttons"] = 0;
-            await core.CallDevToolsProtocolMethodAsync(key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent",
-                                                       JsonSerializer.Serialize(fields));
-            held.Remove(pair.Key);
-        }
+        foreach (var id in held.Keys.ToArray())
+            if (held.TryGetValue(id, out var pressed)) await ReleaseHeld(id, pressed);
     }
 
     protected override async void OnShown(EventArgs e)
@@ -268,6 +323,7 @@ internal sealed class GameWindow : Form
             };
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 "Element.prototype.requestPointerLock=()=>Promise.reject(new DOMException('后台云游戏','NotAllowedError'));");
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(InputGuard.Replace("SURFACE", Surface));
             await core.CallDevToolsProtocolMethodAsync("Emulation.setFocusEmulationEnabled", "{\"enabled\":true}");
 #if CLOUD_FIXTURE
             // 测试构建只访问本地固定页面，生产程序不含页面替换入口。
@@ -279,18 +335,21 @@ internal sealed class GameWindow : Form
 #endif
             core.Navigate(GameUrl);
             await output.WriteLineAsync(JsonSerializer.Serialize(new { hwnd = Handle.ToInt64() }));
-            while (await Task.Run(input.ReadLine) is string line)
+            var next = Task.Run(input.ReadLine);
+            while (await next is string line)
             {
+                next = Task.Run(input.ReadLine);
                 try
                 {
                     var request = JsonSerializer.Deserialize<JsonElement>(line);
                     if (request.GetProperty("op").GetString() == "close") break;
-                    var value = await HandleRequest(request);
+                    var work = HandleRequest(request);
+                    if (await Task.WhenAny(work, next) == next && await next == null) break;
+                    var value = await work;
                     await output.WriteLineAsync(JsonSerializer.Serialize(new { value }));
                 }
                 catch (Exception ex) { await output.WriteLineAsync(JsonSerializer.Serialize(new { error = ex.Message })); }
             }
-            await Release();
         }
         catch (Exception ex)
         {

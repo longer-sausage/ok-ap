@@ -128,21 +128,12 @@ def check(session, timeout, enter):
 
     capture = CloudCapture(SimpleNamespace(hwnd=session.hwnd), threading.Event(), session)
     deadline = time.monotonic() + timeout
-    started = False
-    try:
-        while time.monotonic() < deadline:
-            frame = capture.get_frame()
-            if frame is not None and frame.std() > 2:
-                print(f"云游戏取帧成功 {frame.shape[1]}×{frame.shape[0]} BGR")
-                return
-            if enter and not started:
-                started = session.call("enter")
-            time.sleep(0.4)
-        raise TimeoutError("未取得云游戏画面。请在云窗口完成登录和排队。")
-    finally:
-        if started:
-            for _ in range(8):
-                if session.call("leave"):
-                    time.sleep(1)
-                    break
-                time.sleep(0.5)
+    while time.monotonic() < deadline:
+        frame = capture.get_frame()
+        if frame is not None and frame.std() > 2:
+            print(f"云游戏取帧成功 {frame.shape[1]}×{frame.shape[0]} BGR")
+            return
+        if enter and session.call("resume"):
+            enter = False
+        time.sleep(0.4)
+    raise TimeoutError("未取得云游戏画面。请在云窗口完成登录、开始游戏或排队。")

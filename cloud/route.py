@@ -23,29 +23,45 @@ class RunRouteTask(NativeRunRouteTask):
         # requests a double tap; holding Space here only repeats a ground jump.
         region = (0.81, 0.49, 0.993, 0.76)
         labels = self.lang.cloud_route
-        if not self.ocr(*region, frame=self.next_frame(), match=labels.matchers_for_all_locales("takeoff")):
-            return
+        takeoff = labels.matchers_for_all_locales("takeoff")
+        altitude = labels.matchers_for_all_locales("altitude")
         for _ in range(2):
+            for frame in self.loop(time_out=1.2, raise_if_time_out=False):
+                if self.ocr(*region, frame=frame, match=altitude):
+                    return
+                if self.ocr(*region, frame=frame, match=takeoff):
+                    break
+            else:
+                continue
             if not self._can_drive():
                 break
             self.send_key("space", down_time=0.055, after_sleep=0.055)
             self.send_key("space", down_time=0.07, after_sleep=0.45)
             for frame in self.loop(time_out=1.2, raise_if_time_out=False):
-                if self.ocr(*region, frame=frame, match=labels.matchers_for_all_locales("altitude")):
+                if self.ocr(*region, frame=frame, match=altitude):
                     self.logger.info("Cloud mount left ground takeoff mode")
                     return
         raise RouteNavigationError(self.tr("未能确认骑乘状态。"))
 
-    def _replay_hover(self, locator, poses, keys, flight):
-        if any(p.lift for p in poses[:-1]):
-            keys.set()
+    def _set_mounted(self, mounted):
+        confirmed = super()._set_mounted(mounted)
+        if mounted and confirmed:
             self._ensure_airborne()
-        return super()._replay_hover(locator, poses, keys, flight)
+        return confirmed
+
+    def _take_off_near_point(self):
+        confirmed = super()._take_off_near_point()
+        if confirmed:
+            self._ensure_airborne()
+        return confirmed
+
+    def _pulse(self, keys, seconds):
+        def press(key):
+            return self.executor.interaction.send_key_down(key, max_hold=seconds)
+
+        return super()._pulse(keys, seconds, press=press)
 
     def _follow_line(self, locator, poses, keys, flight=None, **options):
-        if flight and any(p.lift for p in poses):
-            keys.set()
-            self._ensure_airborne()
         while True:
             try:
                 return super()._follow_line(locator, poses, keys, flight, **options)
@@ -91,7 +107,8 @@ class RunRouteTask(NativeRunRouteTask):
             frame = self.next_frame()
             camera = minimap_heading(frame, camera=True)
             if camera is None:
-                self._face_departure(locator, direction=bearing)
+                if not self._face_departure(locator, direction=bearing):
+                    return False
                 movement = ("w",)
             else:
                 movement = DIRECTIONS[round((bearing - camera + rotation) / 45) % 8]

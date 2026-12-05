@@ -52,9 +52,11 @@ class Session:
         try:
             line = self.replies.get(timeout=timeout)
         except queue.Empty as exc:
-            # Discard the whole connection: a delayed reply belongs to this request.
-            self.process.kill()
-            raise TimeoutError("云游戏窗口响应超时") from exc
+            # EOF lets the host release input even while our last reply is pending.
+            try:
+                self.close()
+            finally:
+                raise TimeoutError("云游戏窗口响应超时") from exc
         if not line:
             raise ConnectionError("云游戏窗口已关闭")
         reply = json.loads(line)
@@ -64,7 +66,7 @@ class Session:
 
     def call(self, op, **args):
         with self.lock:
-            if self.process.poll() is not None:
+            if self.process.stdin.closed or self.process.poll() is not None:
                 raise ConnectionError("云游戏窗口已关闭")
             self.process.stdin.write(json.dumps({"op": op, "args": args}).encode() + b"\n")
             self.process.stdin.flush()

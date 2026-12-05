@@ -12,7 +12,7 @@ def main():
     parser.add_argument("--help", action="help")
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE, help="云游戏专用 WebView2 用户目录")
     parser.add_argument("--check", action="store_true", help="等待并验证一帧云游戏画面后退出")
-    parser.add_argument("--enter", action="store_true", help="检查时点击官网大厅的开始游戏，完成后结束本次串流")
+    parser.add_argument("--enter", action="store_true", help="检查时自动点击官网大厅的「继续游戏」，恢复现有串流")
     parser.add_argument("--timeout", type=float, default=120, help="等待串流的秒数")
     args, framework_args = parser.parse_known_args()
     sys.argv[1:] = framework_args

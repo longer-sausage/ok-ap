@@ -9,7 +9,7 @@
 <script>
   const surface = document.querySelector("canvas");
   const ctx = surface.getContext("2d");
-  let writer, warmup;
+  let writer, warmup, pressed, paint = false;
   async function emitFrame() {
     const frame = new VideoFrame(surface, {timestamp:Math.round(performance.now()*1000)});
     try { await writer.write(frame); } finally { frame.close(); }
@@ -17,6 +17,25 @@
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, 1920, 1080);
   function mark(x, color) { ctx.fillStyle = color; ctx.fillRect(x, 32, 24, 24); }
+  if (location.pathname === "/cloudgame") {
+    surface.remove();
+    const start = document.body.appendChild(document.createElement("button"));
+    start.textContent = "开始游戏";
+    start.onclick = () => location.replace("/cloudgame/play?unexpected-start");
+    setTimeout(() => {
+      const resume = document.body.appendChild(document.createElement("button"));
+      resume.textContent = "继续游戏";
+      resume.onclick = () => location.replace("/cloudgame/play?resumed");
+    }, 600);
+  }
+  if (location.search === "?resumed") mark(340, "#00ff00");
+  window.fixtureChangeFocus = () => {
+    const field = document.body.appendChild(document.createElement("input"));
+    field.onkeydown = () => mark(300, "#ff0000");
+    field.focus();
+    mark(300, "#00ff00");
+    setTimeout(() => field.remove(), 300);
+  };
   surface.onmousedown = ev => {
     if (ev.isTrusted && ev.button === 0) mark(32, "#ff0000");
   };
@@ -28,6 +47,14 @@
   };
   surface.onwheel = ev => { if (ev.isTrusted && ev.deltaY<0) mark(96, "#0000ff"); };
   window.onkeydown = ev => {
+    if (ev.code==="F4") {
+      const field = surface.parentNode.appendChild(document.createElement("input"));
+      field.focus();
+      field.oninput = () => { if (field.value === "云") mark(380, "#00ff00"); field.remove(); };
+    }
+    if (ev.code==="F8") location.assign("/cloudgame");
+    if (ev.code==="KeyW") pressed = performance.now();
+    if (ev.code==="F7") { paint = !paint; mark(240, paint ? "#00ff00" : "#0000ff"); }
     if (ev.isTrusted && ev.altKey && ev.code==="KeyM") mark(128, "#ff0000");
     if (ev.code==="F9" && !writer) {
       const videoTrack = new MediaStreamTrackGenerator({kind:"video"});
@@ -50,5 +77,12 @@
     }
     if (ev.code==="F11") document.getElementById("WelinkGameVideo")?.removeAttribute("id");
   };
-  window.onkeyup = ev => { if (ev.isTrusted && ev.code==="AltLeft") mark(160, "#00ff00"); };
+  window.onkeyup = ev => {
+    if (ev.code==="KeyZ") mark(340, "#ff0000");
+    if (ev.isTrusted && ev.code==="AltLeft") mark(160, "#00ff00");
+    if (ev.code==="KeyW") {
+      const duration = performance.now() - pressed;
+      mark(260, duration >= 70 && duration < 600 ? "#00ff00" : "#ff0000");
+    }
+  };
 </script>
