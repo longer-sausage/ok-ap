@@ -1,9 +1,13 @@
 """One WebView2 process, controlled only through its inherited stdin/stdout."""
 
+import hashlib
 import json
+import math
 import queue
 import subprocess
+import tempfile
 import threading
+import time
 from contextlib import suppress
 from pathlib import Path
 
@@ -11,15 +15,33 @@ from src.core.user_data import USER_DATA
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "cloud/host/OkApCloud.csproj"
-HOST = ROOT / "cache/cloud-host/OkApCloud.exe"
+HOST_CACHE = ROOT / "cache/cloud-host"
 DEFAULT_PROFILE = ROOT / USER_DATA / "cloud-browser"
 
 
+def host_build_id():
+    return ".".join(hashlib.sha256(source.read_bytes()).hexdigest().upper()
+                    for source in (PROJECT, PROJECT.with_name("Program.cs")))
+
+
 def build_host():
-    if not HOST.exists() or any(p.stat().st_mtime > HOST.stat().st_mtime for p in
-                                (PROJECT, PROJECT.with_name("Program.cs"))):
-        subprocess.run(["dotnet", "publish", str(PROJECT), "-c", "Release", "-o", str(HOST.parent)], check=True)
-    return HOST
+    identity = host_build_id()
+    destination = HOST_CACHE / hashlib.sha256(identity.encode("ascii")).hexdigest()[:20]
+    host = destination / "OkApCloud.exe"
+    if not host.is_file():
+        HOST_CACHE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=HOST_CACHE) as tmp:
+            publish = Path(tmp) / "publish"
+            subprocess.run(["dotnet", "publish", str(PROJECT), "--artifacts-path", str(Path(tmp) / "build"),
+                            "-c", "Release", "-o", str(publish)], check=True)
+            if host_build_id() != identity:
+                raise RuntimeError("编译期间云游戏宿主源码已更改，请重新启动")
+            try:
+                publish.rename(destination)
+            except FileExistsError:
+                if not host.is_file():
+                    raise
+    return host
 
 
 class Session:
@@ -36,7 +58,10 @@ class Session:
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         try:
-            self.hwnd = self._reply(45)["hwnd"]
+            hello = self._reply(45)
+            if hello.get("build") != host_build_id():
+                raise RuntimeError("云游戏宿主与当前源码版本不一致")
+            self.hwnd = hello["hwnd"]
         except BaseException:
             self.close()
             raise
@@ -64,10 +89,16 @@ class Session:
             raise RuntimeError(reply["error"])
         return reply
 
-    def call(self, op, **args):
+    def call(self, op, *, key_deadline=None, **args):
         with self.lock:
             if self.process.stdin.closed or self.process.poll() is not None:
                 raise ConnectionError("云游戏窗口已关闭")
+            if key_deadline is not None:
+                # A frame request may have held this pipe through the entire pulse.
+                remaining_ms = math.ceil((key_deadline - time.monotonic()) * 1000)
+                if remaining_ms <= 0:
+                    return None
+                args["maxHoldMs"] = remaining_ms
             self.process.stdin.write(json.dumps({"op": op, "args": args}).encode() + b"\n")
             self.process.stdin.flush()
             return self._reply(12)["value"]

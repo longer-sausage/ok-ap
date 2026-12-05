@@ -518,6 +518,11 @@ class RouteNavigationMixin:
             camera = minimap_heading(frame, camera=True)
             if camera is not None:
                 camera -= rotation
+                if abs(_angle(bearing-camera)) < 5:
+                    return True
+            # A turn already in flight can take several frames to appear.
+            if estimate is not None and abs(_angle(bearing-estimate)) < 5:
+                continue
             if camera is not None and (estimate is None or abs(_angle(camera-estimate)) < 25):
                 estimate = camera
             if estimate is None:
@@ -527,7 +532,7 @@ class RouteNavigationMixin:
                 estimate = arrow - rotation
             error = _angle(bearing-estimate)
             if abs(error) < 5:
-                return camera is not None and abs(_angle(bearing-camera)) < 5
+                continue
             dx = round(np.clip(error * 8.5, -460, 460))
             if not self._route_turn(dx, 0):
                 return False

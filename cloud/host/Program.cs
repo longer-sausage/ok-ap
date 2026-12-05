@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -15,6 +16,7 @@ internal sealed class GameWindow : Form
     readonly StreamReader input = new(Console.OpenStandardInput());
     readonly StreamWriter output = new(Console.OpenStandardOutput()) { AutoFlush = true };
     readonly Dictionary<string, JsonElement> held = new();
+    readonly SemaphoreSlim inputGate = new(1, 1);
     bool closing, closedBrowser;
     CoreWebView2 core => view.CoreWebView2;
 
@@ -109,27 +111,63 @@ internal sealed class GameWindow : Form
         const [seconds, millis] = crypto.getRandomValues(new Uint32Array(2));
         const stamp = 4102444800 + seconds + millis % 1000 / 1000; // Unix seconds after 2100-01-01
         const grants = new Map();
-        const keyTarget = (s, el) => el === document.body || el === document.documentElement ||
-          (s.host.contains(el) && !el.closest('input,textarea,button,a[href],[contenteditable],iframe'));
+        const pressed = new Map(), receipts = new Set();
+        const editable = el => el?.closest('input,textarea,[contenteditable],iframe');
+        const keyTarget = (host, el) => el && !editable(el) && !el.closest('button,a[href]') &&
+          (el === document.body || el === document.documentElement || host.contains(el));
+        const canRelease = (id, token) => {
+          const g = pressed.get(id), focus = document.activeElement;
+          if (token !== stamp || !g || location.pathname !== g.path ||
+              document.getElementById('gameVideo') !== g.host || !g.host.contains(g.el) ||
+              !g.target.isConnected || editable(g.target) || editable(focus)) return false;
+          const current = g.host.querySelector('video#WelinkGameVideo,canvas#WelinkGameVideo');
+          if (current && current !== g.el) return false;
+          return focus === g.focus || keyTarget(g.host, focus) || (id.startsWith('mouse:') && focus === g.target);
+        };
+        Object.defineProperty(window, '__okApReleaseState', {value:(id, token) => {
+          if (token !== stamp) return null;
+          if (receipts.has('up' + id)) return 'delivered';
+          return canRelease(id, token) ? 'ready' : null;
+        }});
+        Object.defineProperty(window, '__okApReceived', {value:(action, id, token) => {
+          if (token !== stamp) return null;
+          return action === 'up' ? receipts.has('up' + id) : receipts.delete('down' + id);
+        }});
         Object.defineProperty(window, '__okApArm', {value:(id, px, py) => {
           const s = surface();
           if (!s || window !== top) return null;
           const focus = document.activeElement;
           const x = s.x + s.width*px/1920, y = s.y + s.height*py/1080;
           const target = id === 'mouse' ? document.elementFromPoint(x,y) : focus;
-          if (!target || !(id === 'mouse' ? s.host.contains(target) : keyTarget(s, target))) return null;
-          grants.set(id, {el:s.el, focus, target});
+          if (!target || editable(target) || !(id === 'mouse' ? s.host.contains(target) : keyTarget(s.host, target))) return null;
+          grants.set(id, {el:s.el, host:s.host, focus, target, path:location.pathname});
           return [x,y,stamp];
         }});
         function guard(e) {
           if (!e.isTrusted || e.timeStamp < performance.now() + 3600000) return;
           const key = e instanceof KeyboardEvent;
-          const grant = grants.get(key ? 'key:' + e.code : 'mouse');
-          const s = grant && surface();
-          if (s && s.el === grant.el && Math.abs(performance.timeOrigin + e.timeStamp - stamp*1000) < 25 &&
-              e.composedPath().includes(grant.target) &&
-              (key ? grant.focus === document.activeElement && keyTarget(s, e.target)
-                   : grant.target === document.elementFromPoint(e.clientX,e.clientY))) {
+          const id = key ? 'key:' + e.code : 'mouse:' + ['left','middle','right'][e.button];
+          const up = ['keyup','mouseup','pointerup'].includes(e.type);
+          const grant = up ? pressed.get(id) : grants.get(key ? id : 'mouse');
+          let allowed;
+          if (up) {
+            allowed = canRelease(id, stamp) && (key ? keyTarget(grant.host, e.target) &&
+              e.target === document.activeElement : e.composedPath().includes(grant.target));
+          } else {
+            const s = grant && surface();
+            allowed = s && s.el === grant.el && e.composedPath().includes(grant.target) &&
+              (key ? grant.focus === document.activeElement && keyTarget(s.host, e.target)
+                   : grant.target === document.elementFromPoint(e.clientX,e.clientY));
+          }
+          if (allowed && Math.abs(performance.timeOrigin + e.timeStamp - stamp*1000) < 25) {
+            if (e.type === 'keydown' || e.type === 'mousedown') {
+              pressed.set(id, grant);
+              receipts.delete('up' + id);
+              receipts.add('down' + id);
+            } else if (e.type === 'keyup' || e.type === 'mouseup') {
+              pressed.delete(id);
+              receipts.add('up' + id);
+            }
             Object.defineProperty(e, 'timeStamp', {value:performance.now()});
             return;
           }
@@ -197,7 +235,7 @@ internal sealed class GameWindow : Form
     async Task<object?> HandleRequest(JsonElement request)
     {
         var op = request.GetProperty("op").GetString();
-        if (op == "release") { await Release(); return true; }
+        if (op == "release") return await Release();
         if (op == "status")
             return await Evaluate("Boolean(" + Surface + ")");
         if (op == "capture_info")
@@ -231,42 +269,49 @@ internal sealed class GameWindow : Form
             return await Evaluate(CaptureFrame + "(" + Surface + ")");
         }
         if (op != "key" && op != "mouse") throw new ArgumentException("未知云端操作");
-        var args = request.GetProperty("args");
+        await inputGate.WaitAsync();
+        try { return await SendInput(op == "key", request.GetProperty("args")); }
+        finally { inputGate.Release(); }
+    }
+
+    async Task<bool> SendInput(bool key, JsonElement args)
+    {
         var type = args.GetProperty("type").GetString();
-        bool key = op == "key";
         bool down = type == (key ? "keyDown" : "mousePressed");
         bool up = type == (key ? "keyUp" : "mouseReleased");
         if (!down && !up && (key || (type != "mouseMoved" && type != "mouseWheel"))) return false;
         string id = key ? "key:" + args.GetProperty("code").GetString()
                         : "mouse:" + (args.TryGetProperty("button", out var btn) ? btn.GetString() : "");
-        if (up && !held.ContainsKey(id)) return true;
+        if (up) return !held.TryGetValue(id, out var press) || await ReleaseHeld(id, press, args);
         var fields = args.Deserialize<Dictionary<string, object>>()!;
         int limit = fields.Remove("maxHoldMs") ? args.GetProperty("maxHoldMs").GetInt32() : 0;
-        if (!up)
-        {
-            int x = key ? 0 : args.GetProperty("x").GetInt32(), y = key ? 0 : args.GetProperty("y").GetInt32();
-            if (x < 0 || x >= 1920 || y < 0 || y >= 1080) return false;
-            var point = await Evaluate($"window.__okApArm?.({JsonSerializer.Serialize(key ? id : "mouse")},{x},{y})");
-            if (closing || point.ValueKind != JsonValueKind.Array) return false;
+        int x = key ? 0 : args.GetProperty("x").GetInt32(), y = key ? 0 : args.GetProperty("y").GetInt32();
+        if (x < 0 || x >= 1920 || y < 0 || y >= 1080) return false;
+        var point = await Evaluate($"window.__okApArm?.({JsonSerializer.Serialize(key ? id : "mouse")},{x},{y})");
+        if (closing || point.ValueKind != JsonValueKind.Array) return false;
+        if (down && held.TryGetValue(id, out var previous) &&
+            previous.GetProperty("timestamp").GetDouble() != point[2].GetDouble()) return false;
 #if CLOUD_FIXTURE
-            if (id == "key:KeyB") await Evaluate("window.fixtureChangeFocus()");
+        if (id == "key:KeyB") await Evaluate("window.fixtureChangeFocus()");
 #endif
-            fields["timestamp"] = point[2].GetDouble();
-            if (!key) { fields["x"] = point[0].GetDouble(); fields["y"] = point[1].GetDouble(); }
-        }
-        else
-        {
-            var pressed = held[id];
-            fields["timestamp"] = pressed.GetProperty("timestamp");
-            if (!key) { fields["x"] = pressed.GetProperty("x"); fields["y"] = pressed.GetProperty("y"); }
-            held.Remove(id);
-        }
+        fields["timestamp"] = point[2].GetDouble();
+        if (!key) { fields["x"] = point[0].GetDouble(); fields["y"] = point[1].GetDouble(); }
         string method = key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent";
         var sent = core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(fields));
         if (down)
         {
-            var pressed = held[id] = JsonSerializer.SerializeToElement(fields);
+            var pressed = JsonSerializer.SerializeToElement(fields);
+            bool alreadyHeld = held.TryGetValue(id, out var oldPress);
+            held[id] = pressed; // Retain ownership if transport fails after dispatch.
             if (key && limit > 0) _ = ExpireKey(id, pressed, limit);
+            await sent;
+            var receipt = await Received("down", id, pressed);
+            if (receipt == JsonValueKind.False)
+            {
+                if (alreadyHeld) held[id] = oldPress;
+                else held.Remove(id); // The page never accepted this press.
+            }
+            return receipt == JsonValueKind.True;
         }
         else if (type == "mouseMoved")
         {
@@ -283,26 +328,48 @@ internal sealed class GameWindow : Form
     async Task ExpireKey(string id, JsonElement pressed, int milliseconds)
     {
         await Task.Delay(milliseconds);
-        if (closing || !held.TryGetValue(id, out var current) || !current.Equals(pressed)) return;
-        try { await ReleaseHeld(id, pressed); }
+        await inputGate.WaitAsync();
+        try {
+            if (!closing && held.TryGetValue(id, out var current) && current.Equals(pressed))
+                await ReleaseHeld(id, pressed);
+        }
         catch (Exception) { if (!IsDisposed && !closing) Close(); }
+        finally { inputGate.Release(); }
     }
 
-    async Task ReleaseHeld(string id, JsonElement pressed)
+    async Task<JsonValueKind> Received(string action, string id, JsonElement pressed) =>
+        (await Evaluate($"window.__okApReceived?.('{action}',{JsonSerializer.Serialize(id)},{pressed.GetProperty("timestamp")})"))
+            .ValueKind;
+
+    async Task<bool> ReleaseHeld(string id, JsonElement pressed, JsonElement? args = null)
     {
+        var state = await Evaluate($"window.__okApReleaseState?.({JsonSerializer.Serialize(id)},{pressed.GetProperty("timestamp")})");
+        if (state.ValueKind != JsonValueKind.String) return false;
+        if (state.GetString() == "delivered") return held.Remove(id);
+#if CLOUD_FIXTURE
+        if (id == "key:KeyV") await Evaluate("window.fixtureChangeFocusOnce()");
+#endif
         var fields = pressed.Deserialize<Dictionary<string, object>>()!;
         bool key = id.StartsWith("key:");
-        fields["type"] = key ? "keyUp" : "mouseReleased"; fields["modifiers"] = 0;
-        if (!key) fields["buttons"] = 0;
-        held.Remove(id);
+        fields.Remove("autoRepeat");
+        fields["type"] = key ? "keyUp" : "mouseReleased";
+        fields["modifiers"] = args?.GetProperty("modifiers").GetInt32() ?? 0;
+        if (!key) fields["buttons"] = args?.GetProperty("buttons").GetInt32() ?? 0;
         await core.CallDevToolsProtocolMethodAsync(key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent",
                                                    JsonSerializer.Serialize(fields));
+        if (await Received("up", id, pressed) != JsonValueKind.True) return false;
+        held.Remove(id);
+        return true;
     }
 
-    async Task Release()
+    async Task<bool> Release()
     {
-        foreach (var id in held.Keys.ToArray())
-            if (held.TryGetValue(id, out var pressed)) await ReleaseHeld(id, pressed);
+        await inputGate.WaitAsync();
+        try {
+            foreach (var id in held.Keys.ToArray()) await ReleaseHeld(id, held[id]);
+            return held.Count == 0;
+        }
+        finally { inputGate.Release(); }
     }
 
     protected override async void OnShown(EventArgs e)
@@ -334,7 +401,9 @@ internal sealed class GameWindow : Form
             };
 #endif
             core.Navigate(GameUrl);
-            await output.WriteLineAsync(JsonSerializer.Serialize(new { hwnd = Handle.ToInt64() }));
+            var build = typeof(GameWindow).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+                                          .Single(a => a.Key == "CloudHostBuild").Value;
+            await output.WriteLineAsync(JsonSerializer.Serialize(new { hwnd = Handle.ToInt64(), build }));
             var next = Task.Run(input.ReadLine);
             while (await next is string line)
             {

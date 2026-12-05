@@ -17,6 +17,14 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
+  <Target Name="IdentifyCloudHost" BeforeTargets="GetAssemblyAttributes">
+    <GetFileHash Files="$(MSBuildProjectFullPath);$(MSBuildProjectDirectory)/Program.cs" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="CloudHostSource" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="CloudHostBuild" Value="@(CloudHostSource->'%(FileHash)', '.')" />
+    </ItemGroup>
+  </Target>
   <!-- The SDK adds both UI frameworks. Only the WinForms control is used here. -->
   <Target Name="SelectWinFormsWebView" BeforeTargets="ResolveAssemblyReferences">
     <ItemGroup>

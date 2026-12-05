@@ -74,6 +74,7 @@ class CloudInteraction(BaseInteraction):
         self.hwnd_window = hwnd_window
         self.lock = threading.RLock()
         self.keys = {}
+        self.key_deadlines = {}
         self.buttons = set()
         self.position = (960, 540)
 
@@ -84,8 +85,12 @@ class CloudInteraction(BaseInteraction):
     def _call(self, op, **args):
         if self.capture is None or not self.capture.connected():
             raise ConnectionError("云游戏窗口尚未连接")
-        if not self.capture.session.call(op, **args):
+        delivered = self.capture.session.call(op, **args)
+        if delivered is None and "key_deadline" in args:
+            return False
+        if not delivered:
             raise RuntimeError("云串流未就绪或点击位置被官网控件遮挡")
+        return True
 
     def _modifiers(self, keys):
         mask = 0
@@ -94,13 +99,22 @@ class CloudInteraction(BaseInteraction):
         return mask
 
     def send_key_down(self, key, activate=True, *, max_hold=None):
-        name, code, vk = key_fields(key)
+        expires = None if max_hold is None else time.monotonic() + max_hold
         with self.lock:
-            keys = {**self.keys, code: name}
-            deadline = {} if max_hold is None else {"maxHoldMs": max(1, math.ceil(max_hold * 1000))}
-            self._call("key", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk,
-                       modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **deadline)
-            self.keys = keys
+            return self._press_key(key, expires)
+
+    def _press_key(self, key, expires):
+        name, code, vk = key_fields(key)
+        keys = {**self.keys, code: name}
+        limit = {} if expires is None else {"key_deadline": expires}
+        if not self._call("key", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk,
+                          modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **limit):
+            return False
+        self.keys = keys
+        if expires is None:
+            self.key_deadlines.pop(code, None)
+        else:
+            self.key_deadlines[code] = expires
         return True
 
     def send_key_up(self, key):
@@ -112,6 +126,7 @@ class CloudInteraction(BaseInteraction):
                 self._call("key", type="keyUp", key=name, code=code, windowsVirtualKeyCode=vk,
                            modifiers=self._modifiers(keys))
                 self.keys = keys
+                self.key_deadlines.pop(code, None)
 
     def send_key(self, key, down_time=0.02):
         with self.lock:
@@ -190,8 +205,9 @@ class CloudInteraction(BaseInteraction):
 
     def _recenter_camera(self):
         # The streamed PC client releases movement when its Alt cursor opens.
-        movement = [key for code, key in self.keys.items() if code in ("KeyW", "KeyA", "KeyS", "KeyD")]
-        for key in movement:
+        movement = [(key, self.key_deadlines.get(code)) for code, key in self.keys.items()
+                    if code in ("KeyW", "KeyA", "KeyS", "KeyD")]
+        for key, _ in movement:
             self.send_key_up(key)
         own_alt = not (self._modifiers(self.keys) & 1)
         if own_alt:
@@ -204,8 +220,9 @@ class CloudInteraction(BaseInteraction):
             if own_alt:
                 self.send_key_up("alt")
         time.sleep(0.12)
-        for key in movement:
-            self.send_key_down(key)
+        for key, expires in movement:
+            if expires is None or time.monotonic() < expires:
+                self._press_key(key, expires)
 
     def delta(self, dx, dy, steps, delay):
         with self.lock:
@@ -224,6 +241,7 @@ class CloudInteraction(BaseInteraction):
     def on_destroy(self):
         with self.lock:
             if self.capture and self.capture.session.process.poll() is None:
-                self.capture.session.call("release")
+                self._call("release")
             self.keys.clear()
+            self.key_deadlines.clear()
             self.buttons.clear()
