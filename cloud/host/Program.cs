@@ -16,6 +16,7 @@ internal sealed class GameWindow : Form
     readonly StreamReader input = new(Console.OpenStandardInput());
     readonly StreamWriter output = new(Console.OpenStandardOutput()) { AutoFlush = true };
     readonly Dictionary<string, JsonElement> held = new();
+    double? heldDocument;
     readonly SemaphoreSlim inputGate = new(1, 1);
     bool closing, closedBrowser;
     CoreWebView2 core => view.CoreWebView2;
@@ -125,7 +126,7 @@ internal sealed class GameWindow : Form
           return focus === g.focus || keyTarget(g.host, focus) || (id.startsWith('mouse:') && focus === g.target);
         };
         Object.defineProperty(window, '__okApReleaseState', {value:(id, token) => {
-          if (token !== stamp) return null;
+          if (token !== stamp) return 'replaced';
           if (receipts.has('up' + id)) return 'delivered';
           return canRelease(id, token) ? 'ready' : null;
         }});
@@ -289,12 +290,17 @@ internal sealed class GameWindow : Form
         if (x < 0 || x >= 1920 || y < 0 || y >= 1080) return false;
         var point = await Evaluate($"window.__okApArm?.({JsonSerializer.Serialize(key ? id : "mouse")},{x},{y})");
         if (closing || point.ValueKind != JsonValueKind.Array) return false;
-        if (down && held.TryGetValue(id, out var previous) &&
-            previous.GetProperty("timestamp").GetDouble() != point[2].GetDouble()) return false;
+        double stamp = point[2].GetDouble();
+        if (heldDocument != stamp)
+        {
+            held.Clear(); // These presses belonged to a different document.
+            heldDocument = stamp;
+        }
+        if (key && down && !held.ContainsKey(id)) fields["autoRepeat"] = false;
 #if CLOUD_FIXTURE
         if (id == "key:KeyB") await Evaluate("window.fixtureChangeFocus()");
 #endif
-        fields["timestamp"] = point[2].GetDouble();
+        fields["timestamp"] = stamp;
         if (!key) { fields["x"] = point[0].GetDouble(); fields["y"] = point[1].GetDouble(); }
         string method = key ? "Input.dispatchKeyEvent" : "Input.dispatchMouseEvent";
         var sent = core.CallDevToolsProtocolMethodAsync(method, JsonSerializer.Serialize(fields));
@@ -345,7 +351,7 @@ internal sealed class GameWindow : Form
     {
         var state = await Evaluate($"window.__okApReleaseState?.({JsonSerializer.Serialize(id)},{pressed.GetProperty("timestamp")})");
         if (state.ValueKind != JsonValueKind.String) return false;
-        if (state.GetString() == "delivered") return held.Remove(id);
+        if (state.GetString() is "delivered" or "replaced") return held.Remove(id);
 #if CLOUD_FIXTURE
         if (id == "key:KeyV") await Evaluate("window.fixtureChangeFocusOnce()");
 #endif

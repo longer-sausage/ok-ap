@@ -1268,6 +1268,36 @@ class TestMovementObservations(unittest.TestCase):
             raise RoutePause("found", None)
         self.assertEqual([c.args[0] for c in device.send_key_up.call_args_list], ["space", "w", "w"])
 
+    def test_watchdog_releases_other_keys_and_retries_a_refused_release(self):
+        device = Mock()
+        other_released, allow_retry, retried = Event(), Event(), Event()
+        refused = None
+
+        def release(key):
+            nonlocal refused
+            if refused is None:
+                refused = key
+            if key != refused:
+                other_released.set()
+            elif allow_retry.is_set():
+                retried.set()
+            else:
+                raise RuntimeError("focus changed")
+
+        device.send_key_up.side_effect = release
+        with RouteKeys(device, lambda: True) as keys:
+            keys.set("w", "space")
+            with keys.lock:
+                keys.until = 0  # No more frames arrive to renew either hold.
+            try:
+                self.assertTrue(other_released.wait(2))
+                with keys.lock:
+                    self.assertEqual(keys.held, {refused})
+            finally:
+                allow_retry.set()
+            self.assertTrue(retried.wait(2))
+        self.assertFalse(keys.held)
+
     def test_minimap_fixes_world_position_across_resolutions_and_rejects_hidden_map(self):
         mini = cv2.imread(str(FIXTURES / "map/forest_node_minimap.png"))
         frame = np.zeros((1080, 1920, 3), np.uint8)

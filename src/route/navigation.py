@@ -68,10 +68,18 @@ class RouteKeys:
         self.thread.start()
         return self
 
-    def _release(self, keys):
+    def _release(self, keys, *, raise_on_error=True):
+        first_error = None
         for key in keys:
-            self.interaction.send_key_up(key)
-            self.held.remove(key)
+            try:
+                self.interaction.send_key_up(key)
+            except Exception as exc:
+                if first_error is None:
+                    first_error = exc
+            else:
+                self.held.remove(key)
+        if first_error is not None and raise_on_error:
+            raise first_error
 
     def set(self, *keys):
         with self.lock:
@@ -87,7 +95,7 @@ class RouteKeys:
         while not self.closed.wait(0.045):
             with self.lock:
                 if self.held and (time.monotonic() >= self.until or not self.can_move()):
-                    self._release(self.held.copy())
+                    self._release(self.held.copy(), raise_on_error=False)
 
     def __exit__(self, *_):
         self.closed.set()
@@ -505,6 +513,7 @@ class RouteNavigationMixin:
         # A stationary rider's chevron keeps its old heading while the view cone turns.
         rotation = locator.area.projection.rotation_deg
         estimate = None
+        settle_until = 0.
         for frame in self.loop(time_out=2.4, raise_if_time_out=False):
             here = locator.locate(frame)
             if here is None:
@@ -521,9 +530,10 @@ class RouteNavigationMixin:
                 if abs(_angle(bearing-camera)) < 5:
                     return True
             # A turn already in flight can take several frames to appear.
-            if estimate is not None and abs(_angle(bearing-estimate)) < 5:
+            settling = time.monotonic() < settle_until
+            if settling and estimate is not None and abs(_angle(bearing-estimate)) < 5:
                 continue
-            if camera is not None and (estimate is None or abs(_angle(camera-estimate)) < 25):
+            if camera is not None and (not settling or estimate is None or abs(_angle(camera-estimate)) < 25):
                 estimate = camera
             if estimate is None:
                 arrow = minimap_heading(frame)
@@ -537,6 +547,7 @@ class RouteNavigationMixin:
             if not self._route_turn(dx, 0):
                 return False
             estimate += 0.08 * dx
+            settle_until = time.monotonic() + 0.30
             self.sleep(0.09)
         return False
 

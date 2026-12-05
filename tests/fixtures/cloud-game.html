@@ -28,7 +28,11 @@
       resume.onclick = () => location.replace("/cloudgame/play?resumed");
     }, 600);
   }
-  if (location.search === "?resumed") mark(340, "#00ff00");
+  if (location.search === "?resumed") {
+    mark(340, "#00ff00");
+    mark(580, "#ff0000");
+    mark(620, "#ff0000");
+  }
   window.fixtureChangeFocus = () => {
     const field = document.body.appendChild(document.createElement("input"));
     field.onkeydown = () => mark(300, "#ff0000");
@@ -52,6 +56,7 @@
   };
   surface.onwheel = ev => { if (ev.isTrusted && ev.deltaY<0) mark(96, "#0000ff"); };
   window.onkeydown = ev => {
+    if (ev.code==="KeyY" && !ev.repeat) mark(580, "#00ff00");
     if (ev.code==="KeyL") {
       const cover = document.getElementById("fixture-cover");
       if (cover) cover.remove();
@@ -82,6 +87,7 @@
     }
   };
   window.onkeyup = ev => {
+    if (ev.code==="KeyY") mark(620, "#00ff00");
     if (ev.code==="KeyJ" && ev.target.tagName==="SPAN") { mark(500, "#00ff00"); ev.target.remove(); }
     if (ev.code==="KeyV") mark(420, "#00ff00");
     if (ev.code==="KeyX") mark(460, "#00ff00");

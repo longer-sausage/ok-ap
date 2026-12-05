@@ -134,6 +134,26 @@ class CloudTests(unittest.TestCase):
             task._route_turn.assert_called_once_with(85, 0)
             task._route_turn.reset_mock()
 
+    def test_departure_corrects_a_turn_that_settles_outside_tolerance(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        locator.locate.return_value = (0., 0.)
+        # The first prediction is within tolerance, but the camera stops 5° short.
+        task.loop.return_value = [(0., 0.), (.12, 5.), (.28, 5.), (.32, 5.), (.45, 5.), (.61, 10.)]
+        now = 0.
+        turns = []
+
+        def heading(frame, *, camera):
+            nonlocal now
+            now, angle = frame
+            return angle
+
+        task._route_turn.side_effect = lambda dx, dy: turns.append((now, dx)) or True
+        with (patch("src.route.navigation.time.monotonic", side_effect=lambda: now),
+              patch("src.route.navigation.minimap_heading", side_effect=heading)):
+            self.assertTrue(RouteNavigationMixin._face_departure(task, locator, direction=10.))
+        self.assertEqual(turns, [(0., 85), (.32, 42)])
+
     def test_cloud_recovery_rejoins_the_blocked_fix_before_resuming(self):
         task = object.__new__(RunRouteTask)
         task.logger = Mock()
@@ -377,6 +397,7 @@ class CloudTests(unittest.TestCase):
                     self.assertLess(frame[42, x, 2], 24)
                 self.assertGreater(frame[42, 550, 1], 240, "The overlay must never receive the old mouse release")
                 interaction.send_key_down("z")
+                interaction.send_key_down("y")
                 interaction.send_key("F8")
                 deadline = time.monotonic() + 5
                 while session.call("status") and time.monotonic() < deadline:
@@ -389,14 +410,17 @@ class CloudTests(unittest.TestCase):
                 while not session.call("status"):
                     self.assertLess(time.monotonic(), deadline)
                     time.sleep(.05)
-                with self.assertRaisesRegex(RuntimeError, "未就绪"):
-                    interaction.send_key_up("z")
-                self.assertIn("KeyZ", interaction.keys)
+                interaction.send_key_up("z")
+                self.assertNotIn("KeyZ", interaction.keys)
+                interaction.send_key("y")  # Same key held in the previous document.
                 self.assertIsNone(capture.get_frame())
                 interaction.send_key("F7")
                 frame = capture.get_frame()
                 self.assertLess(frame[42, 350, 2], 24, "A held key cannot release into the next document")
                 self.assertGreater(frame[42, 350, 1], 240)
+                for x in (590, 630):
+                    self.assertGreater(frame[42, x, 1], 240)
+                    self.assertLess(frame[42, x, 2], 24)
                 interaction.send_key("F9")
                 deadline = time.monotonic() + 5
                 while not session.call("status") and time.monotonic() < deadline:
