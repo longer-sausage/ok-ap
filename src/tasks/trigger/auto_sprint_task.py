@@ -27,9 +27,12 @@ DEFAULT_CHAR_COUNT = 2
 HOLD_SECONDS = 0.5
 SPRINT_GAP = "Shift 连按间隔 (ms)"
 SWITCH_GAP = "切换角色间隔 (ms)"
-# 至少保留切人后 250ms 的首次冲刺等待。
-INTERVALS = {SPRINT_GAP: (150, 50, 10000), SWITCH_GAP: (1000, 300, 10000)}
-SPRINT_AFTER_SWITCH = 0.25
+SPRINT_AFTER_SWITCH_KEY = "切人后首次冲刺延迟 (ms)"
+INTERVALS = {
+    SPRINT_GAP: (150, 50, 10000),
+    SWITCH_GAP: (1000, 300, 10000),
+    SPRINT_AFTER_SWITCH_KEY: (250, 50, 2000),
+}
 KEY_DOWN_SECONDS = 0.02
 
 KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
@@ -52,12 +55,14 @@ class _SprintHold:
     def next_at(self, count: int) -> float:
         return min(self.switch_at, self.sprint_at) if count > 1 else self.sprint_at
 
-    def next_key(self, count: int, now: float, sprint_interval: float, switch_interval: float) -> str:
+    def next_key(
+        self, count: int, now: float, sprint_interval: float, switch_interval: float, after_switch: float
+    ) -> str:
         if count > 1 and self.switch_at <= self.sprint_at:
             slot = self.slot_index % count
             self.slot_index = slot + 1
             self.switch_at = now + switch_interval
-            self.sprint_at = now + SPRINT_AFTER_SWITCH
+            self.sprint_at = now + after_switch
             return str(slot + 1)
         if count > 1:
             # 调度延迟时保留冲刺到下一次切人的间距，避免集中补发过期动作。
@@ -183,7 +188,10 @@ class _SprintInput:
             count = self.task.char_count()
             now = monotonic()
             if now >= hold.next_at(count):
-                action = hold.next_key(count, now, self.task.interval_ms(SPRINT_GAP) / 1000, self.task.interval_ms(SWITCH_GAP) / 1000)
+                action = hold.next_key(
+                    count, now, self.task.interval_ms(SPRINT_GAP) / 1000,
+                    self.task.interval_ms(SWITCH_GAP) / 1000, self.task.sprint_after_switch(),
+                )
                 physical = self.trigger if action == "lshift" else binding(action)
                 if physical in MOUSE:
                     controller, key = self._mouse, getattr(mouse.Button, MOUSE[physical])
@@ -222,6 +230,9 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
             self.config_type[key] = {"min": low, "max": high, "step": 10}
         self.config_description[SPRINT_GAP] = self.tr("连续两次冲刺按键的目标间隔（毫秒）。")
         self.config_description[SWITCH_GAP] = self.tr("连续两次切换角色的目标间隔（毫秒），单人时不生效。")
+        self.config_description[SPRINT_AFTER_SWITCH_KEY] = self.tr(
+            "切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。"
+        )
         self.trigger_interval = 1  # 框架仅检查监听器是否存活，冲刺节奏由 Handler 驱动。
         self._lifecycle_lock = threading.Lock()
         self._input: _SprintInput | None = None
@@ -235,6 +246,9 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
         default, low, high = INTERVALS[key]
         value = (self.config or self.default_config).get(key, default)
         return max(low, min(high, value)) if type(value) is int else default
+
+    def sprint_after_switch(self) -> float:
+        return self.interval_ms(SPRINT_AFTER_SWITCH_KEY) / 1000
 
     def load_config(self):
         super().load_config()
