@@ -13,13 +13,20 @@ import win32api
 import win32con
 import win32gui
 from ok.device.interaction import PostMessageInteraction
-from ok.device.interaction_methods.keys import MK_XBUTTON1, MK_XBUTTON2, WM_XBUTTONDOWN, WM_XBUTTONUP, XBUTTON1, XBUTTON2
+from ok.device.interaction_methods.keys import (
+    MK_XBUTTON1,
+    MK_XBUTTON2,
+    WM_XBUTTONDOWN,
+    WM_XBUTTONUP,
+    XBUTTON1,
+    XBUTTON2,
+)
 from ok.util.logger import Logger
 from pynput import mouse
 from pynput.keyboard import Controller, Key, KeyCode
 
 from src.interaction.game_bindings import MOUSE, VK
-from src.interaction.mouse import active_and_send_mouse_delta
+from src.interaction.mouse import active_and_send_mouse_delta, pointer_in_client
 
 logger = Logger.get_logger(__name__)
 
@@ -108,13 +115,9 @@ class GameInteraction(PostMessageInteraction):
             active_and_send_mouse_delta(hwnd, only_activate=True)
         if not hwnd or win32gui.GetForegroundWindow() != hwnd:
             return False
-        def pointer_in_game():
-            target = win32gui.WindowFromPoint(self.mouse.position)
-            return target == hwnd or win32gui.IsChild(hwnd, target)
-
-        if not pointer_in_game():
+        if not pointer_in_client(hwnd, self.mouse.position):
             self.mouse.position = self.capture.get_abs_cords(self.capture.width // 2, self.capture.height // 2)
-        if not pointer_in_game() or win32gui.GetForegroundWindow() != hwnd:
+        if not pointer_in_client(hwnd, self.mouse.position) or win32gui.GetForegroundWindow() != hwnd:
             return False
         self.mouse.press(getattr(mouse.Button, MOUSE[key]))
         return True
@@ -181,6 +184,10 @@ class GameInteraction(PostMessageInteraction):
         _, flags, btn_up = self._get_mouse_button_messages(key)
         try:
             self._post_mouse(btn_up, flags & 0xFFFF0000, position)
+        except (OSError, pywintypes.error):
+            # Allow another release attempt without overwriting a newer press or restoring the cursor twice.
+            self._held_buttons.setdefault(key, (position, None))
+            raise
         finally:
             if cursor is not None:
                 win32api.SetCursorPos(cursor)

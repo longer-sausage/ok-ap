@@ -18,6 +18,7 @@ from pynput.keyboard import Controller, Key, KeyCode
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.interaction.game_bindings import MOUSE, VK, binding
+from src.interaction.mouse import pointer_in_client
 
 logger = Logger.get_logger(__name__)
 
@@ -39,6 +40,12 @@ KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
 KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP)
 SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT)
 INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+_NAMED_KEYS = {key.value.vk: key for key in Key}
+
+
+def _keyboard_key(vk: int) -> Key | KeyCode:
+    # Named keys retain pynput's Windows extended flag. Letters and digits use the physical VK.
+    return _NAMED_KEYS.get(vk) or KeyCode.from_vk(vk)
 
 
 @dataclass
@@ -80,6 +87,7 @@ class _SprintInput:
         self._held_buttons: set[Key | KeyCode | mouse.Button] = set()
         self._hold: _SprintHold | None = None
         self._closed = False
+        self._retiring = False
         self._keyboard = Controller()
         self._mouse = mouse.Controller()
         self.trigger = binding("lshift")
@@ -90,6 +98,16 @@ class _SprintInput:
     def start(self) -> None:
         self.listener.start()
         self.listener.wait()
+
+    def keep_for_binding(self, trigger: str) -> bool:
+        """Cancel on rebind, and keep the hook until it has seen the old physical releases."""
+        with self._lock:
+            if self.trigger == trigger and not self._retiring:
+                return True
+            self._retiring = True
+            if self._hold:
+                self._hold.released.set()
+            return bool(self._held_buttons)
 
     def stop(self) -> None:
         with self._lock:
@@ -112,7 +130,7 @@ class _SprintInput:
             right = data.vkCode == win32con.VK_RSHIFT or (data.vkCode == win32con.VK_SHIFT and data.scanCode == 0x36)
             key = Key.shift_r if right else Key.shift_l
         elif data.vkCode == VK[self.trigger]:
-            key = KeyCode.from_vk(data.vkCode)
+            key = _keyboard_key(data.vkCode)
         else:
             return False
         down = msg in KEY_DOWN
@@ -132,26 +150,31 @@ class _SprintInput:
             return False
         if key != self.trigger:
             return False
-        return self._handle_button(getattr(mouse.Button, MOUSE[key]), msg in (win32con.WM_RBUTTONDOWN, WM_XBUTTONDOWN))
+        return self._handle_button(
+            getattr(mouse.Button, MOUSE[key]), msg in (win32con.WM_RBUTTONDOWN, WM_XBUTTONDOWN), (data.pt.x, data.pt.y)
+        )
 
-    def _handle_button(self, key, down):
+    def _handle_button(self, key, down, point=None):
         with self._lock:
             if self._closed:
                 return False
-            allowed = self.task.can_sprint()
+            allowed = self.task.can_sprint(point)
             hold = self._hold
             if hold and not allowed:
                 hold.released.set()
-            suppress = hold is not None and hold.owned_buttons is not None and not hold.released.is_set()
-            if down:
+            owned = hold.owned_buttons if hold else None
+            suppress = owned is not None and (
+                not hold.released.is_set() or (self._retiring and key in self._held_buttons and key in owned)
+            )
+            if down and not self._retiring:
                 if not self._held_buttons and allowed:
                     self._hold = _SprintHold()
                     self._handler.post(partial(self._step, self._hold), delay=HOLD_SECONDS)
                 elif suppress and key not in self._held_buttons:
                     hold.owned_buttons.add(key)
                 self._held_buttons.add(key)
-            else:
-                suppress = suppress and key in hold.owned_buttons
+            elif not down:
+                suppress = suppress and key in owned
                 self._held_buttons.discard(key)
                 if not self._held_buttons and hold:
                     hold.released.set()
@@ -160,8 +183,10 @@ class _SprintInput:
             self.listener.suppress_event()
         return False
 
-    def _can_send(self, hold: _SprintHold) -> bool:
-        if not hold.released.is_set() and self.listener.is_alive() and self.task.can_sprint():
+    def _can_send(self, hold: _SprintHold, key=None) -> bool:
+        if not hold.released.is_set() and self.listener.is_alive() and self.task.can_sprint(
+            self._mouse.position if isinstance(key, mouse.Button) else None
+        ):
             return True
         hold.released.set()
         return False
@@ -178,7 +203,7 @@ class _SprintInput:
             # 原始按下事件已透传。直接配平它，之后只由本次长按生成按键边沿。
             # 发键会回到 Win32 钩子，不能在持锁期间调用 Controller。
             for key in passed_buttons:
-                if not self._can_send(hold):
+                if not self._can_send(hold, key):
                     return
                 controller = self._mouse if isinstance(key, mouse.Button) else self._keyboard
                 controller.release(key)
@@ -197,8 +222,8 @@ class _SprintInput:
                     controller, key = self._mouse, getattr(mouse.Button, MOUSE[physical])
                 else:
                     controller = self._keyboard
-                    key = Key.shift_l if physical == "lshift" else KeyCode.from_vk(VK[physical])
-                if not self._can_send(hold):
+                    key = _keyboard_key(VK[physical])
+                if not self._can_send(hold, key):
                     return
                 try:
                     controller.press(key)
@@ -231,7 +256,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
         self.config_description[SPRINT_GAP] = self.tr("连续两次冲刺按键的目标间隔（毫秒）。")
         self.config_description[SWITCH_GAP] = self.tr("连续两次切换角色的目标间隔（毫秒），单人时不生效。")
         self.config_description[SPRINT_AFTER_SWITCH_KEY] = self.tr(
-            "切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。"
+            "多人轮换时，从切换角色到首次按下冲刺键的等待时间（毫秒）。"
         )
         self.trigger_interval = 1  # 框架仅检查监听器是否存活，冲刺节奏由 Handler 驱动。
         self._lifecycle_lock = threading.Lock()
@@ -256,7 +281,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
         for key in INTERVALS:
             self.config[key] = self.interval_ms(key)
 
-    def can_sprint(self) -> bool:
+    def can_sprint(self, point=None) -> bool:
         executor = self.executor
         window = getattr(executor.device_manager, "hwnd_window", None)
         hwnd = getattr(window, "hwnd", None)
@@ -269,6 +294,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
             and executor.exclusive_owner is None
             and executor.interaction is not None
             and hwnd
+            and (point is None or pointer_in_client(hwnd, point))
             and win32gui.GetForegroundWindow() == hwnd
         )
 
@@ -276,7 +302,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
         with self._lifecycle_lock:
             enabled = self.enabled and not self._destroyed and not self.executor.exit_event.is_set()
             if self._input:
-                if enabled and self._input.trigger == binding("lshift") and self._input.listener.is_alive():
+                if enabled and self._input.listener.is_alive() and self._input.keep_for_binding(binding("lshift")):
                     return
                 try:
                     self._input.stop()

@@ -69,7 +69,9 @@ class TestGameKeybindings(unittest.TestCase):
         interaction.mouse = Mock(position=(100, 100))
         with (patch("src.interaction.game_interaction.active_and_send_mouse_delta"),
               patch("src.interaction.game_interaction.win32gui.GetForegroundWindow", return_value=42) as foreground,
-              patch("src.interaction.game_interaction.win32gui.WindowFromPoint", return_value=42)):
+              patch("src.interaction.game_interaction.win32gui.WindowFromPoint", return_value=42),
+              patch("src.interaction.game_interaction.win32gui.GetClientRect", return_value=(0, 0, 800, 600)),
+              patch("src.interaction.game_interaction.win32gui.ScreenToClient", return_value=(100, 100))):
             for physical, button in (("mouse_right", mouse.Button.right), ("mouse4", mouse.Button.x1),
                                      ("mouse5", mouse.Button.x2)):
                 interaction.click(key=physical, down_time=0)
@@ -81,6 +83,25 @@ class TestGameKeybindings(unittest.TestCase):
                 interaction.click(key="mouse_right")
             interaction.mouse.press.assert_not_called()
 
+    def test_rejected_button_up_retries_the_original_mouse_press(self):
+        interaction = GameInteraction.__new__(GameInteraction)
+        interaction.try_activate = Mock()
+        interaction.cursor_position = (10, 20)
+        interaction._prepare_mouse_position = Mock(return_value=(111, True))
+        interaction._post_mouse = Mock(side_effect=[None, PermissionError("access denied"), None])
+        interaction._held_buttons = {}
+        with patch("src.interaction.game_interaction.win32api.SetCursorPos") as restore:
+            interaction.mouse_down(x=30, y=40, key="left")
+            with self.assertRaises(PermissionError):
+                interaction.mouse_up(key="left")
+            interaction.mouse_up(key="left")
+            interaction.mouse_up(key="left")
+            restore.assert_called_once_with((10, 20))
+        self.assertEqual(interaction._post_mouse.call_args_list, [
+            call(0x0201, 1, 111), call(0x0202, 0, 111), call(0x0202, 0, 111),
+        ])
+        self.assertFalse(interaction._held_buttons)
+
     def test_denied_window_click_fails_without_posting_an_unpaired_release(self):
         interaction = GameInteraction.__new__(GameInteraction)
         interaction.hwnd_window = SimpleNamespace(hwnd=42, top_hwnd=42)
@@ -88,9 +109,11 @@ class TestGameKeybindings(unittest.TestCase):
         interaction.try_activate = Mock()
         interaction._prepare_mouse_position = Mock(return_value=(111, False))
         error = pywintypes.error(5, "PostMessage", "Access denied")
-        with patch("src.interaction.game_interaction.win32gui.PostMessage", side_effect=error) as post:
-            with self.assertRaisesRegex(PermissionError, "错误 5"):
-                interaction.click(key="right", down_time=0)
+        with (
+            patch("src.interaction.game_interaction.win32gui.PostMessage", side_effect=error) as post,
+            self.assertRaisesRegex(PermissionError, "错误 5"),
+        ):
+            interaction.click(key="right", down_time=0)
         post.assert_called_once_with(42, 0x0204, 2, 111)
 
     def test_defaults_unknown_settings_and_fixed_menu_keys(self):

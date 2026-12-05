@@ -1171,3 +1171,9 @@ msgstr "右 Ctrl"
 
 msgid "Left Alt"
 msgstr "左 Alt"
+
+msgid "切人后首次冲刺延迟 (ms)"
+msgstr "切換角色後首次衝刺延遲 (ms)"
+
+msgid "多人轮换时，从切换角色到首次按下冲刺键的等待时间（毫秒）。"
+msgstr "多人輪換時，從切換角色到首次按下衝刺鍵的等待時間（毫秒）。"
