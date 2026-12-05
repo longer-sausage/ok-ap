@@ -96,6 +96,8 @@ uv run python main.py
 uv run python main_debug.py
 ```
 
+On Windows x64, run `start_cloud.cmd` to sign in to the official cloud game in a dedicated WebView2 window. Once the game is loaded, routes can run with the window minimized. [Cloud setup and diagnostics (Chinese)](cloud/README.md)
+
 ## ⌨️ Command-line Arguments
 
 The arguments are defined in the framework at `ok/util/process.py:571`:

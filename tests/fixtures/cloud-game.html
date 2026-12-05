@@ -1,0 +1,54 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; background: #123; }
+  #gameVideo { position: absolute; width: 75vw; left: 12.5vw; top: 6vh; }
+  canvas, video { display: block; width: 100%; }
+</style>
+<div id="gameVideo"><canvas id="WelinkGameVideo" width="1920" height="1080"></canvas></div>
+<script>
+  const surface = document.querySelector("canvas");
+  const ctx = surface.getContext("2d");
+  let writer, warmup;
+  async function emitFrame() {
+    const frame = new VideoFrame(surface, {timestamp:Math.round(performance.now()*1000)});
+    try { await writer.write(frame); } finally { frame.close(); }
+  }
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, 1920, 1080);
+  function mark(x, color) { ctx.fillStyle = color; ctx.fillRect(x, 32, 24, 24); }
+  surface.onmousedown = ev => {
+    if (ev.isTrusted && ev.button === 0) mark(32, "#ff0000");
+  };
+  surface.onmouseup = ev => {
+    const r = surface.getBoundingClientRect();
+    const x = (ev.clientX - r.x) * 1920 / r.width;
+    const y = (ev.clientY - r.y) * 1080 / r.height;
+    if (ev.isTrusted && Math.abs(x-1350)<4 && Math.abs(y-700)<4) mark(64, "#00ff00");
+  };
+  surface.onwheel = ev => { if (ev.isTrusted && ev.deltaY<0) mark(96, "#0000ff"); };
+  window.onkeydown = ev => {
+    if (ev.isTrusted && ev.altKey && ev.code==="KeyM") mark(128, "#ff0000");
+    if (ev.code==="F9" && !writer) {
+      const videoTrack = new MediaStreamTrackGenerator({kind:"video"});
+      writer = videoTrack.writable.getWriter();
+      const video = document.createElement("video");
+      surface.removeAttribute("id");
+      surface.style.display = "none";
+      video.id = "WelinkGameVideo";
+      video.muted = true;
+      video.srcObject = new MediaStream([videoTrack]);
+      surface.parentNode.appendChild(video);
+      video.play();
+      mark(200, "#0000ff");
+      warmup = setInterval(emitFrame, 90);
+    }
+    if (ev.code==="F10" && writer) {
+      clearInterval(warmup);
+      mark(200, "#00ff00");
+      emitFrame();
+    }
+    if (ev.code==="F11") document.getElementById("WelinkGameVideo")?.removeAttribute("id");
+  };
+  window.onkeyup = ev => { if (ev.isTrusted && ev.code==="AltLeft") mark(160, "#00ff00"); };
+</script>

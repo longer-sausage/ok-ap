@@ -29,6 +29,10 @@ class RouteNavigationError(RuntimeError):
 class RoutePathBlocked(RouteNavigationError):
     """The minimap is readable, but movement cannot advance along the route."""
 
+    def __init__(self, message, *, next_index=None):
+        super().__init__(message)
+        self.next_index = next_index
+
 
 def party_and_minimap_visible(frame):
     return any(read_team_hud(frame)) and minimap_heading(frame) is not None
@@ -489,7 +493,8 @@ class RouteNavigationMixin:
                 and not (self._control and self._control.cancel.is_set())
                 and not (job and job.cancel_requested)
                 and (not self.executor.paused or (job and job.ignore_pause))
-                and hwnd == win32gui.GetForegroundWindow())
+                and (hwnd == win32gui.GetForegroundWindow()
+                     or hwnd == getattr(getattr(self.executor, "interaction", None), "background_route_hwnd", None)))
 
     def _route_turn(self, dx, dy):
         return self._can_drive() and self.active_and_send_mouse_delta(
@@ -674,7 +679,7 @@ class RouteNavigationMixin:
                 keys.set()
                 raise RoutePathBlocked(self.tr(
                     "连续 6 秒未能沿路线前进。当前位置（{x:.1f}, {z:.1f}），下一路点（{tx:.1f}, {tz:.1f}）。"
-                ).format(x=here[0], z=here[1], tx=b[0], tz=b[1]))
+                ).format(x=here[0], z=here[1], tx=b[0], tz=b[1]), next_index=line.edge + 1)
             bearing = _turn(target[0]-here[0], target[1]-here[1])
             if missed_edge is not None and line.edge > missed_edge:
                 keys.set()
