@@ -1,0 +1,446 @@
+import threading
+import time
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
+
+from cloud.route import RunRouteTask
+from src.core.base_game_task import BaseGameTask
+from src.interaction.cloud_game import CloudCapture, CloudInteraction, key_fields
+from src.route.navigation import RouteNavigationError, RouteNavigationMixin, RoutePathBlocked
+from src.route.store import RoutePose
+
+
+class CloudTests(unittest.TestCase):
+    def test_preloaded_route_and_map_send_mouse_only_to_the_bound_browser(self):
+        import pyautogui
+
+        from cloud import launcher
+        from src.core.base_mixin import framework_override_mixin, map_mixin
+        from src.interaction import mouse
+
+        session = Mock(hwnd=101)
+        session.connected.return_value = True
+        window = SimpleNamespace(hwnd=session.hwnd)
+        device = CloudInteraction(SimpleNamespace(session=session, connected=session.connected), window)
+        manager = SimpleNamespace(hwnd_window=window, interaction=device)
+        task = object.__new__(RunRouteTask)
+        task._executor = SimpleNamespace(device_manager=manager, interaction=device, nullable_frame=lambda: None,
+                                         reset_scene=Mock())
+        task._can_drive = lambda: True
+        task.move, task.sleep = device.move, Mock()
+        with (patch.object(mouse, "window_input_handlers"), patch.object(BaseGameTask, "get_game_hwnd"),
+              patch.object(launcher, "og", SimpleNamespace(device_manager=manager)),
+              patch.object(mouse, "user32") as native, patch.object(mouse, "win32gui") as windows,
+              patch("src.core.base_game_task.find_game_hwnd", return_value=202) as find_edge,
+              patch("time.sleep")):
+            launcher._bind_task_input(session)
+            self.assertTrue(task._route_turn(84, 0))
+            self.assertEqual([(c.kwargs["x"], c.kwargs["y"]) for c in session.call.call_args_list],
+                             [(988, 540), (1016, 540), (1044, 540)])
+            task._pan_map(1920, 1080, 60, 25)
+            self.assertEqual(session.call.call_args.kwargs["type"], "mouseReleased")
+            self.assertEqual(device.position, (838, 479))
+            task.click_at(800, 700)
+            task.scroll(650, 500, -2)
+            wheel = session.call.call_args.kwargs
+            self.assertEqual((wheel["type"], wheel["x"], wheel["y"], wheel["deltaY"]), ("mouseWheel", 650, 500, 240))
+            session.call.reset_mock()
+            self.assertFalse(map_mixin.active_and_send_mouse_delta(202))
+            with self.assertRaises(ConnectionError):
+                map_mixin.click_down(202, 10, 15)
+            with self.assertRaises(ValueError):
+                framework_override_mixin.run_at_window_pos(101, pyautogui.scroll, 10, 15)
+            with self.assertRaises(ValueError):
+                mouse.run_in_window(101, pyautogui.click)
+            with patch.object(device.capture, "session", Mock(hwnd=101)), self.assertRaises(ConnectionError):
+                task._route_turn(84, 0)
+            with patch.object(manager, "interaction", None), self.assertRaises(ConnectionError):
+                task._route_turn(84, 0)
+            session.connected.return_value = False
+            self.assertFalse(task._route_turn(84, 0))
+            find_edge.assert_not_called()
+            session.call.assert_not_called()
+            self.assertEqual(native.mock_calls, [])
+            self.assertEqual(windows.mock_calls, [])
+
+    def test_native_turn_keeps_its_existing_mouse_path(self):
+        from src.core.base_mixin.runtime_mixin import send_mouse_delta
+        from src.interaction import mouse
+
+        with patch.object(mouse, "window_input_handlers", None), patch.object(mouse, "user32") as native:
+            self.assertTrue(send_mouse_delta(101, 84, 0, activate=False, steps=3, delay=0))
+            self.assertEqual(native.mouse_event.call_args_list, [call(mouse.MOUSEEVENTF_MOVE, 28, 0, 0, 0)] * 3)
+
+    def test_check_only_resumes_and_preserves_a_lost_reply(self):
+        from cloud.launcher import check
+
+        session = Mock()
+        with patch("cloud.launcher.CloudCapture") as capture, patch("cloud.launcher.time.sleep"):
+            capture.return_value.get_frame.side_effect = [None, TimeoutError("frame timeout")]
+            with self.assertRaisesRegex(TimeoutError, "frame timeout"):
+                check(session, 5, enter=True)
+        self.assertEqual(session.call.call_args_list, [call("resume")])
+
+    def test_takeoff_requires_the_ground_prompt_and_confirms_altitude_controls(self):
+        task = Mock()
+        task.lang.cloud_route.matchers_for_all_locales.side_effect = lambda key: [key]
+        task.loop.side_effect = [["ground"], ["transition", "air"], ["air"]]
+        task.ocr.side_effect = lambda *_, frame, match: (
+            (frame == "ground" and match == ["takeoff"]) or (frame == "air" and match == ["altitude"])
+        )
+        RunRouteTask._ensure_airborne(task)
+        self.assertEqual([call.args for call in task.send_key.call_args_list], [("space",), ("space",)])
+        task.send_key.reset_mock()
+        RunRouteTask._ensure_airborne(task)
+        task.send_key.assert_not_called()
+        task.loop.side_effect = [["unknown"], ["unknown"]]
+        task.tr.side_effect = str
+        with self.assertRaises(RouteNavigationError):
+            RunRouteTask._ensure_airborne(task)
+        task.send_key.assert_not_called()
+
+    def test_mount_entries_confirm_takeoff_without_a_lift_waypoint(self):
+        task = object.__new__(RunRouteTask)
+        task._ensure_airborne = Mock()
+        with patch.object(RouteNavigationMixin, "_set_mounted", return_value=True):
+            self.assertTrue(task._set_mounted(False))
+            task._ensure_airborne.assert_not_called()
+            self.assertTrue(task._set_mounted(True))
+        with patch.object(RouteNavigationMixin, "_take_off_near_point", return_value=True):
+            self.assertTrue(task._take_off_near_point())
+        self.assertEqual(task._ensure_airborne.call_count, 2)
+
+    def test_airborne_confirmation_precedes_first_height_check_on_a_level_route(self):
+        task = object.__new__(RunRouteTask)
+        task._can_drive = lambda: True
+        checks = Mock()
+        task._ensure_airborne, task._settle_flight = checks.airborne, checks.height
+        task._follow_line = Mock()
+        start, end = RoutePose((0., 0.), True), RoutePose((5., 0.), True)
+        task._resting_position = Mock(return_value=end.xz)
+        with (patch.object(RunRouteTask, "executor", Mock()),
+              patch.object(RouteNavigationMixin, "_set_mounted", return_value=True)):
+            task.replay_segment(Mock(), 0, [start, end], locator=SimpleNamespace(position=start.xz))
+        self.assertEqual([c[0] for c in checks.mock_calls], ["airborne", "height", "height"])
+
+    def test_departure_requires_an_observed_camera_heading(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        locator.locate.return_value = (0., 0.)
+        for camera in (None, 90.):
+            task.loop.return_value = ["frame"]
+            with patch("src.route.navigation.minimap_heading", side_effect=[camera, 90.]):
+                self.assertEqual(RouteNavigationMixin._face_departure(task, locator, direction=90.), camera is not None)
+
+    def test_predicted_turn_waits_for_camera_without_turning_again(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        locator.locate.return_value = (0., 0.)
+        for headings, confirmed in [([0., 1., None, 10.], True), ([0., 1., None], False)]:
+            task.loop.return_value = range(len(headings))
+            with patch("src.route.navigation.minimap_heading", side_effect=headings):
+                self.assertEqual(RouteNavigationMixin._face_departure(task, locator, direction=10.), confirmed)
+            task._route_turn.assert_called_once_with(85, 0)
+            task._route_turn.reset_mock()
+
+    def test_departure_corrects_a_turn_that_settles_outside_tolerance(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        locator.locate.return_value = (0., 0.)
+        # The delayed turn becomes visible, moves over several frames, then stops 5° short.
+        task.loop.return_value = [(0., 0.), (.4, 0.), (.51, 2.), (.60, 3.), (.70, 5.),
+                                  (.84, 5.), (.91, 5.), (1.1, 10.)]
+        now = 0.
+        turns = []
+
+        def heading(frame, *, camera):
+            nonlocal now
+            now, angle = frame
+            return angle
+
+        task._route_turn.side_effect = lambda dx, dy: turns.append((now, dx)) or True
+        with (patch("src.route.navigation.time.monotonic", side_effect=lambda: now),
+              patch("src.route.navigation.minimap_heading", side_effect=heading)):
+            self.assertTrue(RouteNavigationMixin._face_departure(task, locator, direction=10.))
+        self.assertEqual(turns, [(0., 85), (.91, 42)])
+
+    def test_departure_waits_for_delayed_feedback_even_on_a_large_turn(self):
+        # The camera can stay on the original heading beyond 300 ms, with a degree of jitter.
+        now = 0.
+
+        def frames(**kwargs):
+            nonlocal now
+            for observed_at, heading in [(0., 0.), (.1, 0.), (.4, None), (.8, 1.), (1.2, 359.), (2.3, 0.)]:
+                now = observed_at
+                yield heading
+
+        for bearing, first_dx in [(10., 85), (70., 460), (290., -460)]:
+            with self.subTest(bearing=bearing):
+                task, locator = Mock(), Mock()
+                locator.area.projection.rotation_deg = 0
+                locator.locate.return_value = (0., 0.)
+                task.loop.side_effect = frames
+                with (patch("src.route.navigation.time.monotonic", side_effect=lambda: now),
+                      patch("src.route.navigation.minimap_heading", side_effect=lambda frame, **_: frame)):
+                    self.assertFalse(RouteNavigationMixin._face_departure(task, locator, direction=bearing))
+                task._route_turn.assert_called_once_with(first_dx, 0)
+
+    def test_cloud_recovery_rejoins_the_blocked_fix_before_resuming(self):
+        task = object.__new__(RunRouteTask)
+        task.logger = Mock()
+        task._can_drive = lambda: True
+        task._resting_position = Mock(return_value=(4., 0.))
+        task._nudge_to_fix = Mock(return_value=True)
+        task._join_ground_path = Mock()
+        poses = [RoutePose((x, 0.), True) for x in (0., 5., 10.)]
+        keys, locator, flight = Mock(), Mock(), Mock()
+        stalled = RoutePathBlocked("blocked", next_index=1)
+        with patch.object(RouteNavigationMixin, "_follow_line", side_effect=[stalled, False]) as native:
+            self.assertFalse(task._follow_line(locator, poses, keys, flight, stop_at_end=True))
+        keys.set.assert_called_once_with()
+        task._nudge_to_fix.assert_called_once_with(locator, poses[1], flight)
+        task._join_ground_path.assert_not_called()
+        self.assertEqual(native.call_args.args[1], poses[1:])
+        task._nudge_to_fix.return_value = False
+        with patch.object(RouteNavigationMixin, "_follow_line", side_effect=stalled) as native:
+            with self.assertRaises(RoutePathBlocked):
+                task._follow_line(locator, poses, keys, flight, stop_at_end=True)
+            native.assert_called_once()
+
+    def test_hover_nudge_checks_stop_position_and_releases_each_pulse(self):
+        task, locator = Mock(), Mock()
+        locator.area.projection.rotation_deg = 0
+        task._resting_position.side_effect = [(0., 0.), (4.5, 0.), (3.2, 0.)]
+        target = RoutePose((3., 0.), True)
+        with patch("cloud.route.minimap_heading", return_value=90):
+            self.assertTrue(RunRouteTask._nudge_to_fix(task, locator, target, True))
+        self.assertEqual([call.args[0] for call in task._pulse.call_args_list], [("w",), ("s",)])
+        self.assertEqual(task._resting_position.call_count, 3)
+        task.reset_mock()
+        task._resting_position.side_effect = None
+        task._resting_position.return_value = (0., 0.)
+        task._can_drive.return_value = False
+        self.assertFalse(RunRouteTask._nudge_to_fix(task, locator, target, True))
+        task._pulse.assert_not_called()
+        task._can_drive.return_value = True
+        task._face_departure.return_value = False
+        with patch("cloud.route.minimap_heading", return_value=None):
+            self.assertFalse(RunRouteTask._nudge_to_fix(task, locator, target, True))
+        task._pulse.assert_not_called()
+
+    def test_flight_recovery_keeps_the_measured_dismount(self):
+        task = object.__new__(RunRouteTask)
+        task.logger = Mock()
+        task._can_drive = lambda: True
+        task._nudge_to_fix = Mock(return_value=True)
+        poses = [RoutePose((0., 0.), True), RoutePose((5., 0.), True)]
+        landing = (8., 0.)
+        for dismount, position, index, resume in (
+            (None, (5., 0.), 1, False), (landing, (7.5, 0.), 1, False),
+            (landing, (5., 0.), 1, True), (landing, landing, 2, False),
+        ):
+            with self.subTest(dismount=dismount, position=position):
+                task._resting_position = Mock(return_value=position)
+                locator = SimpleNamespace(position=position)
+                blocked = RoutePathBlocked("blocked", next_index=index)
+                with patch.object(RouteNavigationMixin, "_follow_line", side_effect=[blocked, True]) as native:
+                    result = task._follow_line(locator, poses, Mock(), Mock(), stop_at_end=True, dismount_at=dismount)
+                self.assertEqual(result, resume)
+                self.assertEqual(native.call_count, 2 if resume else 1)
+                if resume:
+                    self.assertEqual([p.xz for p in native.call_args.args[1]], [position, landing])
+                if index == len(poses):
+                    self.assertEqual(task._nudge_to_fix.call_args.args[1].xz, landing)
+
+    def test_destroy_releases_the_original_session_after_window_rebinding(self):
+        for response in (True, False, ConnectionError("disconnected during release")):
+            with self.subTest(response=response):
+                session = Mock(hwnd=71)
+                window = SimpleNamespace(hwnd=71)
+                device = CloudInteraction(CloudCapture(window, threading.Event(), session), window)
+                device.send_key_down("w", max_hold=2)
+                device.mouse_down()
+                window.hwnd = 72
+                session.call.reset_mock()
+                with self.assertRaises(ConnectionError):
+                    device.move(100, 100)
+                session.call.assert_not_called()
+                if isinstance(response, Exception):
+                    session.call.side_effect = response
+                else:
+                    session.call.return_value = response
+                if response is True:
+                    device.on_destroy()
+                else:
+                    with self.assertRaises(ConnectionError if isinstance(response, Exception) else RuntimeError):
+                        device.on_destroy()
+                session.call.assert_called_once_with("release")
+                self.assertFalse(device.keys or device.buttons or device.key_deadlines or device._route_checks)
+
+    def test_combat_click_keeps_the_view_after_turning(self):
+        events = []
+
+        def dispatch(op, **fields):
+            events.append((fields["type"], fields["x"], fields["y"]))
+            return True
+
+        capture = SimpleNamespace(session=SimpleNamespace(call=dispatch), connected=lambda: True)
+        interaction = CloudInteraction(capture, None)
+        interaction.move(1350, 510)
+        interaction.click(key="middle", down_time=0)
+        interaction.mouse_down()
+        interaction.mouse_up()
+        self.assertEqual(events, [(kind, 1350, 510) for kind in (
+            "mouseMoved", "mousePressed", "mouseReleased", "mousePressed", "mouseReleased",
+        )])
+        events.clear()
+        interaction.click(800, 700, down_time=0)
+        self.assertEqual(events, [(kind, 800, 700) for kind in ("mouseMoved", "mousePressed", "mouseReleased")])
+
+    def test_camera_wrap_rearms_held_movement(self):
+        events = []
+
+        def dispatch(op, **fields):
+            events.append((op, fields))
+            return True
+
+        capture = SimpleNamespace(session=SimpleNamespace(call=dispatch), connected=lambda: True)
+        interaction = CloudInteraction(capture, None)
+        interaction.position = (1890, 540)
+        with patch("src.interaction.cloud_game.time.sleep"):
+            interaction.send_key_down("w")
+            interaction.delta(100, 0, 1, 0)
+        self.assertEqual([(f["code"], f["type"]) for op, f in events if op == "key"], [
+            ("KeyW", "keyDown"), ("KeyW", "keyUp"), ("AltLeft", "keyDown"),
+            ("AltLeft", "keyUp"), ("KeyW", "keyDown"),
+        ])
+        self.assertEqual(interaction.position, (1060, 540))
+        self.assertEqual(interaction.keys, {"KeyW": "w"})
+
+    def test_refused_mouse_up_is_reconciled_before_another_press(self):
+        session = Mock()
+        interaction = CloudInteraction(SimpleNamespace(session=session, connected=lambda: True), None)
+        interaction.mouse_down(key="right")
+        interaction.mouse_down(key="left")
+        session.call.return_value = False
+        with self.assertRaises(RuntimeError):
+            interaction.mouse_up(key="left")
+        session.call.return_value = True
+        session.call.reset_mock()
+        interaction.move(400, 300)
+        interaction.mouse_down(key="left")
+        events = [c.kwargs for c in session.call.call_args_list]
+        self.assertEqual([(e["type"], e["button"], e["buttons"]) for e in events], [
+            ("mouseMoved", "right", 2), ("mouseReleased", "left", 2), ("mousePressed", "left", 3),
+        ])
+
+    def test_pending_key_blocks_a_different_key_after_reconnecting(self):
+        session, connected = Mock(), Mock(return_value=True)
+        device = CloudInteraction(SimpleNamespace(session=session, connected=connected), None)
+        device.send_key_down("w")
+        connected.return_value = False
+        with self.assertRaises(ConnectionError):
+            device.send_key_up("w")
+        connected.return_value = True
+        session.call.reset_mock()
+        session.call.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "KeyW"):
+            device.send_key_down("d")
+        session.call.return_value = True
+        device.send_key_down("d")
+        self.assertEqual([(c.kwargs["code"], c.kwargs["type"]) for c in session.call.call_args_list],
+                         [("KeyW", "keyUp"), ("KeyW", "keyUp"), ("KeyD", "keyDown")])
+
+    def test_camera_wrap_does_not_rearm_movement_pending_release(self):
+        session = Mock()
+        capture = SimpleNamespace(session=session, connected=lambda: True)
+        interaction = CloudInteraction(capture, None)
+        interaction.send_key_down("w")
+        session.call.return_value = False
+        with self.assertRaises(RuntimeError):
+            interaction.send_key_up("w")
+        self.assertIn("KeyW", interaction.keys)
+        session.call.return_value = True
+        session.call.reset_mock()
+        with patch("src.interaction.cloud_game.time.sleep"):
+            interaction._recenter_camera()
+        self.assertFalse(any(c.kwargs.get("code") == "KeyW" and c.kwargs["type"] == "keyDown"
+                             for c in session.call.call_args_list))
+        interaction.send_key_down("w")
+        self.assertFalse(session.call.call_args.kwargs["autoRepeat"])
+
+    def test_camera_wrap_rearms_only_the_remaining_key_duration(self):
+        session = Mock()
+        capture = SimpleNamespace(session=session, connected=lambda: True)
+        interaction = CloudInteraction(capture, None)
+        clock = [0.]
+
+        def sleep(duration):
+            clock[0] += duration
+
+        with patch("time.monotonic", side_effect=lambda: clock[0]), patch("time.sleep", side_effect=sleep):
+            interaction.send_key_down("w", max_hold=.2)
+            interaction.send_key_down("d", max_hold=1.)
+            interaction._recenter_camera()
+            downs = [c.kwargs for c in session.call.call_args_list if c.kwargs["type"] == "keyDown"]
+            self.assertEqual([d["code"] for d in downs], ["KeyW", "KeyD", "AltLeft", "KeyD"])
+            self.assertAlmostEqual(downs[-1]["key_deadline"] - clock[0], .55)
+            self.assertEqual(interaction.key_deadlines, {"KeyD": 1.})
+
+    def test_background_route_keeps_stop_and_target_checks(self):
+        executor = SimpleNamespace(interaction=SimpleNamespace(background_route_hwnd=101),
+                                   current_job=None, exit_event=threading.Event(), paused=False)
+        task = SimpleNamespace(executor=executor, hwnd=SimpleNamespace(hwnd=101), _control=None)
+        with patch("win32gui.GetForegroundWindow", return_value=22):
+            self.assertTrue(RouteNavigationMixin._can_drive(task))
+            executor.paused = True
+            self.assertFalse(RouteNavigationMixin._can_drive(task))
+            executor.paused = False
+            task.hwnd.hwnd = 102
+            self.assertFalse(RouteNavigationMixin._can_drive(task))
+            task.hwnd.hwnd = 101
+            executor.exit_event.set()
+            self.assertFalse(RouteNavigationMixin._can_drive(task))
+
+    def test_camera_wrap_observes_route_cancel_and_an_explicit_stop_during_recenter(self):
+        session = Mock()
+        device = CloudInteraction(SimpleNamespace(session=session, connected=lambda: True), None)
+        for explicit_stop in (False, True):
+            with self.subTest(explicit_stop=explicit_stop):
+                can_move = threading.Event()
+                can_move.set()
+                device.hold_route_key("w", time.monotonic() + 5, can_move=can_move.is_set)
+                device.position = (1890, 540)
+                session.call.reset_mock()
+                paused, resume = threading.Event(), threading.Event()
+
+                def pause(duration, paused=paused, resume=resume):
+                    if duration == .18:
+                        paused.set()
+                        resume.wait(2)
+
+                with patch("src.interaction.cloud_game.time.sleep", side_effect=pause):
+                    pool = ThreadPoolExecutor(1)
+                    turn = pool.submit(device.delta, 100, 0, 1, 0)
+                    try:
+                        self.assertTrue(paused.wait(1))
+                        if explicit_stop:
+                            device.send_key_up("w")
+                            self.assertFalse(turn.done())
+                        else:
+                            can_move.clear()
+                    finally:
+                        resume.set()
+                        pool.shutdown(wait=False)
+                        self.assertTrue(turn.result(timeout=2))
+                self.assertFalse(any(c.kwargs.get("code") == "KeyW" and c.kwargs["type"] == "keyDown"
+                                     for c in session.call.call_args_list))
+
+    def test_keyboard_layout(self):
+        self.assertEqual(key_fields("w"), ("w", "KeyW", 87))
+        self.assertEqual(key_fields("2"), ("2", "Digit2", 50))
+        self.assertEqual(key_fields("ESCAPE"), key_fields("esc"))
+        self.assertEqual(key_fields("rshift")[1], "ShiftRight")
+        self.assertEqual(key_fields("F10")[2], 121)

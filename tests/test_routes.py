@@ -19,6 +19,7 @@ import numpy as np
 from ok import TaskDisabledException, og
 from ok.core.events import communicate
 from ok.device.capture_methods.bitblt import ForegroundBitBltCaptureMethod
+from ok.device.interaction import BaseInteraction
 from ok.task.exceptions import FinishedException
 from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import ComboBox
@@ -56,6 +57,7 @@ from src.route.default_scheduler import DefaultScheduler, PointResult
 from src.route.navigation import (
     FlightControl,
     RecordedLine,
+    RouteInputReleaseError,
     RouteKeys,
     RouteNavigationError,
     RoutePathBlocked,
@@ -1190,7 +1192,7 @@ class TestMovementObservations(unittest.TestCase):
 
     def test_dense_samples_keep_forward_held_across_every_waypoint(self):
         poses = [RoutePose((0, z), False) for z in range(0, 21, 2)]
-        device = Mock()
+        device = Mock(spec=BaseInteraction)
         task = Mock()
         frames = [(0, z) for z in np.arange(0, 21, 0.8)]
         clock = iter(np.arange(0, 8, 0.09))
@@ -1541,7 +1543,7 @@ class TestMovementObservations(unittest.TestCase):
     def test_held_keys_release_without_another_frame_and_on_exception(self):
         foreground, released = Event(), Event()
         foreground.set()
-        device = Mock()
+        device = Mock(spec=BaseInteraction)
         device.send_key_up.side_effect = lambda _: released.set()
         with self.assertRaises(RoutePause), RouteKeys(device, foreground.is_set) as keys:
             keys.set("w", "space")
@@ -1553,6 +1555,36 @@ class TestMovementObservations(unittest.TestCase):
             keys.set("w")
             raise RoutePause("found", None)
         self.assertEqual([c.args[0] for c in device.send_key_up.call_args_list], ["space", "w", "w"])
+
+    def test_watchdog_releases_other_keys_and_retries_a_refused_release(self):
+        device = Mock(spec=BaseInteraction)
+        other_released, allow_retry, retried = Event(), Event(), Event()
+        refused = None
+
+        def release(key):
+            nonlocal refused
+            if refused is None:
+                refused = key
+            if key != refused:
+                other_released.set()
+            elif allow_retry.is_set():
+                retried.set()
+            else:
+                raise RuntimeError("focus changed")
+
+        device.send_key_up.side_effect = release
+        with RouteKeys(device, lambda: True) as keys:
+            keys.set("w", "space")
+            with keys.lock:
+                keys.until = 0  # No more frames arrive to renew either hold.
+            try:
+                self.assertTrue(other_released.wait(2))
+                with keys.lock:
+                    self.assertEqual(keys.held, {refused})
+            finally:
+                allow_retry.set()
+            self.assertTrue(retried.wait(2))
+        self.assertFalse(keys.held)
 
     def test_minimap_fixes_world_position_across_resolutions_and_rejects_hidden_map(self):
         mini = cv2.imread(str(FIXTURES / "map/forest_node_minimap.png"))
@@ -1790,7 +1822,7 @@ class TestHuntSequence(unittest.TestCase):
 
     def test_hunt_propagates_stop_pause_and_locked_destinations(self):
         for exc in (TaskDisabledException(), RoutePause("found", object()), FinishedException(),
-                    MapLockedError(), WaypointLockedError()):
+                    MapLockedError(), WaypointLockedError(), RouteInputReleaseError("w")):
             with self.subTest(error=type(exc).__name__):
                 task, route = Mock(tr=str), Mock(points=[(1, 2)])
                 task.loop.return_value = range(2)
@@ -1849,6 +1881,15 @@ class TestHuntSequence(unittest.TestCase):
         direct, detour = task._follow_line.call_args_list
         self.assertEqual([p.xz for p in direct.args[1]], [(0., 0.), (0., 15.)])
         self.assertEqual([p.xz for p in detour.args[1]], [(0., 0.), (6., 0.), (6., 15.), (0., 15.)])
+
+    def test_ground_rejoin_stops_before_moving_if_the_detour_cannot_be_aligned(self):
+        task = Mock()
+        task._face_departure.side_effect = [True, False]
+        task._follow_line.side_effect = RouteNavigationError("obstacle")
+        with patch("src.route.navigation.RouteKeys"), self.assertRaises(RouteNavigationError):
+            BaseRouteTask._join_ground_path(task, Mock(position=(0., 0.)), (0., 15.))
+        self.assertEqual(task._face_departure.call_count, 2)
+        task._follow_line.assert_called_once()
 
     def test_cramped_takeoff_moves_aside_only_if_the_first_mount_fails(self):
         task = Mock()
@@ -2283,7 +2324,48 @@ class TestHuntSequence(unittest.TestCase):
             task = Mock()
             task.loop.side_effect = exception
             task.executor.interaction.send_key_down.return_value = True
-            with self.assertRaises(type(exception)):
+            task.executor.interaction.send_key_up.side_effect = [RuntimeError("focus changed"), None, None]
+            with self.assertRaises(type(exception)) as stopped:
                 BaseRouteTask._pulse(task, ("w", "space"), 1)
+            self.assertIs(stopped.exception, exception)
             self.assertEqual([c.args[0] for c in task.executor.interaction.send_key_up.call_args_list],
-                             ["space", "w"])
+                             ["space", "w", "space"])
+
+    def test_route_exit_reports_persistent_holds_even_when_paused(self):
+        for pulse in (True, False):
+            with self.subTest(pulse=pulse):
+                device = Mock(spec=BaseInteraction)
+                device.send_key_up.side_effect = lambda key: key != "w"
+                pause = RoutePause("found", None)
+                with self.assertRaisesRegex(RouteInputReleaseError, " w ") as stopped:
+                    if pulse:
+                        task = Mock()
+                        task.executor.interaction = device
+                        task.loop.side_effect = pause
+                        BaseRouteTask._pulse(task, ("w", "space"), 1)
+                    else:
+                        with RouteKeys(device, lambda: True) as keys:
+                            keys.set("w", "space")
+                            raise pause
+                self.assertIs(stopped.exception.__context__, pause)
+                self.assertCountEqual(device.send_key_up.call_args_list, [call("w"), call("w"), call("space")])
+
+    def test_continuous_key_cleanup_preserves_pause_after_retry(self):
+        device = Mock(spec=BaseInteraction)
+        device.send_key_up.side_effect = [RuntimeError("focus changed"), None]
+        pause = RoutePause("found", None)
+        with self.assertRaises(RoutePause) as stopped, RouteKeys(device, lambda: True) as keys:
+            keys.set("w")
+            raise pause
+        self.assertIs(stopped.exception, pause)
+        self.assertEqual(device.send_key_up.call_args_list, [call("w"), call("w")])
+
+    def test_pulse_releases_other_keys_and_retries_only_unacknowledged_ones(self):
+        task, device = Mock(), Mock()
+        task.executor.interaction = device
+        task.loop.return_value = []
+        device.send_key_up.side_effect = [RuntimeError("focus changed"), None, None]
+        with patch("src.route.navigation.Timer") as timer:
+            timer.side_effect = lambda seconds, callback: Mock(start=callback)
+            BaseRouteTask._pulse(task, ("w", "space"), 1)
+        self.assertEqual(device.send_key_up.call_args_list, [call("space"), call("w"), call("space")])

@@ -4,6 +4,7 @@ import ctypes
 import ctypes.wintypes
 import math
 import time
+from functools import wraps
 
 import win32gui
 
@@ -12,7 +13,24 @@ user32 = ctypes.windll.user32
 # Windows 鼠标事件：相对移动
 MOUSEEVENTF_MOVE = 0x0001
 
+# Tasks import these functions directly, sometimes before a device is configured.
+window_input_handlers = None
 
+
+def _window_input(native):
+    @wraps(native)
+    def dispatch(*args, **kwargs):
+        if window_input_handlers is None:
+            return native(*args, **kwargs)
+        handler = window_input_handlers.get(native.__name__)
+        if handler is None:
+            raise ValueError(f"当前输入设备不支持 {native.__name__}")
+        return handler(*args, **kwargs)
+
+    return dispatch
+
+
+@_window_input
 def smooth_drag(
         hwnd,
         start,
@@ -95,6 +113,7 @@ def calc_direction_step(
 
     return dx, dy
 
+@_window_input
 def click_down(hwnd, x, y, key="left"):
     """
     在指定窗口内模拟鼠标按下事件。
@@ -114,6 +133,7 @@ def click_down(hwnd, x, y, key="left"):
     elif key == "right":
         user32.mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0)
 
+@_window_input
 def click_up(hwnd, key="left"):
     """
     在指定窗口内模拟鼠标抬起事件。
@@ -128,6 +148,7 @@ def click_up(hwnd, key="left"):
         user32.mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0)
 
 # ===== device control =====
+@_window_input
 def active_and_send_mouse_delta(
         hwnd,
         dx=1,
@@ -314,6 +335,7 @@ def move_to_target_once(hwnd, ocr_obj, screen_center_func, max_step=100, min_ste
     return dx, dy
 
 
+@_window_input
 def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
     """
     临时将鼠标移动到窗口客户区指定位置执行函数，
@@ -356,6 +378,7 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
         user32.SetCursorPos(original[0], original[1])
 
 
+@_window_input
 def run_in_window(hwnd, func, *args, **kwargs):
     prev = win32gui.GetForegroundWindow()
     need_restore = prev != hwnd
