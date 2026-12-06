@@ -1134,3 +1134,81 @@ msgstr "The new version must have the same type as the original work."
 
 msgid "本地文件摘要"
 msgstr "Local file digest"
+
+msgid "磨坊生产"
+msgstr "Mill Production"
+
+msgid "在家园中枢的磨坊里按优先级自动生产。"
+msgstr "Queue mill recipes in priority order from the homestead."
+
+msgid "生产清单"
+msgstr "Production List"
+
+msgid "按优先级排序的配方名，用逗号分隔，填写游戏内显示的名称。"
+msgstr "Recipe names in priority order, separated by commas, exactly as shown in game."
+
+msgid "优先高品质食材"
+msgstr "Prefer High-Quality Ingredients"
+
+msgid "配方原料可替换时，从左往右（低品质→高品质）挑哪一端。"
+msgstr "Which end of the substitute picker (low to high quality) to take."
+
+msgid "先执行家园每日收菜"
+msgstr "Claim Home Daily First"
+
+msgid "开始生产前先跑一次「家园每日」的收菜，保证原料入账。"
+msgstr "Run the Home Daily harvest before producing so the ingredients are counted."
+
+msgid "生产数量取最大"
+msgstr "Use Max Quantity"
+
+msgid "点「MAX」按现有原料尽量排满，关闭时每次只排 1 个。"
+msgstr "Click MAX to fill the queue with available ingredients; off queues one unit."
+
+msgid "已排产"
+msgstr "Queued"
+
+msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
+msgstr "Mill not found in building management; make sure it is a production building."
+
+msgid "生产时离开了磨坊界面"
+msgstr "Left the mill screen during production"
+
+msgid "生产·盐"
+msgstr "Produce: Salt"
+
+msgid "生产·金麦面粉"
+msgstr "Produce: Wheat Flour"
+
+msgid "生产·新月薯泥"
+msgstr "Produce: Moon Potato Mash"
+
+msgid "生产·狼椒粉"
+msgstr "Produce: Wolf Pepper"
+
+msgid "生产·红茄酱"
+msgstr "Produce: Tomato Sauce"
+
+msgid "生产·玉米粉"
+msgstr "Produce: Corn Flour"
+
+msgid "生产·派派粉"
+msgstr "Produce: Pie Flour"
+
+msgid "要在磨坊里生产的产物；按下面的先后顺序排队，原料不够的自动跳过。"
+msgstr "Products to make at the mill, queued in this order; ones without material are skipped."
+
+msgid "点「MAX」按现有原料尽量排满；关闭时每种只排 1 个，方便把多种产物都排上去。"
+msgstr "MAX fills the queue with available material; when off, one unit per product so several get queued."
+
+msgid "循环执行"
+msgstr "Loop"
+
+msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮，直到手动停止。"
+msgstr "Keep filling the four queue slots as they free up until you stop the task."
+
+msgid "循环间隔(秒)"
+msgstr "Loop Interval (s)"
+
+msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填秒数则固定等待。"
+msgstr "Wait between rounds; 0 waits for a free queue slot automatically."
