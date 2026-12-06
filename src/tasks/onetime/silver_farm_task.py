@@ -1,13 +1,13 @@
-"""èªå¨å¥æ³¢ç»çº§ï¼æ¥æ¸¡å°å½± Â· å¡æµåå½± åå¤éææ¬é´ï¼åäººæ¾å¥æ³¢æå·æè½æ¬¡æ°ã
+"""自动奇波练级：日渡尘影 · 塑流圆影 反复重挑本间，切人放奇波技刷技能次数。
 
-æè·¯æ¥èªç¤¾åºè§é¢ï¼æ·±æ¸å¼å±å°±è½æ¾å¥æ³¢æï¼ä¸ãéæ°æææ¬é´ãå ä¹æ ææ¬ï¼
-å æ­¤æ¯è½®å¥åº â æ¾å®ä¸ä¸ªå¥æ³¢æ â éæï¼ä¸è½®çº¦åç§ï¼15 è½®åå¥½æå¥æ³¢åä¸¤çº§ï¼
-åå»å¿çµå¾é´é¢ç­çº§å¥å±æ¢é¶å¸ã
+思路来自社区视频：深渊开局就能放奇波技，且「重新挑战本间」几乎无成本，
+因此每轮入场 → 放完三个奇波技 → 重挑，一轮约十秒，15 轮刚好把奇波升两级，
+再去心灵图鉴领等级奖励换银币。
 """
 
 from __future__ import annotations
 
-from ok import find_boxes_by_name
+from ok import WaitFailedException, find_boxes_by_name
 
 from src.core.base_game_task import BaseGameTask
 from src.data import silver_farm as cfg
@@ -19,35 +19,35 @@ from src.icons import Icons
 class AutoSilverFarmTask(BaseGameTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.name = "èªå¨å¥æ³¢ç»çº§"
+        self.name = "自动奇波练级"
         self.description = self.tr(
-            "å¨æ¥æ¸¡å°å½±Â·å¡æµåå½±åå¤éæ°æææ¬é´ï¼åäººæ¾å¥æ³¢æå·éæ¾æ¬¡æ°ï¼èªå¨æåå¥æ³¢ç­çº§ã"
+            "在日渡尘影·塑流圆影反复重新挑战本间，切人放奇波技刷释放次数，自动提升奇波等级。"
         )
         self.icon = Icons.Task
         self.default_config = {
-            "ä½¿ç¨å°é": "1",
-            "éå¤æ¬¡æ°": 15,
-            "åè¿æ¶é¿(ç§)": 3.0,
+            "使用小队": "1",
+            "重复次数": 15,
+            "前进时长(秒)": 3.0,
         }
         self.config_description = {
-            "ä½¿ç¨å°é": "é¢è®¾ç¼ééçç¬¬å éï¼1~4ï¼ã5 éä»¥ååè¡¨è¦æ»å¨ï¼æä¸æ¯æã",
-            "éå¤æ¬¡æ°": "ä¸å±å·å¤å°è½®ï¼ç¤¾åºåæ³æ¯ 15 è½®ã",
-            "åè¿æ¶é¿(ç§)": "å¥åºåæä½ W èµ°ååæ±çæ¶é¿ï¼è§è·ç¦»å¾®è°ã",
+            "使用小队": "预设编队里的第几队（1~4）。5 队以后列表要滚动，暂不支持。",
+            "重复次数": "一共刷多少轮，社区做法是 15 轮。",
+            "前进时长(秒)": "入场后按住 W 走向光柱的时长，视距离微调。",
         }
         self.config_type = {
-            "ä½¿ç¨å°é": {"type": "drop_down", "options": [str(i) for i in range(1, cfg.TEAM_VISIBLE_ROWS + 1)]},
+            "使用小队": {"type": "drop_down", "options": [str(i) for i in range(1, cfg.TEAM_VISIBLE_ROWS + 1)]},
         }
 
-    # ââ åºç¡å¨ä½ ââ
+    # ── 基础动作 ──
 
     def _click_template(self, feature, time_out=10.0):
-        """ç­æ¨¡æ¿åºç°åç¹å»ï¼è¿åæ¯å¦ç¹å°ã"""
+        """等模板出现再点击，返回是否点到。"""
         for frame in self.loop(time_out, raise_if_time_out=False):
             if box := self.find_one(feature, frame=frame):
                 self.click(box)
                 self.sleep(0.4)
                 return True
-        self.log_warning(f"æ²¡æ¾å°çé¢åç´ ï¼{feature}")
+        self.log_warning(f"没找到界面元素：{feature}")
         return False
 
     def _wait_template(self, feature, time_out=30.0):
@@ -62,71 +62,79 @@ class AutoSilverFarmTask(BaseGameTask):
         return bool(find_boxes_by_name(boxes, [cfg.ENEMY_MARK]))
 
     def _drag_levels(self):
-        """æå³å¡åè¡¨å¾å³æ¨ï¼è®©å¡æµåå½± I åå°æå·¦ã"""
+        """把关卡列表往右推，让塑流圆影 I 回到最左。"""
         from src.interaction.mouse import smooth_drag
 
-        start, end = cfg.LEVEL_DRAG
-        smooth_drag(self.get_game_hwnd(), start, end, 0.35)
-        self.sleep(0.4)
+        sx = int(cfg.LEVEL_DRAG[0] * self.width)
+        sy = int(cfg.LEVEL_DRAG[1] * self.height)
+        ex = int(cfg.LEVEL_DRAG[2] * self.width)
+        ey = int(cfg.LEVEL_DRAG[3] * self.height)
+        interaction = self.executor.interaction
+        # smooth_drag 只移动指针，必须自己按下和释放左键
+        interaction.mouse_down(x=sx, y=sy, key="left")
+        try:
+            smooth_drag(self.get_game_hwnd(), (sx, sy), (ex, ey), 0.4)
+        finally:
+            interaction.mouse_up(key="left")
+        self.sleep(0.5)
 
-    # ââ å¯¼èª ââ
+    # ── 导航 ──
 
     def _enter_stage(self):
-        """ä¸»çé¢ â å¡æµåå½± I å³å¡è¯¦æé¡µã"""
+        """主界面 → 塑流圆影 I 关卡详情页。"""
         self.send_key("f4")
-        self.log_info("è¿å¥å§æçé¢")
+        self.log_info("进入委托界面")
         self.wait_until(lambda: self.ui_page_appear(page_commission), time_out=20, raise_if_not_found=True)
 
-        self.log_info("åå°æåéä¼")
+        self.log_info("切到星协集会")
         if not self._click_template(FeatureList.silver_tab_society):
-            self.log_warning("æ²¡ç¹å°æåéä¼ï¼åç¹ä¸æ¬¡å°åºå§æåéè¯")
             self.sleep(1.0)
             self._click_template(FeatureList.silver_tab_society)
 
-        self.log_info("æå¼æ¥æ¸¡å°å½±")
+        self.log_info("打开日渡尘影")
         if not self._click_template(FeatureList.silver_card_abyss):
-            # å¡çå¨å³ä¾§åºå®ä½ç½®ï¼æ¨¡æ¿å¹éå¤±è´¥æ¶éååæ 
-            self.click(1650, 700)
+            # 卡片在右侧固定位置，模板匹配失败时退回比例坐标
+            self.click_relative(0.86, 0.66)
         self.sleep(cfg.ENTER_ANIM)
         self.send_key("esc")
         self._wait_template(FeatureList.silver_shop)
 
-        self.log_info("éæ©å¡æµåå½±")
-        self.click(*cfg.CARD_SULIU)
+        self.log_info("选择塑流圆影")
+        self.click_relative(*cfg.CARD_SULIU)
         self.sleep(cfg.ENTER_ANIM)
 
-        self.log_info("æå¨å³å¡åè¡¨å°æå·¦")
+        self.log_info("拖动关卡列表到最左")
         for _ in range(cfg.LEVEL_DRAG_TIMES):
             self._drag_levels()
-        self.click(*cfg.LEVEL_1)
+        self.click_relative(*cfg.LEVEL_1)
         self.sleep(1.0)
 
     def _start_round(self):
-        """å³å¡è¯¦æé¡µï¼é¢è®¾ç¼é â éé â å¼å§ææã"""
+        """关卡详情页：预设编队 → 选队 → 开始挑战。"""
         if not self._click_template(FeatureList.silver_team_btn):
-            self.log_warning("æ²¡æ¾å°é¢è®¾ç¼éæé®ï¼ç´æ¥å¼å§ææ")
+            self.log_warning("没找到预设编队按钮，直接开始挑战")
         else:
             self.sleep(1.0)
-            team = int(self.config.get("ä½¿ç¨å°é", 1))
+            team = int(self.config.get("使用小队", 1))
             row_y = cfg.TEAM_ROW_FIRST_Y + (team - 1) * cfg.TEAM_ROW_PITCH
-            self.log_info(f"éæ©ç¬¬ {team} å°é")
-            self.click(cfg.TEAM_ROW_X, row_y)
+            self.log_info(f"选择第 {team} 小队")
+            self.click_relative(cfg.TEAM_ROW_X, row_y)
             self.sleep(0.6)
         self._click_template(FeatureList.silver_start_btn)
         self.sleep(1.0)
 
-    # ââ ææ ââ
+    # ── 战斗 ──
 
     def _fight(self):
-        """ä¸è½®ï¼å³æç¤º â åè¿ â ç­æª â ä¾æ¬¡åäººæ¾å¥æ³¢æã"""
+        """一轮：关提示 → 前进 → 等怪 → 依次切人放奇波技。"""
         for frame in self.loop(30, raise_if_time_out=False):
             if self._buff_visible(frame):
                 break
-        self.click(*cfg.BUFF_CLOSE)
+        self.click_relative(*cfg.BUFF_CLOSE)
         self.sleep(1.0)
 
-        self.log_info("ååèµ°å°åæ±")
-        self.send_key("w", down_time=float(self.config.get("åè¿æ¶é¿(ç§)", 3.0)))
+        self.log_info("向前走到光柱")
+        self.send_key("w", down_time=float(self.config.get("前进时长(秒)", 3.0)))
         self.sleep(0.5)
 
         for frame in self.loop(30, raise_if_time_out=False):
@@ -134,7 +142,7 @@ class AutoSilverFarmTask(BaseGameTask):
                 break
         self.sleep(0.8)
 
-        self.log_info("ä¾æ¬¡åäººæ¾å¥æ³¢æ")
+        self.log_info("依次切人放奇波技")
         for key, wait in cfg.SKILL_SEQUENCE:
             self.send_key(key)
             self.sleep(wait)
@@ -143,30 +151,31 @@ class AutoSilverFarmTask(BaseGameTask):
     def _retry(self):
         self.send_key("esc")
         self.sleep(1.5)
-        self._click_template(FeatureList.silver_retry)
+        if not self._click_template(FeatureList.silver_retry):
+            raise WaitFailedException("没找到「重新挑战本间」，停止刷关")
         self.sleep(cfg.ROUND_READY)
 
     def _leave(self):
-        """ä»æ¶åºæåé¡µç¹å·¦ä¸è§åå½¢å¾æ éåºå¯æ¬ã"""
+        """从时序暂停页点左下角圆形图标退出副本。"""
         self.send_key("esc")
         self.sleep(1.5)
-        self.click(*cfg.EXIT_ICON)
+        self.click_relative(*cfg.EXIT_ICON)
         self.sleep(1.5)
 
-    # ââ å¥å£ ââ
+    # ── 入口 ──
 
     def run(self):
-        rounds = int(self.config.get("éå¤æ¬¡æ°", 15))
+        rounds = int(self.config.get("重复次数", 15))
         self.ensure_main()
-        self.info_set(self.tr("å·²å®æ"), 0)
+        self.info_set(self.tr("已完成"), 0)
         self._enter_stage()
         self._start_round()
         for i in range(rounds):
             self._fight()
             if i + 1 < rounds:
                 self._retry()
-            self.info_set(self.tr("å·²å®æ"), i + 1)
-            self.log_info(f"ç¬¬ {i + 1}/{rounds} è½®å®æ")
+            self.info_set(self.tr("已完成"), i + 1)
+            self.log_info(f"第 {i + 1}/{rounds} 轮完成")
         self._leave()
         self.ensure_main()
-        self.log_info("å¥æ³¢ç»çº§å®æ")
+        self.log_info("奇波练级完成")
