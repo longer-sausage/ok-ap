@@ -1137,3 +1137,81 @@ msgstr "La nueva versión debe ser del mismo tipo que la obra original."
 
 msgid "本地文件摘要"
 msgstr "Hash de los archivos locales"
+
+msgid "磨坊生产"
+msgstr "Producción del molino"
+
+msgid "在家园中枢的磨坊里按优先级自动生产。"
+msgstr "Produce en el molino del hogar según la prioridad."
+
+msgid "生产清单"
+msgstr "Lista de producción"
+
+msgid "按优先级排序的配方名，用逗号分隔，填写游戏内显示的名称。"
+msgstr "Nombres de recetas por prioridad, separados por comas, tal como aparecen en el juego."
+
+msgid "优先高品质食材"
+msgstr "Preferir ingredientes de alta calidad"
+
+msgid "配方原料可替换时，从左往右（低品质→高品质）挑哪一端。"
+msgstr "Qué extremo del selector (calidad baja → alta) usar."
+
+msgid "先执行家园每日收菜"
+msgstr "Recolectar el diario del hogar primero"
+
+msgid "开始生产前先跑一次「家园每日」的收菜，保证原料入账。"
+msgstr "Recolecta el diario del hogar antes de producir para contar los ingredientes."
+
+msgid "生产数量取最大"
+msgstr "Usar cantidad máxima"
+
+msgid "点「MAX」按现有原料尽量排满，关闭时每次只排 1 个。"
+msgstr "Pulsa MAX para llenar con los ingredientes disponibles; apagado produce una unidad."
+
+msgid "已排产"
+msgstr "En cola"
+
+msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
+msgstr "No se encontró el molino; comprueba que sea un edificio de producción."
+
+msgid "生产时离开了磨坊界面"
+msgstr "Se salió de la pantalla del molino durante la producción"
+
+msgid "生产·盐"
+msgstr "Producir: Sal"
+
+msgid "生产·金麦面粉"
+msgstr "Producir: Harina de trigo"
+
+msgid "生产·新月薯泥"
+msgstr "Producir: Puré de patata"
+
+msgid "生产·狼椒粉"
+msgstr "Producir: Pimienta de lobo"
+
+msgid "生产·红茄酱"
+msgstr "Producir: Salsa de tomate"
+
+msgid "生产·玉米粉"
+msgstr "Producir: Harina de maíz"
+
+msgid "生产·派派粉"
+msgstr "Producir: Harina de tarta"
+
+msgid "要在磨坊里生产的产物；按下面的先后顺序排队，原料不够的自动跳过。"
+msgstr "Productos a fabricar en el molino, en este orden; se omiten los que no tienen material."
+
+msgid "点「MAX」按现有原料尽量排满；关闭时每种只排 1 个，方便把多种产物都排上去。"
+msgstr "MAX llena la cola con el material disponible; apagado produce una unidad por producto."
+
+msgid "循环执行"
+msgstr "Bucle"
+
+msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮，直到手动停止。"
+msgstr "Sigue llenando los cuatro huecos de la cola hasta que detengas la tarea."
+
+msgid "循环间隔(秒)"
+msgstr "Intervalo (s)"
+
+msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填秒数则固定等待。"
+msgstr "Espera entre rondas; 0 espera automáticamente un hueco libre."
