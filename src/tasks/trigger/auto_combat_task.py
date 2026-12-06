@@ -145,11 +145,17 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         # 键盘线程只置标志；强制窗口由任务线程消费，避免跨线程调用 active_time()。
         self._skill_key_lock = threading.Lock()
         self._skill_key_pressed = False
+        # 长按 Shift 闪避期间抑制 E/R：战斗自己发的技能键不得把刚关掉的自动战斗拉回来。
+        self._suppressed_by_sprint = False
 
     def mark_skill_key(self):
         """键盘监听线程调用：记录一次 E/R 按下，等待任务线程处理。"""
         with self._skill_key_lock:
             self._skill_key_pressed = True
+
+    def set_sprint_suppression(self, suppressed: bool):
+        """长按 Shift 开始/结束时调用：抑制或恢复 E/R 强制启动。"""
+        self._suppressed_by_sprint = bool(suppressed)
 
     def _consume_skill_key(self):
         """任务线程调用：未启用时先启用自动战斗，再开强制战斗窗口。
@@ -161,6 +167,8 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             if not self._skill_key_pressed:
                 return
             self._skill_key_pressed = False
+        if self._suppressed_by_sprint:
+            return  # Shift 闪避期间完全忽略 E/R，避免刚关闭就被战斗自己的技能键复活
         if not self.enabled and not self._destroyed and not self.executor.exit_event.is_set():
             self.enable()
         self.combat.request_combat(FORCE_SECONDS)
@@ -190,7 +198,11 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         供其他任务（如长按 Shift 连续闪避）联动调用。先清本项目自有的状态，
         再走框架 disable()，后者会让正在跑的 combat_once() 触发 TaskDisabledException
         并在 Combat 内 reset_combat_state()。
+
+        同时置位 Shift 抑制：否则正在打的那场战斗自己发的 E/R 技能键，
+        会在下一次取帧前把刚关闭的自动战斗重新 enable()。
         """
+        self._suppressed_by_sprint = True
         with self._skill_key_lock:
             self._skill_key_pressed = False
         self.combat.clear_force_combat()
@@ -209,6 +221,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
         hwnd = getattr(window, "hwnd", None)
         return bool(
             self.force_on_key_enabled()
+            and not self._suppressed_by_sprint  # Shift 闪避期间不记录按键
             and not is_star_link_visible()  # 星结界面时 E 交给星结开关，避免同一次按键触发两套逻辑
             and not self._destroyed
             and not self.paused

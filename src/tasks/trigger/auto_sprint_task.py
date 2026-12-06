@@ -16,7 +16,7 @@ from pynput.keyboard import Controller, Key, KeyCode
 
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
-from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint
+from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint, set_sprint_suppression
 
 logger = Logger.get_logger(__name__)
 
@@ -132,6 +132,8 @@ class _SprintInput:
                 if not self._held_shifts and hold:
                     hold.released.set()
                     self._hold = None
+                    # 全部 Shift 已松开：恢复自动战斗的 E/R 强制启动。
+                    set_sprint_suppression(False)
         if suppress:
             self.listener.suppress_event()
         return False
