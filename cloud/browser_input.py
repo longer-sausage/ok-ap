@@ -10,6 +10,7 @@ from dataclasses import dataclass
 class Press:
     fields: dict
     stamp: float
+    document: float
     owner: int
     point: tuple
     expires: float | None
@@ -52,14 +53,15 @@ class BrowserInput:
     async def _release(self, control, press):
         # Expiry runs even while a down/receipt holds the ordinary input lock.
         if press.release_task is None:
+            redirect = press.releasing or (press.expires is not None and time.monotonic() >= press.expires)
             press.releasing = True
-            press.release_task = asyncio.create_task(asyncio.wait_for(self._dispatch_up(control, press), 2))
+            press.release_task = asyncio.create_task(asyncio.wait_for(self._dispatch_up(control, press, redirect), 2))
         return await asyncio.shield(press.release_task)
 
-    async def _dispatch_up(self, control, press):
+    async def _dispatch_up(self, control, press, redirect):
         try:
             state = await self.page.evaluate(
-                "args => window.__okApReleaseState?.(...args)", [control, press.stamp, press.owner, *press.point]
+                "args => window.__okApReleaseState?.(...args)", [control, press.document, press.owner, *press.point, redirect]
             )
             if state in ("replaced", "unpressed"):
                 self._forget(control, press)
@@ -108,7 +110,7 @@ class BrowserInput:
                     return False
                 stamp, token = grant["stamp"], grant["token"]
                 for old, press in list(self.held.items()):
-                    if press.stamp != stamp:
+                    if press.document != grant["documentStamp"]:
                         self._forget(old, press)
                 previous = self.held.get(control)
                 now = time.monotonic()
@@ -116,6 +118,7 @@ class BrowserInput:
                     return None
                 if previous and (
                     previous.releasing
+                    or previous.stamp != stamp
                     or grant.get("held") != previous.owner
                     or (previous.expires is not None and previous.expires <= now)
                 ):
@@ -142,12 +145,12 @@ class BrowserInput:
 
                 if key:
                     fields["autoRepeat"] = previous is not None
-                return await self._down(method, control, fields, stamp, point, deadline, previous)
+                return await self._down(method, control, fields, grant, point, deadline, previous)
             return False
 
-    async def _down(self, method, control, fields, stamp, point, deadline, previous):
+    async def _down(self, method, control, fields, grant, point, deadline, previous):
         token = fields["timestamp"]
-        press = previous or Press(fields, stamp, token, point, deadline)
+        press = previous or Press(fields, grant["stamp"], grant["documentStamp"], token, point, deadline)
         self.held[control] = press
         # A repeat must not extend the previous lease until it is confirmed.
         if previous is None or (deadline is not None and (press.expires is None or deadline < press.expires)):
@@ -162,6 +165,8 @@ class BrowserInput:
                 or self.held.get(control) is not press
                 or (press.expires is not None and time.monotonic() >= press.expires)
             ):
+                if self.held.get(control) is press and not await self._release(control, press):
+                    raise RuntimeError(f"未能确认云游戏输入 {control} 已释放")
                 return None if deadline is not None else False
             if receipt is True and previous:
                 press.expires = deadline

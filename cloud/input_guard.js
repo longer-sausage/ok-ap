@@ -30,15 +30,16 @@
     const [seconds, millis] = crypto.getRandomValues(new Uint32Array(2));
     return 4102444800 + seconds + millis % 1000 / 1000;
   };
-  // The surface stamp owns a hold. Each dispatch has a distinct CDP timestamp
-  // so a new attempt cannot consume an earlier receipt on that surface.
-  let stamp = newStamp(), sequence = stamp, lastSurface;
+  // Grants belong to a surface. An accepted press belongs to its document
+  // until its matching release. Each dispatch has a distinct CDP timestamp.
+  const documentStamp = newStamp();
+  let stamp = documentStamp, sequence = stamp, lastSurface, focusLoan;
   const grants = new Map(), pressed = new Map();
   function currentSurface() {
     const s = surface();
     if (s) {
       if (lastSurface && (s.el !== lastSurface.el || s.host !== lastSurface.host)) {
-        stamp = newStamp(); grants.clear(); pressed.clear();
+        stamp = newStamp(); grants.clear();
       }
       lastSurface = s;
     }
@@ -58,7 +59,7 @@
   }});
   Object.defineProperty(window, '__okApText', {value:text => {
     const s = currentSurface();
-    return !!s && s.host.contains(document.activeElement) && document.execCommand('insertText', false, text);
+    return !focusLoan && !!s && s.host.contains(document.activeElement) && document.execCommand('insertText', false, text);
   }});
   const editable = el => el?.closest('input,textarea,[contenteditable],iframe');
   const keyTarget = (host, el) => el && !editable(el) && !el.closest('button,a[href]') &&
@@ -67,6 +68,40 @@
     g.host.querySelector('video#WelinkGameVideo,canvas#WelinkGameVideo') === g.el;
   const safeFocus = g => !editable(document.activeElement) && (document.activeElement === g.focus ||
     keyTarget(g.host, document.activeElement) || document.activeElement === g.target);
+  const keyReleaseTarget = (g, el) => g.target.isConnected && keyTarget(g.host,g.target) &&
+    (g.target === document.body || g.target === document.documentElement || document.getElementById('gameVideo') === g.host) &&
+    keyTarget(g.host,el) && (el === g.target || sameSurface(g));
+  function restoreFocus(loan) {
+    if (focusLoan !== loan) return;
+    focusLoan = null;
+    clearTimeout(loan.timer);
+    if (document.activeElement !== loan.target) return;
+    let doc = document;
+    for (const el of loan.focusPath) {
+      if (!el.isConnected || el.ownerDocument !== doc) break;
+      el.focus({preventScroll:true});
+      if (doc.activeElement !== el) break;
+      doc = el.contentDocument;
+    }
+  }
+  function focusForRelease(g) {
+    const previous = document.activeElement;
+    if (focusLoan || !previous || !keyReleaseTarget(g,g.target)) return null;
+    const focusPath = [previous];
+    for (let el = previous; el.tagName === 'IFRAME' && el.contentDocument?.activeElement;) {
+      el = el.contentDocument.activeElement;
+      focusPath.push(el);
+    }
+    const loan = focusLoan = {focusPath,target:g.target};
+    // Only the original key target may borrow focus for a trusted CDP keyup.
+    // Never leave focus borrowed if dispatch stalls or the target changes.
+    loan.timer = setTimeout(() => restoreFocus(loan), 300);
+    if (g.target === document.body) previous.blur();
+    else g.target.focus({preventScroll:true});
+    if (document.activeElement === g.target) return loan;
+    restoreFocus(loan);
+    return null;
+  }
   const dragTarget = (g, hit) => !!hit && g.host.contains(hit) && g.target.contains(hit) && !editable(hit);
   const project = (r, px, py) => [r.x+r.width*px/1920, r.y+r.height*py/1080];
   const atPoint = (r, g, e) => {
@@ -96,11 +131,12 @@
     const g = {...grant, token, action, id, result:null, notify:null};
     grants.set(slot(action,id), g);
     const add = action === 'down' ? id : null, remove = action === 'up' ? id : null;
-    return {x,y,stamp,token,held:pressed.get(id)?.token,modifiers:modifiers(add,remove),buttons:buttons(add,remove)};
+    return {x,y,stamp,documentStamp,token,held:pressed.get(id)?.token,
+            modifiers:modifiers(add,remove),buttons:buttons(add,remove)};
   }
   Object.defineProperty(window, '__okApArm', {value:(action, id, px, py, until) => {
     const s = currentSurface();
-    if (!s) return null;
+    if (!s || focusLoan) return null;
     const key = id.startsWith('key:'), focus = document.activeElement;
     const [x,y] = project(s,px,py);
     const target = key ? focus : document.elementFromPoint(x,y);
@@ -109,20 +145,23 @@
         g.id.startsWith('mouse:') && (!sameSurface(g) || !safeFocus(g) || !dragTarget(g,target)))) return null;
     return arm(action,id,{el:s.el,host:s.host,focus,target,path:location.pathname,px,py,until},x,y);
   }});
-  Object.defineProperty(window, '__okApReleaseState', {value:(id, surfaceStamp, owner, px, py) => {
+  Object.defineProperty(window, '__okApReleaseState', {value:(id, doc, owner, px, py, redirect) => {
     currentSurface();
-    if (surfaceStamp !== stamp) return 'replaced';
+    if (doc !== documentStamp) return 'replaced';
     const pending = grants.get(slot('down',id));
     const g = pressed.get(id);
     if (pending?.id === id && pending.action === 'down' && (pending.token === owner || g?.token === owner))
       grants.delete(slot('down',id));
     if (!g || g.token !== owner) return 'unpressed';
-    if (!sameSurface(g) || !g.target.isConnected || (id.startsWith('mouse:') && !g.host.contains(g.target))) {
-      pressed.delete(id);
-      return 'replaced';
+    if (location.pathname !== g.path || !g.target.isConnected || editable(g.target)) return null;
+    if (id.startsWith('key:')) {
+      let loan;
+      if (!keyReleaseTarget(g,document.activeElement)) {
+        if (!redirect || !(loan = focusForRelease(g))) return null;
+      }
+      return arm('up',id,{...g,owner,loan},0,0);
     }
-    if (editable(g.target) || !safeFocus(g)) return null;
-    if (id.startsWith('key:')) return arm('up',id,{...g,owner},0,0);
+    if (!sameSurface(g) || !safeFocus(g) || !g.host.contains(g.target)) return null;
     const r = rectangle(g.el);
     if (!r) return null;
     // The last confirmed point may have been covered since the move. The
@@ -155,13 +194,14 @@
     let allowed = false;
     if (g) {
       if (g.action === 'up') {
-        allowed = sameSurface(g) && safeFocus(g) && (key ?
-          g.id === 'key:'+e.code && keyTarget(g.host,e.target) && e.target === document.activeElement :
-          atPoint(rectangle(g.el),g,e) && dragTarget(g,document.elementFromPoint(e.clientX,e.clientY)) &&
+        allowed = location.pathname === g.path && (key ?
+          g.id === 'key:'+e.code && keyReleaseTarget(g,e.target) && e.target === document.activeElement &&
+          (!g.loan || (g.loan === focusLoan && e.target === g.target)) :
+          sameSurface(g) && safeFocus(g) && atPoint(rectangle(g.el),g,e) && dragTarget(g,document.elementFromPoint(e.clientX,e.clientY)) &&
           e.composedPath().includes(g.target));
         if (primary.up.includes(e.type) || e.type === 'pointerup') allowed &&= pressed.get(g.id)?.token === g.owner;
       } else {
-        allowed = s?.el === g.el && e.composedPath().includes(g.target) && (key ?
+        allowed = !focusLoan && s?.el === g.el && e.composedPath().includes(g.target) && (key ?
           g.id === 'key:'+e.code && g.focus === document.activeElement && keyTarget(s.host,e.target) :
           atPoint(s,g,e) && g.target === document.elementFromPoint(e.clientX,e.clientY));
         if (allowed && g.action === 'move') allowed = [...pressed.values()].every(p =>
@@ -180,6 +220,7 @@
         if (allowed && g.action === 'up') pressed.delete(g.id);
         g.result = !!allowed;
         g.notify?.();
+        if (g.loan) setTimeout(() => restoreFocus(g.loan), 0);
       }
     }
     if (allowed) {

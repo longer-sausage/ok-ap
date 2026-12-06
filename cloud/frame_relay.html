@@ -12,7 +12,10 @@ onconnect = ({ports: [client]}) => {
     socket.onclose = () => { port.postMessage('close'); close(); };
     port.onmessage = ({data}) => {
       if (data === 'close') socket.close();
-      else if (data instanceof ArrayBuffer && socket.readyState === WebSocket.OPEN) socket.send(data);
+      else if (data instanceof ArrayBuffer && socket.readyState === WebSocket.OPEN) {
+        if (data.byteLength > MAX_FRAME_BYTES) socket.close(4009, 'Frame exceeds capture limit');
+        else socket.send(data);
+      }
     };
   };
 };

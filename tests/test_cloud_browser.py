@@ -5,19 +5,21 @@ import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import win32gui
+from playwright.async_api import TimeoutError as PlaywrightTimeout
 
-from cloud import browser, launcher
+from cloud import browser, frame_receiver, launcher
 from cloud.route import RunRouteTask
 from main_cloud import main
 from src.core.base_game_task import BaseGameTask
 from src.interaction import mouse
 from src.interaction.cloud_game import CloudCapture, CloudInteraction
-from src.route.navigation import RouteKeys
+from src.route.navigation import RouteInputReleaseError, RouteKeys
 from src.route.store import RoutePose
 
 FIXTURE_ORIGIN = "https://ap-fixture.invalid"
@@ -48,6 +50,72 @@ class OfflineBrowser(browser.BrowserSession):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_start_waits_for_the_first_loop_callback_and_rejects_a_closed_session(self):
+        entered, run = threading.Event(), threading.Event()
+        start_loop = browser.BrowserCaptureMethod._start_loop
+
+        def delayed_loop(session):
+            entered.set()
+            run.wait(3)
+            start_loop(session)
+
+        with patch.object(browser.BrowserCaptureMethod, "_start_loop", delayed_loop):
+            session = browser.BrowserSession(".")
+            self.addCleanup(session.close)
+            with ThreadPoolExecutor(1) as pool, patch.object(session, "_start_browser_async") as launch:
+                try:
+                    self.assertTrue(entered.wait(1))
+                    with patch.object(session._loop_ready, "wait", return_value=False), self.assertRaises(TimeoutError):
+                        session.start_browser()
+                    starting = pool.submit(session.start_browser)
+                    with self.assertRaises(TimeoutError):
+                        starting.result(.05)
+                    launch.assert_not_called()
+                finally:
+                    run.set()
+                starting.result(2)
+                launch.assert_awaited_once_with()
+                session.close()
+                with self.assertRaises(ConnectionError):
+                    session.start_browser()
+                launch.assert_awaited_once_with()
+
+    def test_frame_receiver_bounds_fragments_before_growing_the_buffer(self):
+        receiver = object.__new__(frame_receiver.CloudFrameReceiver)
+
+        def read(data):
+            return receiver._read_message(SimpleNamespace(recv_into=BytesIO(data).readinto))
+
+        with patch.object(frame_receiver, "MAX_FRAME_BYTES", 6):
+            receiver.buf = bytearray()
+            self.assertEqual(read(b"\x02\x03abc\x89\x01x\x80\x03def"), b"abcdef")
+            receiver.buf = bytearray()
+            with self.assertRaisesRegex(ConnectionError, "capture limit"):
+                read(b"\x02\x03abc\x80\x04")
+            self.assertEqual(receiver.buf, b"abc")
+            with self.assertRaisesRegex(ConnectionError, "control frame"):
+                read(b"\x89\x7e\x00\x80")
+        self.assertGreaterEqual(frame_receiver.MAX_FRAME_BYTES, 80 + 2160 * 16384)
+
+    def test_close_before_loop_readiness_rejects_first_launch(self):
+        run = threading.Event()
+        start_loop = browser.BrowserCaptureMethod._start_loop
+
+        def delayed_loop(session):
+            run.wait(2)
+            start_loop(session)
+
+        with patch.object(browser.BrowserCaptureMethod, "_start_loop", delayed_loop):
+            session = browser.BrowserSession(".")
+            try:
+                session.close()
+                with self.assertRaises(ConnectionError):
+                    session.start_browser()
+            finally:
+                run.set()
+                session.loop_thread.join(2)
+            self.assertTrue(session.loop.is_closed())
+
     def test_check_opens_and_closes_the_requested_browser_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             for args, expected in [([], browser.PROFILE), (["--backend", "browser", "--profile", tmp], Path(tmp).resolve())]:
@@ -350,9 +418,15 @@ class BrowserTests(unittest.TestCase):
           child.style = 'position:absolute;inset:0'; video.parentNode.append(child); }""")
         device.mouse_down(300, 400)
         before = evaluate("events.filter(e => e.kind === 'mouseup').length")
-        evaluate("document.querySelector('#retired').remove()")
-        device.mouse_up()
+        evaluate("window.retired = document.querySelector('#retired'); retired.remove()")
+        with self.assertRaises(RuntimeError):
+            device.mouse_up()
+        self.assertIn("left", device.buttons)
         self.assertEqual(evaluate("events.filter(e => e.kind === 'mouseup').length"), before)
+        evaluate("video.parentNode.append(retired)")
+        device.mouse_up()
+        self.assertEqual(evaluate("events.filter(e => e.kind === 'mouseup').length"), before + 1)
+        evaluate("retired.remove()")
         device.click(300, 400, down_time=0)
         self.assertEqual(evaluate("events.filter(e => e.kind === 'mouseup').at(-1).target"), "VIDEO")
 
@@ -385,9 +459,12 @@ class BrowserTests(unittest.TestCase):
         permission = "async () => (await navigator.permissions.query({name:'loopback-network'})).state"
         self.assertNotEqual(evaluate(permission), "granted")
         evaluate("() => { canvas.width = 1920; canvas.height = 1080; }")
-        session._run(session.page.wait_for_function("video.videoWidth === 1920 && __okApStream()?.at(-1) != null", polling=30))
-        frame = capture.get_frame()
-        self.assertIsNotNone(frame)
+        session._run(session.page.wait_for_function("video.videoWidth === 1920 && __okWebRtcTap.latest?.visibleRect.width === 1920"
+                                                   " && __okApStream()?.at(-1) != null", polling=30))
+        deadline = time.monotonic() + 3
+        while (frame := capture.get_frame()) is None and time.monotonic() < deadline:
+            time.sleep(.04)
+        self.assertIsNotNone(frame, session.messages)
         self.assertEqual(frame.shape[:2], (1080, 1920))
         evaluate("""() => { canvas.id = video.id; canvas.style.width = '100%'; video.replaceWith(canvas); }""")
         self.assertEqual(session._run(session._install_tap_async())[0], "ok")
@@ -429,6 +506,94 @@ class BrowserTests(unittest.TestCase):
             device.send_key_down("u")
         self.assertNotIn("KeyU", device.keys)
         self.assertEqual(evaluate("events.filter(e => e.code === 'KeyU').map(e => e.kind)"), ["keydown","keyup"])
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_leased_movement_stops_while_the_editor_has_focus(self):
+        session, _, device = self.open_offline_game()
+        for in_frame in (False, True):
+            with self.subTest(in_frame=in_frame):
+                session._run(session.page.evaluate("""framed => {
+                  window.panel = framed ? document.createElement('iframe') : null;
+                  if (panel) document.body.append(panel);
+                  const doc = panel?.contentDocument ?? document;
+                  window.editor = doc.createElement('input'); editor.value = 'editing'; doc.body.append(editor);
+                  window.editing = () => document.activeElement === (panel ?? editor) && doc.activeElement === editor;
+                }""", in_frame))
+                deadline = time.monotonic() + .6
+                self.assertTrue(device.hold_route_key("w", deadline))
+                session.evaluate("editor.focus(); editor.setSelectionRange(2,4)")
+                self.assertTrue(session.evaluate("editing() && walking"))
+                try:
+                    session._run(session.page.wait_for_function("!walking && editing()", polling=20, timeout=2000))
+                except PlaywrightTimeout:
+                    self.fail(session.evaluate("[walking,document.activeElement.tagName,editor.ownerDocument.activeElement.tagName,"
+                                               "events.filter(e=>e.code==='KeyW').map(e=>e.kind)]"))
+                self.assertGreaterEqual(time.monotonic(), deadline)
+                self.assertEqual(session.evaluate("events.filter(e => e.code === 'KeyW').map(e => [e.kind,e.target,e.trusted])"),
+                                 [["keydown", "BODY", True], ["keyup", "BODY", True]])
+                self.assertEqual(session.evaluate("[editor.value,editor.selectionStart,editor.selectionEnd]"), ["editing", 2, 4])
+                device.send_key_up("w")
+                session.evaluate("editor.remove(); panel?.remove(); events.length = 0")
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_surface_replacement_keeps_the_accepted_key_until_its_up(self):
+        session, _, device = self.open_offline_game()
+        device.send_key_down("w")
+        stamp = session.evaluate("__okApSurface().stamp")
+        session.evaluate("canvas.id=video.id; canvas.style.width='100%'; video.replaceWith(canvas)")
+        self.assertNotEqual(session.evaluate("__okApSurface().stamp"), stamp)
+        device.send_key("x", down_time=0)
+        self.assertTrue(session.evaluate("walking"))
+        device.send_key_up("w")
+        self.assertFalse(session.evaluate("walking"))
+        device.send_key("w", down_time=0)
+        self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyW').map(e=>e.kind)"),
+                         ["keydown","keyup","keydown","keyup"])
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_route_reports_a_lost_down_that_has_no_safe_release_target(self):
+        session, _, device = self.open_offline_game()
+        session.evaluate("""() => { window.original = document.createElement('span'); original.tabIndex = 0;
+          window.editor = document.createElement('input'); document.body.append(editor); }""")
+        receipt = session.inputs._receipt
+
+        async def lose_down(action, control, token):
+            result = await receipt(action, control, token)
+            if action == "down":
+                self.assertIs(result, True)
+                await session.page.evaluate("original.remove(); editor.focus()")
+                raise RuntimeError("lost down receipt")
+            return result
+
+        for pulse in (False, True):
+            with self.subTest(pulse=pulse):
+                session.evaluate("video.parentNode.append(original); original.focus()")
+                with patch.object(session.inputs, "_receipt", side_effect=lose_down), self.assertRaises(RouteInputReleaseError):
+                    if pulse:
+                        task = object.__new__(RunRouteTask)
+                        task._executor = SimpleNamespace(interaction=device)
+                        task._can_drive = lambda: True
+                        task.next_frame = lambda: None
+                        task._pulse(("w",), .6)
+                    else:
+                        with RouteKeys(device, lambda: True) as keys:
+                            keys.set("w")
+                self.assertTrue(session.evaluate("walking && document.activeElement === editor"))
+                self.assertIn("KeyW", device._releasing_keys)
+                session.evaluate("video.parentNode.append(original); original.focus()")
+                session._run(session.page.wait_for_function("!walking", polling=20, timeout=2000))
+                device.send_key_up("w")
+                self.assertNotIn("KeyW", device._releasing_keys)
+        self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyW').map(e=>[e.kind,e.target])"),
+                         [["keydown","SPAN"],["keyup","SPAN"]] * 2)
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_relay_closes_a_frame_over_its_limit(self):
+        with patch.object(browser, "RELAY", browser.RELAY.replace(str(frame_receiver.MAX_FRAME_BYTES), "80")):
+            session, _, _ = self.open_offline_game()
+            session._run(session.page.wait_for_function("!!__okWebRtcTap.latest", polling=20))
+            self.assertIsNone(session._webrtc.request(timeout=2))
+            session._run(session.page.wait_for_function("__okWebRtcTap.ended", polling=20, timeout=2000))
 
     def test_outer_timeout_cancels_submission_on_a_stalled_loop(self):
         session = browser.BrowserSession(".")

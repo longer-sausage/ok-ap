@@ -120,9 +120,13 @@ class CloudInteraction(BaseInteraction):
         limit = {} if expires is None else {"key_deadline": expires}
         if keep_held:
             limit["keepHeld"] = True
-        if not self._call("key", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk,
-                          modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **limit):
-            return False
+        try:
+            if not self._call("key", type="keyDown", key=name, code=code, windowsVirtualKeyCode=vk,
+                              modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **limit):
+                return False
+        except Exception:
+            self._releasing_keys.add(code)
+            raise
         self.keys = keys
         self._route_checks[code] = can_move
         if expires is None:
@@ -135,9 +139,9 @@ class CloudInteraction(BaseInteraction):
         name, code, vk = key_fields(key)
         with self.lock:
             self._suspended.pop(code, None)
-            if code in self.keys:
+            if code in self.keys or code in self._releasing_keys:
                 keys = self.keys.copy()
-                del keys[code]
+                keys.pop(code, None)
                 self._releasing_keys.add(code)
                 self._call("key", type="keyUp", key=name, code=code, windowsVirtualKeyCode=vk,
                            modifiers=self._modifiers(keys))
@@ -268,12 +272,15 @@ class CloudInteraction(BaseInteraction):
 
     def on_destroy(self):
         with self.lock:
-            if self.capture and self.capture.session.connected():
-                self._call("release")
-            self.keys.clear()
-            self.key_deadlines.clear()
-            self._route_checks.clear()
-            self._suspended.clear()
-            self._releasing_keys.clear()
-            self.buttons.clear()
-            self._releasing_buttons.clear()
+            try:
+                session = self.capture.session if self.capture else None
+                if session and session.connected() and not session.call("release"):
+                    raise RuntimeError("未能确认云游戏输入已全部释放")
+            finally:
+                self.keys.clear()
+                self.key_deadlines.clear()
+                self._route_checks.clear()
+                self._suspended.clear()
+                self._releasing_keys.clear()
+                self.buttons.clear()
+                self._releasing_buttons.clear()

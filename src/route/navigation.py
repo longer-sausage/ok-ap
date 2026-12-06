@@ -110,7 +110,11 @@ class RouteKeys:
                 if key not in wanted:
                     continue
                 if self.hold_route_key is not None:
-                    accepted = self.hold_route_key(key, self.until, can_move=self.can_move)
+                    try:
+                        accepted = self.hold_route_key(key, self.until, can_move=self.can_move)
+                    except Exception:
+                        self.held.add(key)  # A lost reply may follow an accepted press.
+                        raise
                 elif key not in self.held:
                     accepted = self.interaction.send_key_down(key, activate=False)
                 else:
@@ -502,7 +506,7 @@ class RouteNavigationMixin:
         # Release via the device even if cancellation makes the executor reject ordinary actions.
         self.next_frame()
         interaction = self.executor.interaction
-        press = press or interaction.send_key_down
+        key_down = press or interaction.send_key_down
         held = []
         lock = Lock()
 
@@ -516,7 +520,13 @@ class RouteNavigationMixin:
         timer.daemon = True
         try:
             for key in keys:
-                if press(key) is False:
+                try:
+                    accepted = key_down(key)
+                except Exception:
+                    if press is not None:
+                        held.append(key)  # The cloud backend may have lost its down receipt.
+                    raise
+                if accepted is False:
                     raise RouteNavigationError(self.tr("游戏窗口已失去焦点。"))
                 held.append(key)
             timer.start()
@@ -1119,7 +1129,8 @@ class RouteNavigationMixin:
                 ox, oz = sideways * dz / distance, -sideways * dx / distance
                 points[1:1] = [(here[0] + ox, here[1] + oz), (target[0] + ox, target[1] + oz)]
             bearing = math.degrees(math.atan2(points[1][0] - here[0], points[1][1] - here[1]))
-            self._face_departure(locator, direction=bearing)
+            if not self._face_departure(locator, direction=bearing):
+                raise RouteNavigationError(self.tr("请前往所选路段的起点，并确认小地图地形可见。"))
             try:
                 with RouteKeys(self.executor.interaction, self._can_drive) as keys:
                     self._follow_line(locator, [RoutePose(p, False) for p in points], keys)

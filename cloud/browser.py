@@ -16,11 +16,12 @@ import win32con
 import win32gui
 import win32process
 from ok.device.capture_methods.browser import FAKE_POINTER_LOCK_JS, FRAME_SOURCE_TIMEOUT, BrowserCaptureMethod
-from ok.device.capture_methods.browser_webrtc import TAP_JS, WebRtcFrameReceiver
+from ok.device.capture_methods.browser_webrtc import TAP_JS
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
 from cloud.browser_input import BrowserInput
+from cloud.frame_receiver import MAX_FRAME_BYTES, CloudFrameReceiver
 
 HERE = Path(__file__).resolve().parent
 PROFILE = HERE.parent / "cache/playwright"
@@ -28,7 +29,7 @@ ORIGIN = "https://azurpromilia.manjuu.com"
 LOBBY = ORIGIN + "/cloudgame"
 SIZE = (1920, 1080)
 GUARD = (HERE / "input_guard.js").read_text(encoding="utf-8")
-RELAY = (HERE / "frame_relay.html").read_text(encoding="utf-8")
+RELAY = (HERE / "frame_relay.html").read_text(encoding="utf-8").replace("MAX_FRAME_BYTES", str(MAX_FRAME_BYTES))
 
 # The pinned ok-script tap has no selector argument. Bind its input before its
 # reader or socket is constructed, retaining its binary format and frame reader.
@@ -115,9 +116,17 @@ class BrowserSession(BrowserCaptureMethod):
         self._screencasting = False
         self._close_lock = threading.Lock()
         self._closer = None
+        self._loop_ready = threading.Event()
         self._submission_lock = threading.RLock()
         self._pending = set()
         super().__init__({"capture": "webrtc", "resolution": SIZE}, threading.Event())
+
+    def _start_loop(self):
+        self.loop.call_soon(self._loop_ready.set)
+        try:
+            super()._start_loop()
+        finally:
+            self.loop.close()
 
     def _run(self, coro, timeout=12, *, closing=False):
         started = abandoned = False
@@ -169,6 +178,10 @@ class BrowserSession(BrowserCaptureMethod):
             return None
 
     def start_browser(self):
+        if self.exit_event.is_set():
+            raise ConnectionError("云游戏浏览器已关闭")
+        if not self._loop_ready.wait(timeout=5):
+            raise TimeoutError("云游戏浏览器事件循环未启动")
         self._run(self._start_browser_async(), timeout=45)
 
     async def _launch_browser_async(self):
@@ -215,7 +228,7 @@ class BrowserSession(BrowserCaptureMethod):
         cdp.on("Page.screencastFrame", acknowledge)
         self.page.on("framenavigated", stop_on_navigation)
         self.inputs = BrowserInput(self.page, cdp)
-        self._webrtc = WebRtcFrameReceiver()
+        self._webrtc = CloudFrameReceiver()
         # A private worker origin owns the binary socket. Playwright only
         # serves its document to the verified game page, in this tab.
         self._relay = f"https://{token_hex(16)}.invalid"
@@ -326,10 +339,14 @@ class BrowserSession(BrowserCaptureMethod):
             if self.loop.is_closed():
                 return
             with self._submission_lock:
-                self._closer = threading.current_thread()
                 self.exit_event.set()
                 for future in self._pending:
                     future.cancel()
+                if not self._loop_ready.is_set():
+                    # No browser could start yet. Let its owning thread stop and close the loop.
+                    self.loop.call_soon_threadsafe(self.loop.stop)
+                    return
+                self._closer = threading.current_thread()
             try:
                 if self.inputs and self.connected():
                     try:
@@ -339,5 +356,3 @@ class BrowserSession(BrowserCaptureMethod):
             finally:
                 super().close()
                 self._closer = None
-                if not self.loop.is_running():
-                    self.loop.close()

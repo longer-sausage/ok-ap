@@ -1864,6 +1864,15 @@ class TestHuntSequence(unittest.TestCase):
         self.assertEqual([p.xz for p in direct.args[1]], [(0., 0.), (0., 15.)])
         self.assertEqual([p.xz for p in detour.args[1]], [(0., 0.), (6., 0.), (6., 15.), (0., 15.)])
 
+    def test_ground_rejoin_stops_before_moving_if_the_detour_cannot_be_aligned(self):
+        task = Mock()
+        task._face_departure.side_effect = [True, False]
+        task._follow_line.side_effect = RouteNavigationError("obstacle")
+        with patch("src.route.navigation.RouteKeys"), self.assertRaises(RouteNavigationError):
+            BaseRouteTask._join_ground_path(task, Mock(position=(0., 0.)), (0., 15.))
+        self.assertEqual(task._face_departure.call_count, 2)
+        task._follow_line.assert_called_once()
+
     def test_cramped_takeoff_moves_aside_only_if_the_first_mount_fails(self):
         task = Mock()
         task.loop.side_effect = [[object()], [object()]]

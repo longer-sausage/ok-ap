@@ -5,6 +5,7 @@ import math
 from src.data.page import page_menu
 from src.image.route_navigation import minimap_heading
 from src.route.navigation import DIRECTIONS, RouteNavigationError, RoutePathBlocked, party_and_minimap_visible
+from src.route.store import RoutePose
 from src.tasks.onetime.run_route_task import RunRouteTask as NativeRunRouteTask
 
 
@@ -62,13 +63,17 @@ class RunRouteTask(NativeRunRouteTask):
         return super()._pulse(keys, seconds, press=press)
 
     def _follow_line(self, locator, poses, keys, flight=None, **options):
+        dismount = options.get("dismount_at") if flight else None
         while True:
             try:
                 return super()._follow_line(locator, poses, keys, flight, **options)
             except RoutePathBlocked as exc:
                 index = exc.next_index
+                # The native follower may have appended the measured landing fix.
+                if dismount is not None and index == len(poses) and poses[-1].xz != dismount:
+                    poses = [*poses, RoutePose(dismount, True)]
                 if (not index or index >= len(poses) or not self._can_drive()
-                        or not (options.get("align_departure") or options.get("stop_at_end"))
+                        or not (options.get("align_departure") or options.get("stop_at_end") or dismount is not None)
                         or (not flight and any(p.jump for p in poses[index-1:index+1]))):
                     raise
                 keys.set()
@@ -86,7 +91,9 @@ class RunRouteTask(NativeRunRouteTask):
                 self.logger.info(f"Recovered recorded waypoint {target.xz} on the cloud stream")
                 poses = poses[index:]
                 if len(poses) == 1:
-                    return False
+                    if dismount is None or math.dist(locator.position, dismount) <= 1.15:
+                        return False
+                    poses = [RoutePose(locator.position, True), RoutePose(dismount, True)]
                 options = {**options, "after_transition": False, "align_departure": True}
 
     def _nudge_to_fix(self, locator, pose, flight):

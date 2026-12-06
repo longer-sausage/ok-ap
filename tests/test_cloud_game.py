@@ -1,12 +1,13 @@
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from cloud.route import RunRouteTask
 from src.core.base_game_task import BaseGameTask
-from src.interaction.cloud_game import CloudInteraction, key_fields
+from src.interaction.cloud_game import CloudCapture, CloudInteraction, key_fields
 from src.route.navigation import RouteNavigationError, RouteNavigationMixin, RoutePathBlocked
 from src.route.store import RoutePose
 
@@ -229,6 +230,55 @@ class CloudTests(unittest.TestCase):
             self.assertFalse(RunRouteTask._nudge_to_fix(task, locator, target, True))
         task._pulse.assert_not_called()
 
+    def test_flight_recovery_keeps_the_measured_dismount(self):
+        task = object.__new__(RunRouteTask)
+        task.logger = Mock()
+        task._can_drive = lambda: True
+        task._nudge_to_fix = Mock(return_value=True)
+        poses = [RoutePose((0., 0.), True), RoutePose((5., 0.), True)]
+        landing = (8., 0.)
+        for dismount, position, index, resume in (
+            (None, (5., 0.), 1, False), (landing, (7.5, 0.), 1, False),
+            (landing, (5., 0.), 1, True), (landing, landing, 2, False),
+        ):
+            with self.subTest(dismount=dismount, position=position):
+                task._resting_position = Mock(return_value=position)
+                locator = SimpleNamespace(position=position)
+                blocked = RoutePathBlocked("blocked", next_index=index)
+                with patch.object(RouteNavigationMixin, "_follow_line", side_effect=[blocked, True]) as native:
+                    result = task._follow_line(locator, poses, Mock(), Mock(), stop_at_end=True, dismount_at=dismount)
+                self.assertEqual(result, resume)
+                self.assertEqual(native.call_count, 2 if resume else 1)
+                if resume:
+                    self.assertEqual([p.xz for p in native.call_args.args[1]], [position, landing])
+                if index == len(poses):
+                    self.assertEqual(task._nudge_to_fix.call_args.args[1].xz, landing)
+
+    def test_destroy_releases_the_original_session_after_window_rebinding(self):
+        for response in (True, False, ConnectionError("disconnected during release")):
+            with self.subTest(response=response):
+                session = Mock(hwnd=71)
+                window = SimpleNamespace(hwnd=71)
+                device = CloudInteraction(CloudCapture(window, threading.Event(), session), window)
+                device.send_key_down("w", max_hold=2)
+                device.mouse_down()
+                window.hwnd = 72
+                session.call.reset_mock()
+                with self.assertRaises(ConnectionError):
+                    device.move(100, 100)
+                session.call.assert_not_called()
+                if isinstance(response, Exception):
+                    session.call.side_effect = response
+                else:
+                    session.call.return_value = response
+                if response is True:
+                    device.on_destroy()
+                else:
+                    with self.assertRaises(ConnectionError if isinstance(response, Exception) else RuntimeError):
+                        device.on_destroy()
+                session.call.assert_called_once_with("release")
+                self.assertFalse(device.keys or device.buttons or device.key_deadlines or device._route_checks)
+
     def test_combat_click_keeps_the_view_after_turning(self):
         events = []
 
@@ -355,19 +405,19 @@ class CloudTests(unittest.TestCase):
                         resume.wait(2)
 
                 with patch("src.interaction.cloud_game.time.sleep", side_effect=pause):
-                    worker = threading.Thread(target=device.delta, args=(100, 0, 1, 0))
-                    worker.start()
+                    pool = ThreadPoolExecutor(1)
+                    turn = pool.submit(device.delta, 100, 0, 1, 0)
                     try:
                         self.assertTrue(paused.wait(1))
                         if explicit_stop:
                             device.send_key_up("w")
-                            self.assertTrue(worker.is_alive())
+                            self.assertFalse(turn.done())
                         else:
                             can_move.clear()
                     finally:
                         resume.set()
-                        worker.join(2)
-                self.assertFalse(worker.is_alive())
+                        pool.shutdown(wait=False)
+                        self.assertTrue(turn.result(timeout=2))
                 self.assertFalse(any(c.kwargs.get("code") == "KeyW" and c.kwargs["type"] == "keyDown"
                                      for c in session.call.call_args_list))
 
