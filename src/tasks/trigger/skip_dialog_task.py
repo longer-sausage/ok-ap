@@ -20,9 +20,15 @@ TUTORIAL_CLOSE_BUTTON = ButtonThresholds.for_button(
     min_backdrop_ratio=0.75,
 )
 
+# 任务物品提交界面：右侧物品栏的种类和数量不固定，只认右下角的「提交」按钮。
+# 按钮是深灰圆角底 + 白色文字，框取内缩后的区域，避开圆角露出的背景，
+# 否则边缘白底会被算进文字像素、把重心判据拉低。
+TASK_ITEM_SUBMIT_BOX = (0.7240, 0.8241, 0.9375, 0.8657)
+TASK_ITEM_SUBMIT_BUTTON = ButtonThresholds.for_dark_button(box_name="task_item_submit")
+
 
 class SkipDialogTask(BaseGameTask, TriggerTask):
-    """跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"""
+    """跳过剧情触发式任务：自动点击跳过对话框、确认按钮、教程引导和任务物品的提交按钮。"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -105,6 +111,20 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
             if not clicked:
                 break
 
+    def _try_item_submit(self, frame) -> bool:
+        button = self.find_button(
+            self.box_of_screen(*TASK_ITEM_SUBMIT_BOX),
+            frame=frame,
+            name="task_item_submit",
+            thresholds=TASK_ITEM_SUBMIT_BUTTON,
+        )
+        if not button:
+            return False
+        logger.info("检测到任务物品提交按钮，点击提交")
+        self.click(button)
+        self.sleep(0.5)
+        return True
+
     def run(self):
         frame = self.frame
         if self.find_one(FeatureList.skip_dialog, frame=frame) or self._is_open_skip_popup(frame):
@@ -115,4 +135,7 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         if self.find_one(FeatureList.tutorial_arrow_right) or self._find_tutorial_close():
             logger.info("检测到教程，开始处理")
             self.handle_tutorial()
+            return
+
+        if self._try_item_submit(frame):
             return
