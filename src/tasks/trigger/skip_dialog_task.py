@@ -1,3 +1,7 @@
+import time
+
+import cv2
+import numpy as np
 from ok import Logger, TriggerTask
 
 from src.core.base_game_task import BaseGameTask
@@ -20,15 +24,31 @@ TUTORIAL_CLOSE_BUTTON = ButtonThresholds.for_button(
     min_backdrop_ratio=0.75,
 )
 
+# 奇波进化动画：右上角有固定位置的「跳过」按钮。背景会随奇波属性变色（紫/红/蓝/绿等），
+# 按钮本体又是半透明图标，白色像素特征不稳定，因此按与颜色无关的场景特征判断：
+# 高饱和像素占比 + 色相集中度。普通游戏画面颜色分散、含大量低饱和区域，两条都达不到。
+EVOLVE_SKIP_BOX = (0.95, 0.01, 1.00, 0.08)
+EVOLVE_SAMPLE_STEP = 8
+EVOLVE_SAT_MIN = 90
+EVOLVE_VAL_MIN = 60
+EVOLVE_SAT_RATIO_MIN = 0.70
+EVOLVE_HUE_BINS = 36
+EVOLVE_HUE_PAIR_RATIO_MIN = 0.75
+EVOLVE_CLICK_COOLDOWN = 2.0
+# 叠叠乐等对局画面也能满足全屏颜色判据（实测高饱和 0.75 / 色相集中 0.77），
+# 所以还要确认右上角确实有白色的「跳过」图标（进化动画实测约 0.009）。
+EVOLVE_SKIP_WHITE_MIN = 0.003
+
 
 class SkipDialogTask(BaseGameTask, TriggerTask):
-    """跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"""
+    """跳过剧情触发式任务：自动点击跳过对话框、确认按钮、教程引导和奇波进化动画的跳过按钮。"""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "跳剧情"
         self.description = "跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"
         self.icon = Icons.Trigger
+        self._last_evolve_click = 0.0
 
     def _find_tutorial_close(self, frame=None):
         if frame is None:
@@ -105,6 +125,55 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
             if not clicked:
                 break
 
+    @staticmethod
+    def _is_evolve_scene(frame) -> bool:
+        """颜色无关的进化动画判断：高饱和 + 色相集中。"""
+        sample = frame[::EVOLVE_SAMPLE_STEP, ::EVOLVE_SAMPLE_STEP, :3]
+        if sample.size == 0:
+            return False
+        hsv = cv2.cvtColor(sample, cv2.COLOR_BGR2HSV)
+        sat = hsv[:, :, 1].astype(np.int32)
+        val = hsv[:, :, 2].astype(np.int32)
+        mask = (sat > EVOLVE_SAT_MIN) & (val > EVOLVE_VAL_MIN)
+        total = mask.size
+        if total == 0:
+            return False
+        selected = int(mask.sum())
+        if selected / total < EVOLVE_SAT_RATIO_MIN:
+            return False
+        hues = hsv[:, :, 0][mask].astype(np.int32)
+        # OpenCV 色相范围 0..179，按桶统计；相邻两桶之和更抗桶边界抖动
+        bins = np.bincount((hues * EVOLVE_HUE_BINS) // 180, minlength=EVOLVE_HUE_BINS)
+        pair = bins + np.roll(bins, -1)
+        return float(pair.max()) / float(selected) >= EVOLVE_HUE_PAIR_RATIO_MIN
+
+    @staticmethod
+    def _has_evolve_skip_icon(frame) -> bool:
+        """右上角「跳过」图标的白色校验：按钮是白色圆环箭头，普通画面该区域通常没有白色。"""
+        height, width = frame.shape[:2]
+        x1, y1 = int(EVOLVE_SKIP_BOX[0] * width), int(EVOLVE_SKIP_BOX[1] * height)
+        x2, y2 = int(EVOLVE_SKIP_BOX[2] * width), int(EVOLVE_SKIP_BOX[3] * height)
+        crop = frame[y1:y2, x1:x2, :3]
+        if crop.size == 0:
+            return False
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        white = (hsv[:, :, 2] >= 200) & (hsv[:, :, 1] <= 60)
+        return float(white.mean()) >= EVOLVE_SKIP_WHITE_MIN
+
+    def _try_evolve_skip(self, frame) -> bool:
+        now = time.monotonic()
+        if now - self._last_evolve_click < EVOLVE_CLICK_COOLDOWN:
+            return False
+        if not self._is_evolve_scene(frame):
+            return False
+        if not self._has_evolve_skip_icon(frame):
+            return False
+        logger.info("检测到进化动画，点击跳过按钮")
+        # click 的第一个参数只接受 int / Box / List[Box]，传元组会抛 TypeError
+        self.click(self.box_of_screen(*EVOLVE_SKIP_BOX))
+        self._last_evolve_click = now
+        return True
+
     def run(self):
         frame = self.frame
         if self.find_one(FeatureList.skip_dialog, frame=frame) or self._is_open_skip_popup(frame):
@@ -115,4 +184,7 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         if self.find_one(FeatureList.tutorial_arrow_right) or self._find_tutorial_close():
             logger.info("检测到教程，开始处理")
             self.handle_tutorial()
+            return
+
+        if self._try_evolve_skip(frame):
             return
