@@ -118,5 +118,6 @@ config = {
         ["src.tasks.trigger.auto_sprint_task", "AutoSprintTask"],
         ["src.tasks.trigger.auto_pickup_task", "AutoPickupTask"],
         ["src.tasks.trigger.auto_minigame_task", "AutoMinigameTask"],
+        ["src.tasks.trigger.travel_confirm_task", "TravelConfirmTask"],
     ],
 }
