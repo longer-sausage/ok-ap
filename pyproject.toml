@@ -51,7 +51,17 @@ ignore = [
     "RUF002",
     "PT",
     "PLR2004",
+    # 框架约定的类级配置 dict/set（default_config、blacklist、sub_task_default_config 等），只读不改
+    "RUF012",
+    # 调度器/角色基类的可选钩子：子类按需覆写，基类留空
+    "B027",
+    # FeatureList 是模板枚举，ok-script 按 str 枚举处理；改 StrEnum 会影响框架的取值路径
+    "UP042",
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# subTest 循环里定义并立即调用的闭包，捕获当轮变量是有意的
+"tests/**" = ["B023"]
 
 [tool.ruff.format]
 quote-style = "double"
