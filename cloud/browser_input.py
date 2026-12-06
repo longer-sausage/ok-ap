@@ -5,6 +5,10 @@ import time
 from contextlib import suppress
 from dataclasses import dataclass
 
+from playwright.async_api import Error as PlaywrightError
+
+RELEASE_RETRY = 0.15
+
 
 @dataclass
 class Press:
@@ -36,16 +40,30 @@ class BrowserInput:
     def _schedule(self, control, press, when):
         if press.timer:
             press.timer.cancel()
-        if self.closed or when is None:
+        watch_drag = when is None and control.startswith("mouse:")
+        if self.closed or (when is None and not watch_drag):
             return
 
         async def when_due():
-            if self.held.get(control) is press and press.timer is timer:
-                with suppress(Exception):  # A refused or ambiguous up gets a new retry.
-                    await self._release(control, press)
+            if self.closed or self.held.get(control) is not press or press.timer is not timer:
+                return
+            if watch_drag and not press.releasing:
+                try:
+                    current = await self.page.evaluate("args => window.__okApMouseCurrent?.(...args)",
+                                                       [control, press.document, press.owner])
+                except PlaywrightError:
+                    current = False
+                if self.closed or self.held.get(control) is not press or press.timer is not timer:
+                    return
+                if current and not press.releasing:
+                    self._schedule(control, press, None)
+                    return
+            with suppress(Exception):  # A refused or ambiguous up gets a new retry.
+                await self._release(control, press)
 
         loop = asyncio.get_running_loop()
-        timer = press.timer = loop.call_later(max(0.0, when - time.monotonic()), lambda: loop.create_task(when_due()))
+        delay = RELEASE_RETRY if watch_drag else max(0.0, when - time.monotonic())
+        timer = press.timer = loop.call_later(delay, lambda: loop.create_task(when_due()))
 
     async def _receipt(self, action, control, token):
         return await self.page.evaluate("args => window.__okApReceived?.(...args)", [action, control, token])
@@ -84,7 +102,7 @@ class BrowserInput:
         finally:
             press.release_task = None
             if self.held.get(control) is press:
-                self._schedule(control, press, time.monotonic() + 0.15)
+                self._schedule(control, press, time.monotonic() + RELEASE_RETRY)
 
     async def send(self, op, fields, deadline):
         key = op == "key"
@@ -105,33 +123,42 @@ class BrowserInput:
         async with self.lock:
             while not self.closed:
                 until_ms = None if deadline is None else (time.time() + (deadline - time.monotonic())) * 1000
+                owned = set(self.held)
                 grant = await self.page.evaluate("args => window.__okApArm?.(...args)", [action, control, *point, until_ms])
                 if not grant or self.closed:
                     return False
-                stamp, token = grant["stamp"], grant["token"]
+                stamp = grant["stamp"]
                 for old, press in list(self.held.items()):
                     if press.document != grant["documentStamp"]:
                         self._forget(old, press)
-                previous = self.held.get(control)
                 now = time.monotonic()
                 if deadline is not None and deadline <= now:
                     return None
-                if previous and (
-                    previous.releasing
-                    or previous.stamp != stamp
-                    or grant.get("held") != previous.owner
-                    or (previous.expires is not None and previous.expires <= now)
-                ):
-                    if not await self._release(control, previous):
-                        return False
+                pending = grant.get("pending")
+                if pending and pending not in self.held:
+                    if pending in owned:  # The independent release finished while we read the grant.
+                        continue
+                    raise RuntimeError(f"云游戏尚未确认松开 {pending}")
+                unsettled = [(name, p) for name, p in self.held.items() if p.releasing or name == pending
+                             or (p.expires is not None and p.expires <= now)
+                             or (name == control and (p.stamp != stamp or grant.get("held") != p.owner))]
+                if unsettled:
+                    await asyncio.gather(*(self._release(name, p) for name, p in unsettled))
+                    remaining = [name for name, p in unsettled if self.held.get(name) is p]
+                    if remaining:
+                        raise RuntimeError("云游戏尚未确认松开 " + ", ".join(remaining))
                     continue
+                previous = self.held.get(control)
                 if previous and keep:
                     previous.expires = deadline
                     self._schedule(control, previous, deadline)
                     return True
+                token = grant["token"]
                 fields.update(timestamp=token, modifiers=grant["modifiers"])
                 if not key:
                     fields.update(x=grant["x"], y=grant["y"], buttons=grant["buttons"])
+                    if action == "move" and "button" in fields and "mouse:" + fields["button"] not in self.held:
+                        del fields["button"]
                 method = "Input.dispatchKeyEvent" if key else "Input.dispatchMouseEvent"
                 if action != "down":
                     await self.cdp.send(method, fields)
@@ -180,11 +207,19 @@ class BrowserInput:
 
     async def release_all(self, *, closing=False):
         self.closed |= closing
-        results = await asyncio.gather(
-            *(self._release(k, p) for k, p in list(self.held.items())), return_exceptions=True
-        )
-        if not closing:
-            for result in results:
-                if isinstance(result, Exception):
-                    raise result
-        return not self.held
+        if closing:
+            for press in self.held.values():
+                if press.timer:
+                    press.timer.cancel()
+        retry_until = time.monotonic() + 2.25  # Leave time for one more bounded dispatch before teardown.
+        while True:
+            results = await asyncio.gather(
+                *(self._release(k, p) for k, p in list(self.held.items())), return_exceptions=True
+            )
+            if not closing:
+                for result in results:
+                    if isinstance(result, Exception):
+                        raise result
+            if not self.held or not closing or time.monotonic() + RELEASE_RETRY >= retry_until:
+                return not self.held
+            await asyncio.sleep(RELEASE_RETRY)

@@ -551,6 +551,77 @@ class BrowserTests(unittest.TestCase):
                          ["keydown","keyup","keydown","keyup"])
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_retired_drag_releases_on_the_replacement_surface_without_another_input(self):
+        session, _, device = self.open_offline_game()
+        session.evaluate("""() => {
+          window.dragging = false; window.releases = []; window.clicks = 0;
+          const host = video.parentNode;
+          host.addEventListener('mousedown', () => { dragging = true; });
+          host.addEventListener('mouseup', e => { dragging = false; releases.push([e.target.tagName,e.isTrusted]); });
+          window.addEventListener('click', () => clicks++);
+        }""")
+        device.mouse_down(300, 400)
+        device.move(1200, 650)
+        self.assertTrue(session.evaluate("dragging"))
+        session.evaluate("""() => {
+          canvas.id = video.id; canvas.style.width = '100%'; video.replaceWith(canvas);
+          window.cover = document.createElement('div'); cover.style = 'position:fixed;inset:0';
+          document.body.append(cover);
+        }""")
+        with self.assertRaises(RuntimeError):
+            device.mouse_up()
+        self.assertTrue(session.evaluate("dragging && !events.some(e => e.kind === 'mouseup')"))
+        session.evaluate("""() => {
+          window.intercepted = 0;
+          window.intercept = e => { if (e.target === canvas) { intercepted++; e.stopPropagation(); } };
+          document.addEventListener('mouseup', intercept, true); cover.remove();
+        }""")
+        session._run(session.page.wait_for_function("intercepted > 0", polling=20, timeout=2000))
+        self.assertTrue(session.evaluate("dragging"))
+        self.assertIn("mouse:left", session.inputs.held)
+        session.evaluate("document.removeEventListener('mouseup', intercept, true)")
+        session._run(session.page.wait_for_function("!dragging", polling=20, timeout=2000))
+        self.assertEqual(session.evaluate("releases"), [["CANVAS", True]])
+        self.assertEqual(session.evaluate("clicks"), 0)
+        device.mouse_up()  # Reconcile the explicit caller without sending a duplicate.
+        self.assertEqual(len(session.evaluate("releases")), 1)
+
+        device.mouse_down(400, 400)
+        session.evaluate("""async () => {
+          const host = canvas.parentNode.cloneNode(false);
+          canvas.parentNode.replaceWith(host); host.append(video);
+          host.addEventListener('mouseup', e => releases.push([e.target.tagName,e.isTrusted]));
+          await video.play();
+        }""")
+        session._run(session.page.wait_for_function("releases.length === 2", polling=20, timeout=2000))
+        self.assertEqual(session.evaluate("releases[1]"), ["VIDEO", True])
+        device.mouse_up()
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_key_up_can_reach_a_verified_game_target_after_the_original_is_removed(self):
+        session, _, device = self.open_offline_game()
+        session.evaluate("""() => {
+          window.original = document.createElement('span'); original.tabIndex = 0;
+          video.parentNode.append(original); original.focus();
+        }""")
+        device.send_key_down("w")
+        session.evaluate("original.remove(); video.tabIndex = 0; video.focus()")
+        device.send_key_up("w")
+        self.assertFalse(session.evaluate("walking"))
+        self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyW').map(e=>[e.kind,e.target,e.trusted])"),
+                         [["keydown", "SPAN", True], ["keyup", "VIDEO", True]])
+
+        session.evaluate("video.parentNode.append(original); original.focus()")
+        device.send_key_down("w")
+        session.evaluate("original.remove(); window.editor = document.body.appendChild(document.createElement('input')); editor.focus()")
+        with self.assertRaises(RuntimeError):
+            device.send_key_up("w")
+        session._run(session.page.wait_for_function("!walking && document.activeElement === editor", polling=20, timeout=2000))
+        self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyW').slice(-2).map(e=>[e.kind,e.target,e.trusted])"),
+                         [["keydown", "SPAN", True], ["keyup", "VIDEO", True]])
+        device.send_key_up("w")
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_route_reports_a_lost_down_that_has_no_safe_release_target(self):
         session, _, device = self.open_offline_game()
         session.evaluate("""() => { window.original = document.createElement('span'); original.tabIndex = 0;
@@ -580,12 +651,98 @@ class BrowserTests(unittest.TestCase):
                             keys.set("w")
                 self.assertTrue(session.evaluate("walking && document.activeElement === editor"))
                 self.assertIn("KeyW", device._releasing_keys)
+                # A fresh route must also wait if the page can accept new input but
+                # the previous up has not reached a game target.
+                dispatch = session.inputs.cdp.send
+
+                async def refuse_old_up(method, fields, dispatch=dispatch):
+                    if fields.get("type") == "keyUp" and fields["code"] == "KeyW":
+                        return {}
+                    return await dispatch(method, fields)
+
+                with patch.object(session.inputs.cdp, "send", side_effect=refuse_old_up):
+                    session.evaluate("editor.blur()")
+                    next_device = CloudInteraction(device.capture, device.hwnd_window)
+                    with self.assertRaisesRegex(RuntimeError, "key:KeyW"), RouteKeys(next_device, lambda: True) as next_route:
+                        next_route.set("d")
+                    self.assertFalse(session.evaluate("events.some(e=>e.code==='KeyD' && e.kind==='keydown')"))
                 session.evaluate("video.parentNode.append(original); original.focus()")
                 session._run(session.page.wait_for_function("!walking", polling=20, timeout=2000))
                 device.send_key_up("w")
                 self.assertNotIn("KeyW", device._releasing_keys)
         self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyW').map(e=>[e.kind,e.target])"),
                          [["keydown","SPAN"],["keyup","SPAN"]] * 2)
+        device.send_key("d", down_time=0)
+        self.assertEqual(session.evaluate("events.filter(e=>e.code==='KeyD').map(e=>e.kind)"), ["keydown", "keyup"])
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_lost_mouse_down_can_be_released_through_the_normal_device(self):
+        session, _, device = self.open_offline_game()
+        session.evaluate("""() => {
+          window.overlay = document.createElement('div');
+          overlay.style = 'position:absolute;inset:0';
+          window.attach = () => video.parentNode.append(overlay);
+        }""")
+        receipt = session.inputs._receipt
+
+        async def unread(action, control, token):
+            result = await receipt(action, control, token)
+            if action == "down":
+                self.assertIs(result, True)
+                await session.page.evaluate("overlay.remove()")
+                raise RuntimeError("lost mouse down")
+            return result
+
+        for action in ("press", "click", "swipe"):
+            with self.subTest(action=action):
+                session.evaluate("attach(); events.length = 0")
+                with (patch.object(session.inputs, "_receipt", side_effect=unread),
+                      patch.object(session, "call", wraps=session.call) as call, self.assertRaises(RuntimeError)):
+                    if action == "press":
+                        device.mouse_down(300, 400)
+                    elif action == "click":
+                        device.click(300, 400, down_time=0)
+                    else:
+                        device.swipe(300, 400, 900, 700, 50)
+                self.assertEqual(any(c.kwargs.get("type") == "mouseReleased" for c in call.call_args_list), action != "press")
+                with self.assertRaises(RuntimeError):
+                    device.mouse_up()
+                self.assertEqual(session.evaluate("events.map(e=>e.kind)"), ["mousedown"])
+                session.evaluate("attach()")
+                device.mouse_up()
+                self.assertEqual(session.evaluate("events.map(e=>[e.kind,e.target,e.trusted])"),
+                                 [["mousedown", "DIV", True], ["mouseup", "DIV", True]])
+                self.assertFalse(device._releasing_buttons or device.buttons)
+
+    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    def test_close_retries_before_disposal_and_reports_a_refused_release(self):
+        session, _, device = self.open_offline_game()
+        device.send_key_down("w")
+        session.evaluate("document.body.appendChild(document.createElement('input')).focus()")
+        receipts = []
+        receipt = session.inputs._receipt
+
+        async def observed(action, control, token):
+            ack = await receipt(action, control, token)
+            if action == "up" and ack:
+                receipts.append(await session.page.evaluate("!walking && events.at(-1).target==='BODY'"))
+            return ack
+
+        with patch.object(session.inputs, "_receipt", side_effect=observed):
+            self.assertTrue(session.close())
+        self.assertEqual(receipts, [True])
+        self.assertTrue(session.loop.is_closed())
+
+        session, _, device = self.open_offline_game()
+        session.evaluate("""() => { window.child = document.createElement('div');
+          child.style = 'position:absolute;inset:0'; video.parentNode.append(child); }""")
+        device.mouse_down(300, 400)
+        session.evaluate("child.remove()")
+        with self.assertLogs("cloud.browser", level="WARNING") as messages:
+            self.assertFalse(session.close())
+        self.assertIn("mouse:left", " ".join(messages.output))
+        self.assertTrue(session.loop.is_closed())
+        self.assertFalse(session.close())
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_relay_closes_a_frame_over_its_limit(self):

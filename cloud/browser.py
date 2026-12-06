@@ -115,6 +115,7 @@ class BrowserSession(BrowserCaptureMethod):
         self.inputs = None
         self._screencasting = False
         self._close_lock = threading.Lock()
+        self._close_released = True
         self._closer = None
         self._loop_ready = threading.Event()
         self._submission_lock = threading.RLock()
@@ -337,7 +338,7 @@ class BrowserSession(BrowserCaptureMethod):
     def close(self):
         with self._close_lock:
             if self.loop.is_closed():
-                return
+                return self._close_released
             with self._submission_lock:
                 self.exit_event.set()
                 for future in self._pending:
@@ -345,14 +346,21 @@ class BrowserSession(BrowserCaptureMethod):
                 if not self._loop_ready.is_set():
                     # No browser could start yet. Let its owning thread stop and close the loop.
                     self.loop.call_soon_threadsafe(self.loop.stop)
-                    return
+                    return self._close_released
                 self._closer = threading.current_thread()
             try:
-                if self.inputs and self.connected():
+                if self.inputs:
+                    error = None
                     try:
-                        self._run(self.inputs.release_all(closing=True), timeout=2, closing=True)
-                    except (TimeoutError, PlaywrightError) as exc:
-                        logging.getLogger(__name__).warning("Closing the cloud browser after input cleanup failed: %s", exc)
+                        self._close_released = (self._run(self.inputs.release_all(closing=True), timeout=4.5, closing=True)
+                                                if self.connected() else not self.inputs.held)
+                    except Exception as exc:
+                        self._close_released = False
+                        error = exc
+                    if not self._close_released:
+                        logging.getLogger(__name__).error("云游戏窗口关闭时未能确认全部输入已释放 %s",
+                                                         ", ".join(sorted(self.inputs.held)), exc_info=error)
             finally:
                 super().close()
                 self._closer = None
+            return self._close_released

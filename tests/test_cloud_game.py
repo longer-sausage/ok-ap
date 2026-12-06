@@ -336,6 +336,23 @@ class CloudTests(unittest.TestCase):
             ("mouseMoved", "right", 2), ("mouseReleased", "left", 2), ("mousePressed", "left", 3),
         ])
 
+    def test_pending_key_blocks_a_different_key_after_reconnecting(self):
+        session, connected = Mock(), Mock(return_value=True)
+        device = CloudInteraction(SimpleNamespace(session=session, connected=connected), None)
+        device.send_key_down("w")
+        connected.return_value = False
+        with self.assertRaises(ConnectionError):
+            device.send_key_up("w")
+        connected.return_value = True
+        session.call.reset_mock()
+        session.call.return_value = False
+        with self.assertRaisesRegex(RuntimeError, "KeyW"):
+            device.send_key_down("d")
+        session.call.return_value = True
+        device.send_key_down("d")
+        self.assertEqual([(c.kwargs["code"], c.kwargs["type"]) for c in session.call.call_args_list],
+                         [("KeyW", "keyUp"), ("KeyW", "keyUp"), ("KeyD", "keyDown")])
+
     def test_camera_wrap_does_not_rearm_movement_pending_release(self):
         session = Mock()
         capture = SimpleNamespace(session=session, connected=lambda: True)

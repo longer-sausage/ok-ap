@@ -73,7 +73,7 @@ class CloudInteraction(BaseInteraction):
         self.key_deadlines = {}
         self._route_checks = {}
         self._suspended = {}
-        self._releasing_keys = set()
+        self._releasing_keys = {}
         self.buttons = set()
         self._releasing_buttons = set()
         self.position = (960, 540)
@@ -89,6 +89,8 @@ class CloudInteraction(BaseInteraction):
         if delivered is None and "key_deadline" in args:
             return False
         if not delivered:
+            if args.get("type") in ("keyUp", "mouseReleased"):
+                raise RuntimeError("云游戏未确认松开 " + (args.get("code") or args["button"]))
             raise RuntimeError("云串流未就绪或点击位置被官网控件遮挡")
         return True
 
@@ -109,11 +111,16 @@ class CloudInteraction(BaseInteraction):
         with self.lock:
             return self._press_key(key, until, keep_held=True, can_move=can_move)
 
+    def _release_pending(self):
+        for key in list(self._releasing_keys.values()):
+            self.send_key_up(key)
+        for button in self._releasing_buttons.copy():
+            self.mouse_up(key=button)
+
     def _press_key(self, key, expires, *, keep_held=False, can_move=None):
         name, code, vk = key_fields(key)
         self._suspended.pop(code, None)
-        if code in self._releasing_keys:
-            self.send_key_up(key)  # Confirm the previous release before a fresh press.
+        self._release_pending()
         if can_move is not None and not can_move():
             return False
         keys = {**self.keys, code: name}
@@ -125,7 +132,7 @@ class CloudInteraction(BaseInteraction):
                               modifiers=self._modifiers(keys), autoRepeat=code in self.keys, **limit):
                 return False
         except Exception:
-            self._releasing_keys.add(code)
+            self._releasing_keys[code] = key
             raise
         self.keys = keys
         self._route_checks[code] = can_move
@@ -142,13 +149,13 @@ class CloudInteraction(BaseInteraction):
             if code in self.keys or code in self._releasing_keys:
                 keys = self.keys.copy()
                 keys.pop(code, None)
-                self._releasing_keys.add(code)
+                self._releasing_keys[code] = key
                 self._call("key", type="keyUp", key=name, code=code, windowsVirtualKeyCode=vk,
                            modifiers=self._modifiers(keys))
                 self.keys = keys
                 self.key_deadlines.pop(code, None)
                 self._route_checks.pop(code, None)
-                self._releasing_keys.remove(code)
+                del self._releasing_keys[code]
 
     def send_key(self, key, down_time=0.02):
         with self.lock:
@@ -182,25 +189,28 @@ class CloudInteraction(BaseInteraction):
 
     def mouse_down(self, x=-1, y=-1, name=None, key="left"):
         with self.lock:
-            if key in self._releasing_buttons:
-                self.mouse_up(key=key)
+            self._release_pending()
             # Combat clicks without coordinates act along the current view. Moving
             # to the center first would undo the preceding target-search camera turn.
             if x >= 0 and y >= 0 and (x, y) != self.position:
                 self.move(x, y)
-            self._mouse("mousePressed", *self.position, key, clickCount=1)
+            try:
+                self._mouse("mousePressed", *self.position, key, clickCount=1)
+            except Exception:
+                self._releasing_buttons.add(key)
+                raise
 
     def mouse_up(self, name=None, key="left"):
         with self.lock:
-            if key in self.buttons:
+            if key in self.buttons or key in self._releasing_buttons:
                 self._releasing_buttons.add(key)
                 self._mouse("mouseReleased", *self.position, key, clickCount=1)
                 self._releasing_buttons.remove(key)
 
     def click(self, x=-1, y=-1, move_back=False, name=None, down_time=0.02, move=True, key="left"):
         with self.lock:
-            self.mouse_down(x, y, key=key)
             try:
+                self.mouse_down(x, y, key=key)
                 time.sleep(down_time)
             finally:
                 self.mouse_up(key=key)
@@ -222,8 +232,8 @@ class CloudInteraction(BaseInteraction):
 
     def swipe(self, x1, y1, x2, y2, duration, settle_time=0):
         with self.lock:
-            self.mouse_down(x1, y1)
             try:
+                self.mouse_down(x1, y1)
                 self.drag_to((x1, y1), (x2, y2), duration / 1000)
                 time.sleep(settle_time)
             finally:

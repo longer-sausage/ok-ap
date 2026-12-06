@@ -68,9 +68,12 @@
     g.host.querySelector('video#WelinkGameVideo,canvas#WelinkGameVideo') === g.el;
   const safeFocus = g => !editable(document.activeElement) && (document.activeElement === g.focus ||
     keyTarget(g.host, document.activeElement) || document.activeElement === g.target);
-  const keyReleaseTarget = (g, el) => g.target.isConnected && keyTarget(g.host,g.target) &&
-    (g.target === document.body || g.target === document.documentElement || document.getElementById('gameVideo') === g.host) &&
-    keyTarget(g.host,el) && (el === g.target || sameSurface(g));
+  function keyReleaseTarget(g, el, s) {
+    if (!g.target.isConnected) return !!s && keyTarget(s.host,el);
+    return keyTarget(g.host,g.target) &&
+      (g.target === document.body || g.target === document.documentElement || document.getElementById('gameVideo') === g.host) &&
+      keyTarget(g.host,el) && (el === g.target || sameSurface(g));
+  }
   function restoreFocus(loan) {
     if (focusLoan !== loan) return;
     focusLoan = null;
@@ -84,25 +87,27 @@
       doc = el.contentDocument;
     }
   }
-  function focusForRelease(g) {
+  function focusForRelease(g, target, s) {
     const previous = document.activeElement;
-    if (focusLoan || !previous || !keyReleaseTarget(g,g.target)) return null;
+    if (focusLoan || !previous || !target || !keyReleaseTarget(g,target,s)) return null;
     const focusPath = [previous];
     for (let el = previous; el.tagName === 'IFRAME' && el.contentDocument?.activeElement;) {
       el = el.contentDocument.activeElement;
       focusPath.push(el);
     }
-    const loan = focusLoan = {focusPath,target:g.target};
-    // Only the original key target may borrow focus for a trusted CDP keyup.
+    const loan = focusLoan = {focusPath,target};
+    // Borrow focus only for a trusted CDP keyup on the authorized game target.
     // Never leave focus borrowed if dispatch stalls or the target changes.
     loan.timer = setTimeout(() => restoreFocus(loan), 300);
-    if (g.target === document.body) previous.blur();
-    else g.target.focus({preventScroll:true});
-    if (document.activeElement === g.target) return loan;
+    if (target === document.body) previous.blur();
+    else target.focus({preventScroll:true});
+    if (document.activeElement === target) return loan;
     restoreFocus(loan);
     return null;
   }
   const dragTarget = (g, hit) => !!hit && g.host.contains(hit) && g.target.contains(hit) && !editable(hit);
+  const liveDrag = g => g.stamp === stamp && sameSurface(g) && g.target.isConnected && g.host.contains(g.target);
+  const blocksInput = g => g.releasing || (g.id.startsWith('mouse:') && !liveDrag(g));
   const project = (r, px, py) => [r.x+r.width*px/1920, r.y+r.height*py/1080];
   const atPoint = (r, g, e) => {
     if (!r) return false;
@@ -128,7 +133,7 @@
   };
   function arm(action, id, grant, x, y) {
     const token = ++sequence;
-    const g = {...grant, token, action, id, result:null, notify:null};
+    const g = {...grant, stamp, token, action, id, result:null, notify:null};
     grants.set(slot(action,id), g);
     const add = action === 'down' ? id : null, remove = action === 'up' ? id : null;
     return {x,y,stamp,documentStamp,token,held:pressed.get(id)?.token,
@@ -137,38 +142,55 @@
   Object.defineProperty(window, '__okApArm', {value:(action, id, px, py, until) => {
     const s = currentSurface();
     if (!s || focusLoan) return null;
+    const pending = [...pressed.values()].find(blocksInput);
+    if (pending) return {stamp,documentStamp,pending:pending.id};
     const key = id.startsWith('key:'), focus = document.activeElement;
     const [x,y] = project(s,px,py);
     const target = key ? focus : document.elementFromPoint(x,y);
     if (!target || editable(target) || !(key ? keyTarget(s.host,target) : s.host.contains(target))) return null;
     if (action === 'move' && [...pressed.values()].some(g =>
-        g.id.startsWith('mouse:') && (!sameSurface(g) || !safeFocus(g) || !dragTarget(g,target)))) return null;
+        g.id.startsWith('mouse:') && (!safeFocus(g) || !dragTarget(g,target)))) return null;
     return arm(action,id,{el:s.el,host:s.host,focus,target,path:location.pathname,px,py,until},x,y);
   }});
-  Object.defineProperty(window, '__okApReleaseState', {value:(id, doc, owner, px, py, redirect) => {
+  Object.defineProperty(window, '__okApMouseCurrent', {value:(id, doc, owner) => {
     currentSurface();
+    const g = pressed.get(id) ?? grants.get(slot('down',id));
+    return doc === documentStamp && g?.token === owner && liveDrag(g);
+  }});
+  Object.defineProperty(window, '__okApReleaseState', {value:(id, doc, owner, px, py, redirect) => {
+    const s = currentSurface();
     if (doc !== documentStamp) return 'replaced';
     const pending = grants.get(slot('down',id));
     const g = pressed.get(id);
     if (pending?.id === id && pending.action === 'down' && (pending.token === owner || g?.token === owner))
       grants.delete(slot('down',id));
     if (!g || g.token !== owner) return 'unpressed';
-    if (location.pathname !== g.path || !g.target.isConnected || editable(g.target)) return null;
+    g.releasing = true;
+    if (location.pathname !== g.path) return null;
     if (id.startsWith('key:')) {
       let loan;
-      if (!keyReleaseTarget(g,document.activeElement)) {
-        if (!redirect || !(loan = focusForRelease(g))) return null;
+      const fallback = !g.target.isConnected;
+      if (!keyReleaseTarget(g,document.activeElement,s)) {
+        const target = fallback ? [s?.el,s?.host].find(el => el && (el.tabIndex >= 0 || el.hasAttribute('tabindex'))) : g.target;
+        if (!redirect || !(loan = focusForRelease(g,target,s))) return null;
       }
-      return arm('up',id,{...g,owner,loan},0,0);
+      return arm('up',id,{...g,owner,loan,keyTarget:document.activeElement,fallbackSurface:fallback ? s.el : null},0,0);
     }
-    if (!sameSurface(g) || !safeFocus(g) || !g.host.contains(g.target)) return null;
-    const r = rectangle(g.el);
-    if (!r) return null;
+    const replacement = g.stamp !== stamp || !sameSurface(g);
+    if (replacement && !s) return null;
+    const release = replacement ? {...g,el:s.el,host:s.host,target:s.el,releaseOnly:true} : g;
+    if (!release.target.isConnected || !release.host.contains(release.target) || !safeFocus(release)) return null;
+    const r = rectangle(release.el);
+    if (!r || editable(release.target)) return null;
     // The last confirmed point may have been covered since the move. The
     // original down point is also safe if it still hits the original target.
-    for (const [lx,ly] of [[px,py],[g.px,g.py]]) {
+    const points = [[px,py],[g.px,g.py]];
+    if (replacement) points.push([960,540]);
+    for (const [lx,ly] of points) {
       const [x,y] = project(r,lx,ly);
-      if (dragTarget(g,document.elementFromPoint(x,y))) return arm('up',id,{...g,owner,px:lx,py:ly},x,y);
+      const hit = document.elementFromPoint(x,y);
+      if (dragTarget(release,hit) && (!replacement || hit === release.el))
+        return arm('up',id,{...release,owner,px:lx,py:ly},x,y);
     }
     return null;
   }});
@@ -185,6 +207,18 @@
     return g.result;
   }});
   const primary = {down:['keydown','mousedown'],up:['keyup','mouseup'],move:['mousemove'],wheel:['wheel']};
+  function confirmAtTarget(g, event) {
+    // A capture listener between the window and the game can still stop this release.
+    const target = event.target;
+    const received = e => {
+      if (e !== event || pressed.get(g.id)?.token !== g.owner) return;
+      pressed.delete(g.id);
+      g.result = true;
+      g.notify?.();
+    };
+    target.addEventListener(event.type,received,true);
+    setTimeout(() => target.removeEventListener(event.type,received,true), 0);
+  }
   function guard(e) {
     if (!e.isTrusted || e.timeStamp < performance.now()+3600000) return;
     const eventTime = performance.timeOrigin+e.timeStamp;
@@ -195,13 +229,14 @@
     if (g) {
       if (g.action === 'up') {
         allowed = location.pathname === g.path && (key ?
-          g.id === 'key:'+e.code && keyReleaseTarget(g,e.target) && e.target === document.activeElement &&
-          (!g.loan || (g.loan === focusLoan && e.target === g.target)) :
+          g.id === 'key:'+e.code && keyReleaseTarget(g,e.target,s) && e.target === g.keyTarget && e.target === document.activeElement &&
+          (!g.fallbackSurface || (s?.el === g.fallbackSurface && stamp === g.stamp)) && (!g.loan || g.loan === focusLoan) :
           sameSurface(g) && safeFocus(g) && atPoint(rectangle(g.el),g,e) && dragTarget(g,document.elementFromPoint(e.clientX,e.clientY)) &&
+          (!g.releaseOnly || (s?.el === g.el && e.target === s.el && ['pointerup','mouseup'].includes(e.type))) &&
           e.composedPath().includes(g.target));
         if (primary.up.includes(e.type) || e.type === 'pointerup') allowed &&= pressed.get(g.id)?.token === g.owner;
       } else {
-        allowed = !focusLoan && s?.el === g.el && e.composedPath().includes(g.target) && (key ?
+        allowed = !focusLoan && ![...pressed.values()].some(blocksInput) && s?.el === g.el && e.composedPath().includes(g.target) && (key ?
           g.id === 'key:'+e.code && g.focus === document.activeElement && keyTarget(s.host,e.target) :
           atPoint(s,g,e) && g.target === document.elementFromPoint(e.clientX,e.clientY));
         if (allowed && g.action === 'move') allowed = [...pressed.values()].every(p =>
@@ -217,9 +252,11 @@
       if (allowed && g.action === 'down' && e.type === 'pointerdown' && !pressed.has(g.id)) pressed.set(g.id,g);
       if (primary[g.action].includes(e.type)) {
         if (allowed && g.action === 'down' && !pressed.has(g.id)) pressed.set(g.id,g);
-        if (allowed && g.action === 'up') pressed.delete(g.id);
-        g.result = !!allowed;
-        g.notify?.();
+        if (allowed && g.action === 'up') confirmAtTarget(g,e);
+        else {
+          g.result = !!allowed;
+          g.notify?.();
+        }
         if (g.loan) setTimeout(() => restoreFocus(g.loan), 0);
       }
     }
