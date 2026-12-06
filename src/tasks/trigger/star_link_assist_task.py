@@ -242,7 +242,15 @@ class StarLinkAssistTask(BaseGameTask, TriggerTask):
         return bool(config.get(E_TOGGLE_KEY, True))
 
     def is_armed(self) -> bool:
-        """是否已被 E 键真正启动。测试用 __new__ 构造时无此成员，按未武装处理。"""
+        """是否允许进入检测流程。
+
+        E 快捷键开启且监听可用时才需要按 E 武装；
+        关闭快捷键或监听启动失败时退回原始行为——任务列表启用即直接工作。
+        """
+        if not getattr(self, "toggle_key_enabled", lambda: True)():
+            return True
+        if getattr(self, "_e_input", None) is None:
+            return True
         return bool(getattr(self, "_armed", False))
 
     def arm(self) -> None:

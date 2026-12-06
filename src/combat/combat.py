@@ -160,8 +160,11 @@ class Combat:
             self.poll_force_request()
         now = self.task.active_time()
         # 用户刚按过 E/R 说明仍在战斗，直接视为在战斗并刷新 HUD 计时。
+        # 同时清除脱战确认计时：窗口结束后首次看到完整队伍时重新计 0.8 秒，
+        # 否则会沿用窗口开始前的旧时间而立即脱战。
         if now < self._force_combat_until:
             self._last_battle_hud = now
+            self._exit_check_since = None
             return True
         if self._detector is not None:
             return self._detector()

@@ -9,7 +9,7 @@ import win32gui
 from ok import Handler, Logger, TriggerTask
 from pynput import keyboard
 
-from src.combat import META, Combat
+from src.combat import Combat
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.tasks.trigger.combat_disable_link import register_combat_task
@@ -132,7 +132,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             EXIT_BAR_FILL: {"min": 30, "max": 100, "step": 1},
         })
         self.combat = Combat(
-            self, META,
+            self,
             battle_visible=self._battle_evidence,
             keep_battle_visible=self._keep_evidence,
         )
