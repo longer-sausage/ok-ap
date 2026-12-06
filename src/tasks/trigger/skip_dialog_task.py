@@ -35,6 +35,9 @@ EVOLVE_SAT_RATIO_MIN = 0.70
 EVOLVE_HUE_BINS = 36
 EVOLVE_HUE_PAIR_RATIO_MIN = 0.75
 EVOLVE_CLICK_COOLDOWN = 2.0
+# 叠叠乐等对局画面也能满足全屏颜色判据（实测高饱和 0.75 / 色相集中 0.77），
+# 所以还要确认右上角确实有白色的「跳过」图标（进化动画实测约 0.009）。
+EVOLVE_SKIP_WHITE_MIN = 0.003
 
 
 class SkipDialogTask(BaseGameTask, TriggerTask):
@@ -144,11 +147,26 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         pair = bins + np.roll(bins, -1)
         return float(pair.max()) / float(selected) >= EVOLVE_HUE_PAIR_RATIO_MIN
 
+    @staticmethod
+    def _has_evolve_skip_icon(frame) -> bool:
+        """右上角「跳过」图标的白色校验：按钮是白色圆环箭头，普通画面该区域通常没有白色。"""
+        height, width = frame.shape[:2]
+        x1, y1 = int(EVOLVE_SKIP_BOX[0] * width), int(EVOLVE_SKIP_BOX[1] * height)
+        x2, y2 = int(EVOLVE_SKIP_BOX[2] * width), int(EVOLVE_SKIP_BOX[3] * height)
+        crop = frame[y1:y2, x1:x2, :3]
+        if crop.size == 0:
+            return False
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        white = (hsv[:, :, 2] >= 200) & (hsv[:, :, 1] <= 60)
+        return float(white.mean()) >= EVOLVE_SKIP_WHITE_MIN
+
     def _try_evolve_skip(self, frame) -> bool:
         now = time.monotonic()
         if now - self._last_evolve_click < EVOLVE_CLICK_COOLDOWN:
             return False
         if not self._is_evolve_scene(frame):
+            return False
+        if not self._has_evolve_skip_icon(frame):
             return False
         logger.info("检测到进化动画，点击跳过按钮")
         # click 的第一个参数只接受 int / Box / List[Box]，传元组会抛 TypeError
