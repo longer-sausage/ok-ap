@@ -1,7 +1,7 @@
 name: PR Lint
 
 # 只检查 PR 改动引入的新问题，不扫全仓库。
-# 仓库现有 47 处 ANN401 违规、223 处 Markdown 违规、约 1500 条 ty 诊断，
+# 仓库现有 47 处 ANN401 违规、223 处 Markdown 违规、约 14 条 ty 诊断，
 # 全量拦会挡住所有 PR；这里只对本次改动的文件生效。
 on:
   pull_request:
@@ -36,9 +36,11 @@ jobs:
         run: |
           base="${{ github.event.pull_request.base.sha }}"
           head="${{ github.event.pull_request.head.sha }}"
+          # 三点比较：只看 merge-base 到 head 的改动。base.sha 是 base 分支当前
+          # 提交，不是分叉点，两点 diff 会把 base 上别人的改动算进来。
           # -z + NUL 分隔，避免路径含空格或中文时被拆坏
-          git diff --name-only --diff-filter=ACMR -z "$base" "$head" -- '*.py' > /tmp/py.z
-          git diff --name-only --diff-filter=ACMR -z "$base" "$head" -- '*.md' > /tmp/md.z
+          git diff --name-only --diff-filter=ACMR -z "$base...$head" -- '*.py' > /tmp/py.z
+          git diff --name-only --diff-filter=ACMR -z "$base...$head" -- '*.md' > /tmp/md.z
           echo "py=$(tr -cd '\0' < /tmp/py.z | wc -c)" >> "$GITHUB_OUTPUT"
           echo "md=$(tr -cd '\0' < /tmp/md.z | wc -c)" >> "$GITHUB_OUTPUT"
           echo "Python 文件: $(tr -cd '\0' < /tmp/py.z | wc -c)，Markdown 文件: $(tr -cd '\0' < /tmp/md.z | wc -c)"
