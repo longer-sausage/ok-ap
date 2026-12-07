@@ -11,7 +11,7 @@
 # 跳过本次：git commit --no-verify，或 SKIP=ruff git commit -m "..."
 #
 # 只对本次暂存的文件生效，不扫全仓库 —— 仓库现有 47 处 ANN401 违规、
-# 223 处 Markdown 违规、约 1500 条 ty 诊断，全量拦会挡住所有提交。
+# 223 处 Markdown 违规、约 14 条 ty 诊断，全量拦会挡住所有提交。
 
 repos:
   # ruff：与 CI 的 pr-test.yml 一致
@@ -26,17 +26,16 @@ repos:
         name: ruff (ANN401 禁 Any)
         args: [--select, ANN401]
 
-  # ty：只提示不阻断（CI 里也是 continue-on-error）。
+  # ty：阻断（pr-test.yml 里是 continue-on-error，仅提示）。
   # ty 没有「禁止 Any」的规则，Any 在 ty 里是合法类型，禁 Any 靠上面的 ANN401。
   - repo: local
     hooks:
       - id: ty
-        name: ty（仅提示，不阻断）
+        name: ty
         entry: uv run --locked --no-sync ty check
         language: system
         types: [python]
         pass_filenames: true
-        verbose: true
 
       # rumdl：Markdown 检查（标题层级、空行、列表缩进等）。
       - id: rumdl
