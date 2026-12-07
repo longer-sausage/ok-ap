@@ -1,7 +1,7 @@
 import threading
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from typing import Any
 
 from ok import BaseTask, CannotFindException, TaskDisabledException, TriggerTask, WaitFailedException
@@ -20,7 +20,6 @@ from src.image.button_detector import ButtonThresholds
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
 from src.image.stability import hamming_distance, perceptual_hash
-from src.interaction.screen_position import ScreenPosition
 
 # 剧情梗概页右侧「跳过剧情 / ストーリーをスキップ」完整按钮区域（1920x1080: 1083,770 -> 1513,826）。
 # 传入完整按钮框并放宽 center_x_range，避免日文等较长文本超出中央窗口而被判 text_not_centered；
@@ -56,8 +55,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         super().__init__(*args, **kwargs)
         self.current_user = ""  # 记录当前用户
         self.support_multi_account = False  # 是否支持多账号执行逻辑
-        self.default_config_group = {}  # 配置项分组信息，格式为 { "分组名称": ["配置项1", "配置项2"] }
-        self.box = ScreenPosition(self)  # 屏幕位置辅助对象，提供top/bottom/left/right等边界
 
         # 语言访问器（按模块化 JSON 加载）
         try:
@@ -229,23 +226,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         """Middle-click at relative screen coordinates with rounded ratios."""
         return super().middle_click_relative(_round_ratio(x), _round_ratio(y), *args, **kwargs)
 
-    @property
-    def runtime_locale(self) -> str | None:
-        """统一获取运行时 UI 语言。"""
-        executor = getattr(self, "executor", None)
-        locale_obj = getattr(executor, "locale", None)
-        if locale_obj is None:
-            return None
-        if hasattr(locale_obj, "name"):
-            try:
-                name_attr = locale_obj.name
-                value = name_attr() if callable(name_attr) else name_attr
-                if value:
-                    return str(value)
-            except Exception:
-                pass
-        return str(locale_obj)
-
     # ── 配置键迁移 ──────────────────────────────────────
     def load_config(self):
         """走 MRO 收集各 mixin/任务的迁移表，执行键名复制与值转换迁移，再加载配置。
@@ -267,33 +247,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         migrate_config_file_keys(self.__class__.__name__, key_migrations)
         migrate_config_values(self.__class__.__name__, value_migrations)
         super().load_config()
-
-    def handle_task_exception(self, e: Exception, prefix: str):
-        """统一处理任务 run() 中的异常逻辑。
-
-        - 截图（前缀基于日期 + prefix）
-        - 根据配置 `发生异常时终止游戏` 决定是继续（记录日志）还是终止（记录并不抛出）
-        - 对于 `TaskDisabledException` 总是重新抛出以便上层处理
-        """
-        with suppress(Exception):
-            self.screenshot(prefix)
-
-        if not self.config.get("发生异常时终止游戏", False):
-            self.log_info("发生异常，继续游戏", notify=True)
-            raise e
-        else:
-            if isinstance(e, TaskDisabledException):
-                self.log_info("发生异常，继续游戏", notify=True)
-                raise e
-            else:
-                self.log_info("发生异常，终止游戏", notify=True)
-
-    def mark_task_failure(self, message: str, task_name: str | None = None):
-        """统一标记任务失败消息，并截图（包含时间和任务名称）。"""
-        name = task_name or getattr(self, "current_task", None) or "UnknownTask"
-        with suppress(Exception):
-            self.screenshot(f"fail_{name}")
-        self.log_info(str(message))
 
     def _ensure_main(self, esc, time_out=30.0):
         """单次尝试确保回到主界面。
@@ -394,47 +347,6 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         device_manager = getattr(getattr(self, "executor", None), "device_manager", None)
         hwnd_window = getattr(device_manager, "hwnd_window", None)
         return getattr(hwnd_window, "hwnd", 0)
-
-    def register_config_groups(self, groups: dict, dropdown_name: str = "配置选择"):
-        """注册配置分组，支持下拉切换 + 子配置折叠显示"""
-        if not hasattr(self, "default_config") or self.default_config is None:
-            self.default_config = {}
-
-        if not hasattr(self, "config_type") or self.config_type is None:
-            self.config_type = {}
-
-        # 1. 创建下拉选择框
-        dropdown_key = dropdown_name
-        group_names = list(groups.keys())
-
-        if not group_names:
-            print("警告: groups 为空")
-            return
-
-        # 注册下拉框配置类型
-        self.config_type[dropdown_key] = {
-            "type": "drop_down",
-            "options": group_names,
-            "sub_configs": groups,  # 关键：用于框架实现折叠逻辑
-        }
-
-        # 2. 设置默认选中第一个分组
-        self.default_config[dropdown_key] = group_names[0]
-
-        # 3. 为所有配置项补充默认值（安全处理）
-        for group_items in groups.values():
-            for item in group_items:
-                key = item if isinstance(item, str) else str(item)
-
-                if key not in self.default_config:
-                    if hasattr(self, "config") and self.config is not None and key in self.config:
-                        self.default_config[key] = self.config[key]
-                    else:
-                        self.default_config[key] = None
-
-        self.config_description.update({
-            dropdown_key: "配置默认隐藏，选择后展开对应配置项。"
-        })
 
     def find_skip_story_button(self, frame=None):
         """查找剧情梗概页面的跳过剧情按钮，兼容多语言不同长度文本。"""

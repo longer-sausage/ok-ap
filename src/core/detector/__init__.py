@@ -14,7 +14,7 @@
 | 按钮检测 | ``ButtonDetectorAdapter`` | ``find_button`` |
 
 兜底与组合：``PredicateDetector``、``InvertedDetector``、``MultiBoxDetector``、
-``FirstHitDetector``、``BlindPointDetector``。
+``BlindPointDetector``。
 
 Example:
     >>> from src.core.detector import TemplateDetector
@@ -30,7 +30,6 @@ from src.core.detector.base import Detector, InvertedDetector, PredicateDetector
 from src.core.detector.button_adapter import ButtonDetectorAdapter
 from src.core.detector.combinators import (
     BlindPointDetector,
-    FirstHitDetector,
     MultiBoxDetector,
 )
 from src.core.detector.hit import (
@@ -54,7 +53,6 @@ __all__ = [
     "BlindPointDetector",
     "ButtonDetectorAdapter",
     "Detector",
-    "FirstHitDetector",
     "Hit",
     "InvertedDetector",
     "MultiBoxDetector",

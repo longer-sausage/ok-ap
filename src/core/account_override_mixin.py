@@ -122,6 +122,3 @@ class AccountOverrideMixin:
             return base_value
 
         return self._coerce_override_value(base_value, account_overrides.get(key))
-
-    def cfg_get(self, key, default=None):
-        return self._config_get_with_account_override(key, default, self._raw_cfg_get)
