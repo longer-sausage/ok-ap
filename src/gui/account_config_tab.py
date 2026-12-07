@@ -13,7 +13,7 @@ from ok.ui.qt.settings.config_section import ConfigSection
 from ok.ui.qt.widget.CustomTab import CustomTab
 from PySide6.QtWidgets import QHBoxLayout, QTextEdit, QVBoxLayout, QWidget
 
-from src.tasks.account.account_scope_store import (
+from src.core.account_scope_store import (
     load_overrides,
     parse_account_list_text,
     sync_account_list_text,
