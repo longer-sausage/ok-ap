@@ -43,8 +43,18 @@ jobs:
           echo "md=$(tr -cd '\0' < /tmp/md.z | wc -c)" >> "$GITHUB_OUTPUT"
           echo "Python 文件: $(tr -cd '\0' < /tmp/py.z | wc -c)，Markdown 文件: $(tr -cd '\0' < /tmp/md.z | wc -c)"
 
-      - name: ruff（全仓库，与 pr-test.yml 一致）
-        run: uv run --locked --no-sync ruff check .
+      - name: ruff（仅改动的 Python 文件）
+        if: steps.changed.outputs.py != '0'
+        run: |
+          fail=0
+          while IFS= read -r -d '' file; do
+            [ -f "$file" ] || continue
+            uv run --locked --no-sync ruff check "$file" || fail=1
+          done < /tmp/py.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
+            exit 1
+          fi
 
       - name: ANN401（仅改动的 Python 文件）
         if: steps.changed.outputs.py != '0'
