@@ -1,30 +1,62 @@
 #!/bin/sh
 # pre-commit：只检查本次暂存的 Python 文件，不跑全仓库。
 #
-# ruff  阻断。CI 的 pr-test.yml 也跑 `ruff check .`，本地先拦一遍。
-# ty    只提示，不阻断。CI 里 ty 是 continue-on-error，仓库现有约 1500 条
-#       历史诊断，全量扫会让人不敢提交；这里只报本次改动文件上的问题。
+# 阻断项（任一不过就拒绝提交）：
+#   ruff      CI 的 pr-test.yml 也跑 `ruff check .`，本地先拦一遍。
+#   ANN401    新代码的函数参数不允许用 Any。仓库现有 47 处历史违规不动，
+#             只拦本次改动引入的新违规 —— 全仓库开会把所有人挡在门外。
+#   markdown  暂存的 .md 走 rumdl（若已安装），检查标题层级、空行、列表缩进等。
+#
+# 提示项（不阻断）：
+#   ty        CI 里 ty 是 continue-on-error，仓库现有约 1500 条历史诊断。
+#             ty 没有「禁止 Any」的规则，Any 在 ty 里是合法类型，所以这条只做
+#             类型检查提示。禁 Any 靠上面的 ruff ANN401。
 #
 # 跳过：git commit --no-verify
-#
-# 启用：git config core.hooksPath .githooks   （见 .githooks/setup.sh）
+# 启用：sh .githooks/setup.sh
 
 staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+staged_md=$(git diff --cached --name-only --diff-filter=ACMR -- '*.md')
 
-if [ -z "$staged" ]; then
+if [ -z "$staged" ] && [ -z "$staged_md" ]; then
   exit 0
 fi
 
-echo "pre-commit: 检查 $(echo "$staged" | wc -l | tr -d ' ') 个 Python 文件"
+fail=0
 
-if ! uv run --locked --no-sync ruff check $staged; then
-  echo ""
-  echo "ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
-  echo "或跳过本次：git commit --no-verify"
-  exit 1
+if [ -n "$staged" ]; then
+  echo "pre-commit: 检查 $(echo "$staged" | wc -l | tr -d ' ') 个 Python 文件"
+
+  if ! uv run --locked --no-sync ruff check $staged; then
+    echo ""
+    echo "ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
+    fail=1
+  fi
+
+  if ! uv run --locked --no-sync ruff check --select ANN401 $staged; then
+    echo ""
+    echo "ANN401 未通过：函数参数不允许标注 Any。"
+    echo "写具体类型，或确需逃生时在该行加 # noqa: ANN401 并说明原因。"
+    fail=1
+  fi
+
+  echo "pre-commit: ty（仅提示，不阻断）"
+  uv run --locked --no-sync ty check $staged || true
 fi
 
-echo "pre-commit: ty（仅提示，不阻断）"
-uv run --locked --no-sync ty check $staged || true
+if [ -n "$staged_md" ]; then
+  echo "pre-commit: 检查 $(echo "$staged_md" | wc -l | tr -d ' ') 个 Markdown 文件"
+  if ! uvx rumdl check $staged_md; then
+    echo ""
+    echo "rumdl 未通过。自动修复：uvx rumdl check --fix <文件>"
+    fail=1
+  fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo ""
+  echo "提交被拒绝。修掉上面问题后重试，或跳过本次：git commit --no-verify"
+  exit 1
+fi
 
 exit 0
