@@ -56,45 +56,6 @@ def _safe_print(message):
         print(message)
 
 
-def calc_direction_step(
-        from_pos,
-        to_pos,
-        max_step=100,
-        min_step=5,
-        slow_radius=200,
-        deadzone=8,
-):
-    """
-    平滑版移动计算
-
-    特点：
-    - 指数减速
-    - 不容易过冲
-    - 中心区域更稳定
-    """
-
-    dx_raw = to_pos[0] - from_pos[0]
-    dy_raw = to_pos[1] - from_pos[1]
-
-    dist = math.hypot(dx_raw, dy_raw)
-
-    if dist <= deadzone:
-        return 0, 0
-
-    # 指数减速
-    step = min_step + (
-        max_step - min_step
-    ) * (
-        1 - math.exp(-dist / slow_radius)
-    )
-
-    step = min(step, max_step)
-
-    dx = round(dx_raw / dist * step)
-    dy = round(dy_raw / dist * step)
-
-    return dx, dy
-
 def click_down(hwnd, x, y, key="left"):
     """
     在指定窗口内模拟鼠标按下事件。
@@ -266,54 +227,6 @@ def active_and_send_mouse_delta(
     return True
 
 
-# ===== control =====
-def move_to_target_once(hwnd, ocr_obj, screen_center_func, max_step=100, min_step=20, slow_radius=200, deadzone=4):
-    """
-    根据OCR识别结果，将鼠标向目标位置移动一次。
-
-    主要流程：
-    1. 获取 OCR 目标中心
-    2. 获取屏幕中心
-    3. 计算移动方向
-    4. 发送鼠标移动
-
-    Args:
-        hwnd: 目标窗口句柄
-        ocr_obj: OCR识别对象，需包含 x,y,width,height
-        screen_center_func: 获取屏幕中心点的函数
-        max_step: 最大移动步长
-        min_step: 最小移动步长
-        slow_radius: 减速半径
-        deadzone: 停止移动的死区半径
-
-    Returns:
-        tuple[int,int] | None:
-            返回本次移动的 (dx, dy)，
-            如果没有目标则返回 None
-    """
-
-    # 没有识别到目标
-    if ocr_obj is None:
-        return None
-
-    # OCR框中心
-    target_center = (ocr_obj.x + ocr_obj.width // 2, ocr_obj.y + ocr_obj.height // 2)
-
-    # 当前准星位置（通常为屏幕中心）
-    center_pos = screen_center_func()
-
-    # 计算移动向量
-    dx, dy = calc_direction_step(
-        center_pos, target_center, max_step=max_step, min_step=min_step, slow_radius=slow_radius, deadzone=deadzone
-    )
-
-    # 如果需要移动
-    if dx != 0 or dy != 0:
-        active_and_send_mouse_delta(hwnd, dx, dy)
-
-    return dx, dy
-
-
 def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
     """
     临时将鼠标移动到窗口客户区指定位置执行函数，
@@ -354,19 +267,3 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
     finally:
         # 恢复鼠标位置
         user32.SetCursorPos(original[0], original[1])
-
-
-def run_in_window(hwnd, func, *args, **kwargs):
-    prev = win32gui.GetForegroundWindow()
-    need_restore = prev != hwnd
-
-    try:
-        if need_restore:
-            active_and_send_mouse_delta(hwnd, only_activate=True)
-
-        return func(*args, **kwargs)
-
-    finally:
-        if need_restore and prev and win32gui.IsWindow(prev):
-            with contextlib.suppress(Exception):
-                win32gui.SetForegroundWindow(prev)
