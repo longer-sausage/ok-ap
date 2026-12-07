@@ -1,0 +1,30 @@
+#!/bin/sh
+# pre-commit：只检查本次暂存的 Python 文件，不跑全仓库。
+#
+# ruff  阻断。CI 的 pr-test.yml 也跑 `ruff check .`，本地先拦一遍。
+# ty    只提示，不阻断。CI 里 ty 是 continue-on-error，仓库现有约 1500 条
+#       历史诊断，全量扫会让人不敢提交；这里只报本次改动文件上的问题。
+#
+# 跳过：git commit --no-verify
+#
+# 启用：git config core.hooksPath .githooks   （见 .githooks/setup.sh）
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+
+if [ -z "$staged" ]; then
+  exit 0
+fi
+
+echo "pre-commit: 检查 $(echo "$staged" | wc -l | tr -d ' ') 个 Python 文件"
+
+if ! uv run --locked --no-sync ruff check $staged; then
+  echo ""
+  echo "ruff 未通过。自动修复：uv run --locked --no-sync ruff check --fix <文件>"
+  echo "或跳过本次：git commit --no-verify"
+  exit 1
+fi
+
+echo "pre-commit: ty（仅提示，不阻断）"
+uv run --locked --no-sync ty check $staged || true
+
+exit 0
