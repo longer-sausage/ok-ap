@@ -22,12 +22,12 @@ from __future__ import annotations
 import re
 
 from src.core.account_override_mixin import AccountOverrideMixin
+from src.core.account_scope_store import (
+    resolve_account_id as _store_resolve_account_id,
+)
 from src.data.feature_list import FeatureList
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
-from src.tasks.account.account_scope_store import (
-    resolve_account_id as _store_resolve_account_id,
-)
 
 
 class AccountMixin(AccountOverrideMixin):
