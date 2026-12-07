@@ -22,10 +22,6 @@ _EMPTY_STORE: dict[str, Any] = {
 _CACHE_DATA: dict[str, Any] = copy.deepcopy(_EMPTY_STORE)
 
 
-def get_store_path() -> str:
-    return _STORE_PATH
-
-
 def _migrate_legacy_overrides() -> None:
     """仅迁移项目自己的旧账号覆盖文件。调用方持有存储锁。"""
     if os.path.exists(_STORE_PATH) or not os.path.isfile(_LEGACY_STORE_PATH):
@@ -355,20 +351,6 @@ def load_overrides(force: bool = False) -> dict[str, Any]:
         return copy.deepcopy(normalized)
 
 
-def save_overrides(data: dict[str, Any]) -> dict[str, Any]:
-    global _CACHE_MTIME
-    global _CACHE_DATA
-
-    normalized = _normalize(data)
-
-    with _LOCK:
-        _migrate_legacy_overrides()
-        _CACHE_MTIME = _atomic_write_json(normalized)
-        _CACHE_DATA = normalized
-
-    return copy.deepcopy(normalized)
-
-
 def update_overrides(updater: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
     global _CACHE_MTIME
     global _CACHE_DATA
@@ -516,16 +498,7 @@ def remove_account_task_overrides(account: str, task_name: str) -> None:
     update_overrides(apply)
 
 
-def list_accounts() -> list[str]:
-    data = load_overrides()
-    return list((data.get("accounts") or {}).keys())
-
-
 def get_account_list_text() -> str:
     data = load_overrides()
     value = data.get("account_list_text", "")
     return value if isinstance(value, str) else str(value)
-
-
-def set_account_list_text(text: str) -> None:
-    sync_account_list_text(text)
