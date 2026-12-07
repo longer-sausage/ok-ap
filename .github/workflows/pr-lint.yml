@@ -84,11 +84,15 @@ jobs:
             exit 1
           fi
 
-      - name: ty（仅提示，不阻断）
+      - name: ty（仅改动的 Python 文件）
         if: steps.changed.outputs.py != '0'
-        continue-on-error: true
         run: |
+          fail=0
           while IFS= read -r -d '' file; do
             [ -f "$file" ] || continue
-            uv run --locked --no-sync ty check "$file" || true
+            uv run --locked --no-sync ty check "$file" || fail=1
           done < /tmp/py.z
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::ty 未通过。确属误报的行加 # ty: ignore 并说明原因。"
+            exit 1
+          fi
