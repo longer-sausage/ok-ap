@@ -10,7 +10,6 @@ if TYPE_CHECKING:
 
     from src.data.lang import LangAccessor
     from src.data.page import Page
-    from src.interaction.screen_position import ScreenPosition
 
     class TaskMixinBase(BaseTask):
         """供 BaseGameTask 的核心 Mixin 在类型检查时继承的宿主声明。"""
@@ -18,8 +17,6 @@ if TYPE_CHECKING:
         config: dict[str, Any]
         current_user: str
         support_multi_account: bool
-        default_config_group: dict[str, Any]
-        box: ScreenPosition
         lang: LangAccessor
         once_sleep_time: float
 
