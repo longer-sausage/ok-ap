@@ -51,14 +51,6 @@ class MultiBoxDetector:
         return None
 
 
-class FirstHitDetector(MultiBoxDetector):
-    """``MultiBoxDetector`` 的语义别名：取首个命中。
-
-    存在意义是可读性——当判据不是「同一目标的多个区域」而是
-    「多个不同目标的优先级选择」时，用这个名字更贴切。
-    """
-
-
 class BlindPointDetector:
     """恒命中判据：永远返回指定坐标的 Hit。
 

@@ -302,46 +302,6 @@ class AccountConfigTab(CustomTab):
             return {str(key) for key in value}
         return set()
 
-    @staticmethod
-    def _coerce_like(base_value, override_value):
-        """Coerce override_value to match the type of base_value."""
-        if base_value is None or override_value is None:
-            return override_value
-        if isinstance(base_value, bool):
-            if isinstance(override_value, bool):
-                return override_value
-            if isinstance(override_value, str):
-                v = override_value.strip().lower()
-                if v in {"true", "1", "yes", "on"}:
-                    return True
-                if v in {"false", "0", "no", "off"}:
-                    return False
-            return base_value
-        if isinstance(base_value, int) and not isinstance(base_value, bool):
-            if isinstance(override_value, int):
-                return override_value
-            if isinstance(override_value, str):
-                try:
-                    return int(override_value.strip())
-                except ValueError:
-                    return base_value
-            return base_value
-        if isinstance(base_value, float):
-            if isinstance(override_value, (int, float)):
-                return float(override_value)
-            if isinstance(override_value, str):
-                try:
-                    return float(override_value.strip())
-                except ValueError:
-                    return base_value
-            return base_value
-        if isinstance(base_value, list):
-            if isinstance(override_value, list):
-                return override_value
-            return base_value
-        if isinstance(base_value, str):
-            return str(override_value)
-        return override_value
 
     def _editor_card_key(self, account_key: str, task_class: str) -> str:
         return f"{account_key}::{task_class}"
