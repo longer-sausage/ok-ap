@@ -793,7 +793,11 @@ if result := self.find_button(box):  # 默认 = 深灰底 + 亮色文字
 
 # 直接传颜色
 self.find_button(box, text_hsv=((0, 0, 170), (180, 100, 255)))
-self.find_button(box, text_hsv=((0, 0, 0), (180, 255, 90)), backdrop_hsv=((0, 0, 170), (180, 80, 255)))
+self.find_button(
+    box,
+    text_hsv=((0, 0, 0), (180, 255, 90)),
+    backdrop_hsv=((0, 0, 170), (180, 80, 255)),
+)
 
 # 或封装成语义常量复用
 from src.image.button_detector import ButtonThresholds
