@@ -1,9 +1,20 @@
+from threading import Lock
+from time import monotonic
+
+import win32con
 from ok import Logger, TriggerTask
+from pynput import mouse
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.icons import Icons
 from src.image.button_detector import ButtonThresholds
+from src.tasks.onetime.home_hatch_task import (
+    HATCH_CLAIM_AREA,
+    HATCH_RESULT_TIMEOUT,
+    dismiss_hatch_result,
+    wait_hatch_station,
+)
 
 logger = Logger.get_logger(__name__)
 
@@ -11,6 +22,10 @@ logger = Logger.get_logger(__name__)
 REMEMBER_BOX = (0.36, 0.497, 0.48, 0.53)
 CONFIRM_BOX = (0.5755, 0.5935, 0.5979, 0.6352)
 SKIP_PROMPT_BOX = (0.27, 0.443, 0.73, 0.502)
+
+HATCH_ASSIST = "半自动领取孵化结果"
+HATCH_READY_MAX_AGE = 1.0
+MOUSE_INJECTED = 0x03  # LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED
 
 TUTORIAL_CLOSE_BOX = (0.4120, 0.7741, 0.5854, 0.8231)
 TUTORIAL_CLOSE_BUTTON = ButtonThresholds.for_button(
@@ -29,6 +44,91 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         self.name = "跳剧情"
         self.description = "跳过剧情触发式任务：自动点击跳过对话框和确认按钮。"
         self.icon = Icons.Trigger
+        self.default_config[HATCH_ASSIST] = False
+        self.config_description[HATCH_ASSIST] = "手动领取孵好的蛋后，只关闭本次领取结果页。"
+        self._hatch_lock = Lock()
+        self._hatch_mouse = None
+        self._hatch_ready = None
+        self._hatch_request = None
+
+    def _hatch_assist_enabled(self) -> bool:
+        return self.config is not None and self.config.get(HATCH_ASSIST) is True
+
+    def _on_hatch_mouse(self, msg, data):
+        # 不拦截输入，不在监听线程上抓帧或点击。
+        if msg == win32con.WM_LBUTTONDOWN and not (data.flags & MOUSE_INJECTED):
+            with self._hatch_lock:
+                if self._hatch_ready and self._hatch_request is None:
+                    hwnd, seen_at = self._hatch_ready
+                    now = monotonic()
+                    if now - seen_at <= HATCH_READY_MAX_AGE and self.can_input_in_foreground(hwnd):
+                        self._hatch_ready = None
+                        self._hatch_request = (hwnd, now + HATCH_RESULT_TIMEOUT)
+        return False
+
+    def _stop_hatch_mouse(self):
+        with self._hatch_lock:
+            listener = self._hatch_mouse
+            self._hatch_mouse = self._hatch_ready = self._hatch_request = None
+        if listener is not None:
+            listener.stop()
+
+    def disable(self):
+        super().disable()
+        self._stop_hatch_mouse()
+
+    def on_destroy(self):
+        self._stop_hatch_mouse()
+        super().on_destroy()
+
+    def _handle_manual_hatch(self, frame) -> bool:
+        if not self._hatch_assist_enabled():
+            if self._hatch_mouse is not None:
+                self._stop_hatch_mouse()
+            return False
+        hwnd = getattr(self.hwnd, "hwnd", None)
+        if frame is None or not self.can_input_in_foreground(hwnd):
+            with self._hatch_lock:
+                self._hatch_ready = self._hatch_request = None
+            return False
+        with self._hatch_lock:
+            if self._hatch_mouse is None:
+                self._hatch_mouse = mouse.Listener(win32_event_filter=self._on_hatch_mouse)
+                self._hatch_mouse.start()
+            now = monotonic()
+            pending = self._hatch_request
+            if pending and (pending[0] != hwnd or now > pending[1]):
+                pending = self._hatch_request = None
+        if pending:
+            if self.find_one(FeatureList.home_hatch_result, frame=frame):
+                with self._hatch_lock:
+                    if self._hatch_request is not pending:
+                        return False
+                    self._hatch_request = None
+                if self._hatch_assist_enabled() and self.can_input_in_foreground(hwnd):
+                    logger.info("孵化领取：手动点击后检测到结果页，关闭本次结果")
+                    self._close_manual_hatch_result(hwnd)
+            return True
+
+        ready = self.find_one(
+            FeatureList.home_hatch_collect, box=self.box_of_screen(*HATCH_CLAIM_AREA), frame=frame,
+        )
+        with self._hatch_lock:
+            if self._hatch_mouse is not None and self._hatch_request is None:
+                self._hatch_ready = (hwnd, now) if ready else None
+            return self._hatch_request is not None
+
+    def _close_manual_hatch_result(self, hwnd):
+        clicked = False
+
+        def dismiss_once():
+            nonlocal clicked
+            if clicked or not self._hatch_assist_enabled() or not self.can_input_in_foreground(hwnd):
+                self.sleep(0.1)
+                return
+            clicked = dismiss_hatch_result(self)
+
+        wait_hatch_station(self, dismiss_once, raise_if_not_found=False)
 
     def _find_tutorial_close(self, frame=None):
         if frame is None:
@@ -107,6 +207,8 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
 
     def run(self):
         frame = self.frame
+        if self._handle_manual_hatch(frame):
+            return
         if self.find_one(FeatureList.skip_dialog, frame=frame) or self._is_open_skip_popup(frame):
             logger.info("检测到跳过对话框，开始处理")
             self.handle_dialog()
