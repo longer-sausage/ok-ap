@@ -4,7 +4,6 @@ from src.data.lang import get_lang_accessor
 
 
 class TestLangAccessor(unittest.TestCase):
-
     def test_example_module_reads_zh_cn(self):
         accessor = get_lang_accessor("zh_CN")
         self.assertEqual(accessor.example.confirm_button, "确认")

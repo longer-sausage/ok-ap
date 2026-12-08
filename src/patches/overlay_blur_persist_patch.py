@@ -45,8 +45,10 @@ def install_overlay_blur_persist_patch():
                 dimensions, patches = saved
                 if dimensions != (width, height):
                     # Cover the resized UID until a frame at the new size arrives.
-                    patches = [(a, b, w, h, np.zeros((h, w, 3), dtype=np.uint8))
-                               for a, b, w, h in get_blur_rects(proc.blur_area, width, height)]
+                    patches = [
+                        (a, b, w, h, np.zeros((h, w, 3), dtype=np.uint8))
+                        for a, b, w, h in get_blur_rects(proc.blur_area, width, height)
+                    ]
                     self._ap_uid_cache = ((width, height), patches)
                 self.blur_images = patches
             # Upstream hides the window and clears active drawing, not our cache.

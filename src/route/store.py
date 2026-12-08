@@ -39,16 +39,22 @@ class DisconnectedSegment(ValueError):
 
 
 def _xz(values):
-    if (not isinstance(values, (list, tuple)) or len(values) != 2
-            or not all(type(v) in (int, float) and math.isfinite(v) for v in values)):
+    if (
+        not isinstance(values, (list, tuple))
+        or len(values) != 2
+        or not all(type(v) in (int, float) and math.isfinite(v) for v in values)
+    ):
         raise ValueError("Invalid world coordinates")
     return float(values[0]), float(values[1])
 
 
 def _origin(area, waypoint, values):
     origin = _xz(values)
-    if (waypoint.spawn_xz is None or waypoint.target_scene_id != area.scene_id
-            or math.dist(origin, waypoint.spawn_xz) > POINT_RADIUS):
+    if (
+        waypoint.spawn_xz is None
+        or waypoint.target_scene_id != area.scene_id
+        or math.dist(origin, waypoint.spawn_xz) > POINT_RADIUS
+    ):
         raise ValueError("Invalid route origin")
     return origin
 
@@ -70,8 +76,11 @@ class RoutePose:
         if self.flying and not self.scene:
             raise ValueError("Missing flight observation")
         if self.lift_seconds is not None and (
-                not self.flying or not self.lift or type(self.lift_seconds) not in (int, float)
-                or not 0 <= self.lift_seconds <= 4):
+            not self.flying
+            or not self.lift
+            or type(self.lift_seconds) not in (int, float)
+            or not 0 <= self.lift_seconds <= 4
+        ):
             raise ValueError("Invalid flight input duration")
 
     def dump(self):
@@ -83,8 +92,7 @@ class RoutePose:
 
     @classmethod
     def load(cls, row):
-        if (not isinstance(row, list) or len(row) not in (5, 6)
-                or (len(row) == 6 and type(row[5]) not in (int, float))):
+        if not isinstance(row, list) or len(row) not in (5, 6) or (len(row) == 6 and type(row[5]) not in (int, float)):
             raise ValueError("Expected five fields and an optional lift duration in route observation")
         xz, flying, jump, scene, lift, *duration = row
         if not isinstance(scene, str):
@@ -140,8 +148,13 @@ class Route:
         with (self.directory / f"{index + 1:04}.jsonl").open(encoding="utf-8") as stream:
             start, end = _read_header(stream)
             path = tuple(RoutePose.load(json.loads(line)) for line in stream)
-        if (len(path) < 2 or path[0].xz != start or path[-1].xz != end.xz
-                or end != self.points[index] or not self.can_start(index, start)):
+        if (
+            len(path) < 2
+            or path[0].xz != start
+            or path[-1].xz != end.xz
+            or end != self.points[index]
+            or not self.can_start(index, start)
+        ):
             raise ValueError(f"Invalid route segment {index + 1}")
         return path
 
@@ -249,9 +262,20 @@ class RouteStore:
             folder.mkdir()
             try:
                 _ensure_meta(folder)
-                _write_lines(folder / "route.json", [{"version": ROUTE_VERSION, "type": type_id, "name": name.strip(),
-                                                      "area": area.id, "waypoint": waypoint.id,
-                                                      "origin": origin, "options": options}])
+                _write_lines(
+                    folder / "route.json",
+                    [
+                        {
+                            "version": ROUTE_VERSION,
+                            "type": type_id,
+                            "name": name.strip(),
+                            "area": area.id,
+                            "waypoint": waypoint.id,
+                            "origin": origin,
+                            "options": options,
+                        }
+                    ],
+                )
             except BaseException:
                 (folder / ROUTE_META_NAME).unlink(missing_ok=True)
                 folder.rmdir()
@@ -274,9 +298,13 @@ class RouteStore:
             version = data.get("version") if isinstance(data, dict) else None
             if type(version) is not int or version != ROUTE_VERSION:
                 raise ValueError(f"Unsupported route version {version!r} in {key}, expected {ROUTE_VERSION}")
-            if (data.keys() != {"version", "type", "name", "area", "waypoint", "origin", "options"}
-                    or not isinstance(data["name"], str) or not data["name"].strip()
-                    or type(data["area"]) is not int or type(data["waypoint"]) is not int):
+            if (
+                data.keys() != {"version", "type", "name", "area", "waypoint", "origin", "options"}
+                or not isinstance(data["name"], str)
+                or not data["name"].strip()
+                or type(data["area"]) is not int
+                or type(data["waypoint"]) is not int
+            ):
                 raise ValueError(f"Invalid route manifest in {key}")
             type_id = _type_id(data["type"])
             options = _options(data["options"])
@@ -347,9 +375,11 @@ class RouteStore:
             if options is None:
                 options = current.points[index].options if index < len(current.points) else {}
             point = RoutePoint(end, _options(options))
-            _write_lines(current.directory / f"{index + 1:04}.jsonl",
-                         chain([{"start": start, "end": end, "options": options}], (p.dump() for p in path)))
-            points = (*current.points[:index], point, *current.points[index + 1:])
+            _write_lines(
+                current.directory / f"{index + 1:04}.jsonl",
+                chain([{"start": start, "end": end, "options": options}], (p.dump() for p in path)),
+            )
+            points = (*current.points[:index], point, *current.points[index + 1 :])
             return replace(current, origin=start if index == 0 else current.origin, points=points)
 
 

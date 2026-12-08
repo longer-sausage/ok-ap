@@ -23,10 +23,12 @@ class AutoMinigameTask(JengaGameplayMixin, RhythmGameplayMixin, TreasureUnlockGa
         self.icon = Icons.Trigger
         self.trigger_interval = 0.1
         self.default_config.update(dict.fromkeys(self.games, False))
-        self.config_type.update({
-            "音游": {"sub_configs": {True: ["输入延迟 (ms)"]}},
-            "宝箱开锁": {"sub_configs": {True: ["画调试框"]}},
-        })
+        self.config_type.update(
+            {
+                "音游": {"sub_configs": {True: ["输入延迟 (ms)"]}},
+                "宝箱开锁": {"sub_configs": {True: ["画调试框"]}},
+            }
+        )
         self._active_game = None
         self._last_game = None
         self._stalled_frame = None
@@ -41,9 +43,11 @@ class AutoMinigameTask(JengaGameplayMixin, RhythmGameplayMixin, TreasureUnlockGa
         super().load_config()
 
     def _can_input(self, hwnd):
-        return (not self._destroyed
-                and (self._active_game is None or self.config[self._active_game])
-                and self.can_input_in_foreground(hwnd))
+        return (
+            not self._destroyed
+            and (self._active_game is None or self.config[self._active_game])
+            and self.can_input_in_foreground(hwnd)
+        )
 
     def run(self):
         if not any(self.config[game] for game in self.games):

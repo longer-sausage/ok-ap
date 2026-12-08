@@ -20,13 +20,13 @@ def area(width, height):
 class TestUidOverlayPersistence(unittest.TestCase):
     def setUp(self):
         # Restore global framework methods after each test (other suites also use them).
-        for name in ('update_overlay', 'update_blur_patches', 'clear_blur_patches'):
+        for name in ("update_overlay", "update_blur_patches", "clear_blur_patches"):
             self.enterContext(patch.object(Win32GdiOverlay, name, getattr(Win32GdiOverlay, name)))
-        self.poll = self.enterContext(patch.object(Win32GdiOverlay, '_poll_input'))
-        self.enterContext(patch.object(persist, '_PATCH_INSTALLED', False))
+        self.poll = self.enterContext(patch.object(Win32GdiOverlay, "_poll_input"))
+        self.enterContext(patch.object(persist, "_PATCH_INSTALLED", False))
         self.enabled = True
         self.proc = SimpleNamespace(enabled=lambda: self.enabled, blur_area=area)
-        self.enterContext(patch.object(persist, '_processor', return_value=self.proc))
+        self.enterContext(patch.object(persist, "_processor", return_value=self.proc))
         persist.install_overlay_blur_persist_patch()
         self.overlay = Win32GdiOverlay(native=False)
         self.addCleanup(self.overlay.close)
@@ -88,8 +88,9 @@ class TestUidOverlayPersistence(unittest.TestCase):
             self.overlay.update_blur_patches(patches)
             received.set()
 
-        proc = BlurOverlayProcessor(area, lambda: self.enabled, emit, self.overlay.clear_blur_overlay,
-                                    finished, algorithm=lambda: 'Blur')
+        proc = BlurOverlayProcessor(
+            area, lambda: self.enabled, emit, self.overlay.clear_blur_overlay, finished, algorithm=lambda: "Blur"
+        )
         try:
             proc.set_visible(True)
             proc.next_frame(np.full((10, 20, 3), 60, dtype=np.uint8))

@@ -29,8 +29,13 @@ class _RouteSignals(QObject):
 
 class _NewRouteDialog(Dialog):
     def __init__(self, page):
-        super().__init__(page, page.tr("新建路线"), page.tr("请先在游戏中站到起始传送点旁。"),
-                         ok_text=page.tr("创建路线"), cancel_text=page.tr("取消"))
+        super().__init__(
+            page,
+            page.tr("新建路线"),
+            page.tr("请先在游戏中站到起始传送点旁。"),
+            ok_text=page.tr("创建路线"),
+            cancel_text=page.tr("取消"),
+        )
         self.name_edit = QLineEdit()
         self.name_edit.setAccessibleName(page.tr("路线名称"))
         self.body.addWidget(Label(page.tr("路线名称")))
@@ -93,8 +98,13 @@ class RouteTab(CustomTab):
         self.config_error.setTextFormat(Qt.TextFormat.PlainText)
         self.config_error.hide()
         self.add_widget(self.config_error)
-        self.add_widget(Label(self.tr("站在起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"),
-                              "secondary", word_wrap=True))
+        self.add_widget(
+            Label(
+                self.tr("站在起始传送点或上一点，点击「录制下一段」。保存时的角色坐标就是新终点。"),
+                "secondary",
+                word_wrap=True,
+            )
+        )
         self.segments = QListWidget()
         self.segments.setAccessibleName(self.tr("途径点"))
         self.segments.currentRowChanged.connect(self._buttons)
@@ -116,8 +126,11 @@ class RouteTab(CustomTab):
         self.delete.clicked.connect(self._delete_route)
         line.addWidget(self.delete)
         self.addLayout(line)
-        self.add_widget(Label(self.tr("录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。"),
-                              "secondary", word_wrap=True))
+        self.add_widget(
+            Label(
+                self.tr("录制、回放和运行会执行路线目录中的 meta.py，请仅使用可信路线。"), "secondary", word_wrap=True
+            )
+        )
         controls = QHBoxLayout()
         self.save = Button(self.tr("结束并保存"), variant="primary")
         self.cancel = Button(self.tr("取消"))
@@ -182,8 +195,13 @@ class RouteTab(CustomTab):
     def changeEvent(self, event):
         super().changeEvent(event)
         # Returning from an external editor should pick up new types and syntax fixes.
-        if (event.type() == QEvent.Type.ActivationChange and self.isVisible() and self.isActiveWindow()
-                and self.route and self.phase == "idle"):
+        if (
+            event.type() == QEvent.Type.ActivationChange
+            and self.isVisible()
+            and self.isActiveWindow()
+            and self.route
+            and self.phase == "idle"
+        ):
             self._show_types()
             self._buttons()
 
@@ -199,8 +217,9 @@ class RouteTab(CustomTab):
         try:
             self.type_labels = route_labels(route)
         except (OSError, ValueError, SyntaxError) as exc:
-            self.config_error.setText(self.tr("无法加载 {path}。请检查路线配置。{error}").format(
-                path=route.meta_file, error=exc))
+            self.config_error.setText(
+                self.tr("无法加载 {path}。请检查路线配置。{error}").format(path=route.meta_file, error=exc)
+            )
             self.config_error.show()
 
         waypoint = map_catalog()[route.area_id].waypoint(route.waypoint_id)
@@ -228,13 +247,14 @@ class RouteTab(CustomTab):
                 self.route = route = self.store.load(key)
                 for number, point in enumerate(route.points, 1):
                     x, z = point.xz
-                    self.segments.addItem(self.tr("途径点 {number}（{x:.1f}, {z:.1f}）")
-                                          .format(number=number, x=x, z=z))
+                    self.segments.addItem(
+                        self.tr("途径点 {number}（{x:.1f}, {z:.1f}）").format(number=number, x=x, z=z)
+                    )
             except (OSError, ValueError, KeyError) as exc:
                 self.message.setText(str(exc))
         self._show_types()
         if self.segments.count():
-            self.segments.setCurrentRow(self.segments.count()-1)
+            self.segments.setCurrentRow(self.segments.count() - 1)
         self._buttons()
 
     def _change_type(self, index):
@@ -292,8 +312,12 @@ class RouteTab(CustomTab):
         # The scheduler finishes any in-progress trigger check before starting the route.
         if self._running_selection(task):
             stop_task(task)
-        elif (self._busy(task) or executor.current_job or executor.exclusive_owner
-              or executor.current_task in executor.onetime_tasks):
+        elif (
+            self._busy(task)
+            or executor.current_job
+            or executor.exclusive_owner
+            or executor.current_task in executor.onetime_tasks
+        ):
             self.message.setText(self.tr("请先停止正在运行的任务。"))
         elif self.route.type_id in self.type_labels:
             self.message.clear()
@@ -324,8 +348,14 @@ class RouteTab(CustomTab):
         if route is None or self.job is not None:
             return
         key = route.directory.name
-        dialog = Dialog(self, self.tr("删除路线"), self.tr("将「{name}」和已录制的全部路段移到回收站？").format(name=route.name),
-                        ok_text=self.tr("删除路线"), cancel_text=self.tr("取消"), danger=True)
+        dialog = Dialog(
+            self,
+            self.tr("删除路线"),
+            self.tr("将「{name}」和已录制的全部路段移到回收站？").format(name=route.name),
+            ok_text=self.tr("删除路线"),
+            cancel_text=self.tr("取消"),
+            danger=True,
+        )
         try:
             if not dialog.exec():
                 return
@@ -420,7 +450,7 @@ class RouteTab(CustomTab):
         self._progress("idle", text)
         index = self.segments.currentRow()
         if result and self.route and len(result.points) > len(self.route.points):
-            index = len(result.points)-1
+            index = len(result.points) - 1
         self._refresh(result.directory.name if result else None, index)
         if not isinstance(error, RoutePause):
             self._return_to_editor()
@@ -434,18 +464,23 @@ class RouteTab(CustomTab):
             type_id = dialog.route_type.currentData()
         finally:
             dialog.deleteLater()
-        self._launch(lambda task, control: task.create_route(name, type_id, self.store, control=control),
-                     self.tr("正在读取初始传送点…"))
+        self._launch(
+            lambda task, control: task.create_route(name, type_id, self.store, control=control),
+            self.tr("正在读取初始传送点…"),
+        )
 
     def _record(self, index):
         route = self.route
-        self._launch(lambda task, control: task.edit_segment(route, index, control, self.signals.progress.emit, self.store),
-                     self.tr("正在确认录制起点…"))
+        self._launch(
+            lambda task, control: task.edit_segment(route, index, control, self.signals.progress.emit, self.store),
+            self.tr("正在确认录制起点…"),
+        )
 
     def _preview(self):
         index, route = self.segments.currentRow(), self.route
-        self._launch(lambda task, control: task.preview_segment(route, index, control=control),
-                     self.tr("正在确认起点并回放…"))
+        self._launch(
+            lambda task, control: task.preview_segment(route, index, control=control), self.tr("正在确认起点并回放…")
+        )
 
     def _save_recording(self):
         if self.control is not None:

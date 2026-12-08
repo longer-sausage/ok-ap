@@ -41,7 +41,9 @@ class HomeHatchTask(BaseGameTask):
                 time_out=10,
                 raise_if_not_found=True,
                 post_action=lambda: self.wait_click_feature(
-                    FeatureList.home_hatch_collect, box=claim_area, time_out=1,
+                    FeatureList.home_hatch_collect,
+                    box=claim_area,
+                    time_out=1,
                     raise_if_not_found=False,
                 ),
             )

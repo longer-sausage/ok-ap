@@ -16,6 +16,7 @@
 本脚本也会幂等地把 src/data/lang/__init__.py 里 LangAccessor 改为继承
 _LangAccessorTyped（仅类型提示，不改变运行时行为）。
 """
+
 from __future__ import annotations
 
 import json
@@ -67,12 +68,7 @@ def _is_valid_attr(name: str) -> bool:
 
 def _doc(s: str) -> str:
     """转义 docstring 文本，避免破坏三引号。"""
-    return (
-        s.replace("\\", "\\\\")
-        .replace('"""', '\\"\\"\\"')
-        .replace("\r", " ")
-        .replace("\n", " ")
-    )
+    return s.replace("\\", "\\\\").replace('"""', '\\"\\"\\"').replace("\r", " ").replace("\n", " ")
 
 
 def build_module_class(module_name: str, data: dict) -> tuple[str, int]:

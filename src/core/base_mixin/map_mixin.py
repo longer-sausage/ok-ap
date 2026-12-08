@@ -167,7 +167,7 @@ class MapMixin(TaskMixinBase):
             previous = pose
             if view and not pose and not clicked_recenter and (button := player_arrow(frame, offscreen=True)):
                 h, w = frame.shape[:2]
-                self.click_relative(button[0]/w, button[1]/h, after_sleep=0.45)
+                self.click_relative(button[0] / w, button[1] / h, after_sleep=0.45)
                 clicked_recenter = True
                 continue
             if (

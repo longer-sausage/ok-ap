@@ -15,8 +15,9 @@ class HomeHatchTaskTest(unittest.TestCase):
         result_waits = task.wait_feature.call_args_list[::2]
         task.wait_click_feature.side_effect = None
         result_waits[0].kwargs["post_action"]()
-        task.wait_click_feature.assert_called_with("home_hatch_collect", box=task.box_of_screen.return_value,
-                                                  time_out=1, raise_if_not_found=False)
+        task.wait_click_feature.assert_called_with(
+            "home_hatch_collect", box=task.box_of_screen.return_value, time_out=1, raise_if_not_found=False
+        )
         close_waits = task.wait_feature.call_args_list[1::2]
         self.assertTrue(all(entry.args[0] == "tutorial_close" for entry in close_waits))
         self.assertTrue(all(entry.kwargs["post_action"] == task._close_hatch_result for entry in close_waits))
@@ -54,8 +55,7 @@ class HomeHatchTaskTest(unittest.TestCase):
         task._process_row.return_value = 0
         task._scroll_to_next_row_at_end.return_value = True
         HomeHatchTask.run(task)
-        self.assertEqual(task._process_row.call_args_list,
-                         [call(0.14, 0.43), call(0.54, 0.78), call(0.25, 0.49)])
+        self.assertEqual(task._process_row.call_args_list, [call(0.14, 0.43), call(0.54, 0.78), call(0.25, 0.49)])
         task._scroll_to_next_row_at_end.assert_called_once_with()
 
     def test_skips_penultimate_row_when_last_reaches_limit(self):

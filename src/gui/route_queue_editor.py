@@ -117,8 +117,7 @@ class RouteQueueEditor(ConfigEditor):
 
     def _plan_name(self, names, saving):
         title = self.save_button.text() if saving else self.load_button.text()
-        prompt = (_tr("输入新方案名称，或选择要覆盖的方案。") if saving
-                  else _tr("读取后将替换当前路线队列和循环设置。"))
+        prompt = _tr("输入新方案名称，或选择要覆盖的方案。") if saving else _tr("读取后将替换当前路线队列和循环设置。")
         dialog = Dialog(self, title, prompt, ok_text=title, cancel_text=_tr("取消"))
         choice = ComboBox(names)
         choice.setAccessibleName(_tr("方案名称"))
@@ -163,8 +162,14 @@ class RouteQueueEditor(ConfigEditor):
         queue = self._values()
         repeat = self.config.get(self.repeat_key, False)
         if not store.save_route_plan(name, queue, repeat):
-            dialog = Dialog(self, _tr("保存方案"), _tr("覆盖已有方案「{name}」？").format(name=name),
-                            ok_text=_tr("覆盖"), cancel_text=_tr("取消"), danger=True)
+            dialog = Dialog(
+                self,
+                _tr("保存方案"),
+                _tr("覆盖已有方案「{name}」？").format(name=name),
+                ok_text=_tr("覆盖"),
+                cancel_text=_tr("取消"),
+                danger=True,
+            )
             dialog.message_label.setTextFormat(Qt.TextFormat.PlainText)
             try:
                 if not dialog.exec():

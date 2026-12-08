@@ -180,8 +180,9 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
             self._task_pause_started_at = None
         return super().unpause()
 
-    def wait_until(self, condition, time_out=0, pre_action=None, post_action=None, settle_time=-1,
-                   raise_if_not_found=False):
+    def wait_until(
+        self, condition, time_out=0, pre_action=None, post_action=None, settle_time=-1, raise_if_not_found=False
+    ):
         """Framework wait_until variant whose timeout freezes while paused."""
         self.executor.reset_scene()
         start = self.active_time()
@@ -217,11 +218,29 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         return None
 
     # ── 坐标 / 点击辅助（把比例坐标四舍五入到 3 位小数） ──
-    def box_of_screen(self, x=0, y=0, to_x=1.0, to_y=1.0, width=0.0, height=0.0,
-                      name=None, hcenter=False, vcenter=False, confidence=1.0):
+    def box_of_screen(
+        self,
+        x=0,
+        y=0,
+        to_x=1.0,
+        to_y=1.0,
+        width=0.0,
+        height=0.0,
+        name=None,
+        hcenter=False,
+        vcenter=False,
+        confidence=1.0,
+    ):
         return super().box_of_screen(
-            _round_ratio(x), _round_ratio(y), _round_ratio(to_x), _round_ratio(to_y),
-            width=width, height=height, name=name, hcenter=hcenter, vcenter=vcenter,
+            _round_ratio(x),
+            _round_ratio(y),
+            _round_ratio(to_x),
+            _round_ratio(to_y),
+            width=width,
+            height=height,
+            name=name,
+            hcenter=hcenter,
+            vcenter=vcenter,
             confidence=confidence,
         )
 
@@ -292,10 +311,10 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
         key_migrations = {}
         value_migrations = {}
         for klass in type(self).__mro__:
-            table = getattr(klass, 'config_key_migrations', None)
+            table = getattr(klass, "config_key_migrations", None)
             if table:
                 key_migrations.update(table)
-            vtable = getattr(klass, 'config_value_migrations', None)
+            vtable = getattr(klass, "config_value_migrations", None)
             if vtable:
                 value_migrations.update(vtable)
         migrate_config_file_keys(self.__class__.__name__, key_migrations)
@@ -384,7 +403,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                     self.sleep(after_sleep)
                 self.info_set("current task", self.tr("in main esc={esc}").format(esc=esc))
                 return
-        raise RuntimeError('Failed to ensure main.')
+        raise RuntimeError("Failed to ensure main.")
 
     def handle_login(self):
         """
@@ -402,11 +421,15 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     def handle_confirm(self):
         """处理游戏内的特定确认弹窗（如断线重连、系统提示等）。"""
         if result := (
-            self.find_one(feature=[
-                FeatureList.confirm_button,
-                FeatureList.confirm_button_2,
-                FeatureList.confirm_button_3,
-            ], vertical_variance=0.01, horizontal_variance=0.02)
+            self.find_one(
+                feature=[
+                    FeatureList.confirm_button,
+                    FeatureList.confirm_button_2,
+                    FeatureList.confirm_button_3,
+                ],
+                vertical_variance=0.01,
+                horizontal_variance=0.02,
+            )
         ):
             self.log_info("检测到特定弹窗，尝试点击确认")
             self.click(result)
@@ -466,9 +489,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                     else:
                         self.default_config[key] = None
 
-        self.config_description.update({
-            dropdown_key: "配置默认隐藏，选择后展开对应配置项。"
-        })
+        self.config_description.update({dropdown_key: "配置默认隐藏，选择后展开对应配置项。"})
 
     def find_skip_story_button(self, frame=None):
         """查找剧情梗概页面的跳过剧情按钮，兼容多语言不同长度文本。"""
@@ -482,15 +503,19 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     def find_confirm(self):
         """查找对话框中的确认按钮，返回匹配的特征或 None。"""
         frame = self.next_frame()
-        return self.find_skip_story_button(frame=frame) or self.find_one(
-            feature=[FeatureList.confirm_button, FeatureList.confirm_button_2],
-            vertical_variance=0.01,
-            horizontal_variance=0.02,
-            frame=frame
-        ) or self.find_one(
-            feature=[FeatureList.confirm_button_2],
-            box=self.box_of_screen(0.5755, 0.5935, 0.5979, 0.6352),
-            frame=frame
+        return (
+            self.find_skip_story_button(frame=frame)
+            or self.find_one(
+                feature=[FeatureList.confirm_button, FeatureList.confirm_button_2],
+                vertical_variance=0.01,
+                horizontal_variance=0.02,
+                frame=frame,
+            )
+            or self.find_one(
+                feature=[FeatureList.confirm_button_2],
+                box=self.box_of_screen(0.5755, 0.5935, 0.5979, 0.6352),
+                frame=frame,
+            )
         )
 
     def _detect_with_scroll(
@@ -519,10 +544,10 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
 
             current_hash = perceptual_hash(box.crop_frame(frame))
             if last_hash is not None and hamming_distance(last_hash, current_hash) <= 1:
-                raise CannotFindException('Cannot find with scroll.')
+                raise CannotFindException("Cannot find with scroll.")
             last_hash = current_hash
 
-        raise CannotFindException('Cannot find with scroll.')
+        raise CannotFindException("Cannot find with scroll.")
 
     def detect_with_scroll(
         self,
@@ -542,7 +567,7 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                 scroll_x, scroll_y = box.center()
                 self.scroll(scroll_x, scroll_y, -scroll_count * max_scrolls, after_sleep=delay)
         if raise_if_not_found:
-            raise CannotFindException('Cannot find with scroll.')
+            raise CannotFindException("Cannot find with scroll.")
 
     @overload
     def loop(

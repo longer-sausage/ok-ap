@@ -18,10 +18,15 @@ class FrameworkOverrideMixin(TaskMixinBase):
         vertical_variance=0,
         threshold=0,
         use_gray_scale=False,
-        x=-1, y=-1, to_x=-1, to_y=-1,
-        width=-1, height=-1,
+        x=-1,
+        y=-1,
+        to_x=-1,
+        to_y=-1,
+        width=-1,
+        height=-1,
         box=None,
-        canny_lower=0, canny_higher=0,
+        canny_lower=0,
+        canny_higher=0,
         frame_processor=None,
         template=None,
         match_method=cv2.TM_CCOEFF_NORMED,
@@ -42,11 +47,28 @@ class FrameworkOverrideMixin(TaskMixinBase):
         else:
             feature_name = self.get_feature_by_resolution(feature_name)
         return super().find_feature(
-            feature_name, horizontal_variance, vertical_variance,
-            threshold, use_gray_scale, x, y, to_x, to_y,
-            width, height, box, canny_lower, canny_higher,
-            frame_processor, template, match_method, screenshot,
-            mask_function, frame, limit, target_height,
+            feature_name,
+            horizontal_variance,
+            vertical_variance,
+            threshold,
+            use_gray_scale,
+            x,
+            y,
+            to_x,
+            to_y,
+            width,
+            height,
+            box,
+            canny_lower,
+            canny_higher,
+            frame_processor,
+            template,
+            match_method,
+            screenshot,
+            mask_function,
+            frame,
+            limit,
+            target_height,
         )
 
     def find_one(
@@ -57,7 +79,8 @@ class FrameworkOverrideMixin(TaskMixinBase):
         threshold=0,
         use_gray_scale=False,
         box=None,
-        canny_lower=0, canny_higher=0,
+        canny_lower=0,
+        canny_higher=0,
         frame_processor=None,
         template=None,
         mask_function=None,
@@ -76,10 +99,22 @@ class FrameworkOverrideMixin(TaskMixinBase):
         if feature is not None and feature_name is None:
             feature_name = feature
         return super().find_one(
-            feature_name, horizontal_variance, vertical_variance,
-            threshold, use_gray_scale, box, canny_lower, canny_higher,
-            frame_processor, template, mask_function, frame,
-            match_method, screenshot, limit, target_height,
+            feature_name,
+            horizontal_variance,
+            vertical_variance,
+            threshold,
+            use_gray_scale,
+            box,
+            canny_lower,
+            canny_higher,
+            frame_processor,
+            template,
+            mask_function,
+            frame,
+            match_method,
+            screenshot,
+            limit,
+            target_height,
         )
 
     def click(self, x=-1, *args, **kwargs):
@@ -117,8 +152,14 @@ class FrameworkOverrideMixin(TaskMixinBase):
     def scroll_relative(self, x: float, y: float, count: int, after_sleep: float = 0) -> None:
         """按屏幕相对坐标比例滚轮。"""
         run_at_window_pos(
-            self.get_game_hwnd(), super().scroll_relative,
-            int(x * self.width), int(y * self.height), 0.5, x, y, count,
+            self.get_game_hwnd(),
+            super().scroll_relative,
+            int(x * self.width),
+            int(y * self.height),
+            0.5,
+            x,
+            y,
+            count,
         )
         if after_sleep > 0:
             self.sleep(after_sleep)

@@ -72,7 +72,9 @@ class ShinyScheduler(DefaultScheduler):
         if not self.task._can_drive():
             return False
         location = f" on segment {moving_segment + 1}" if moving_segment is not None else ""
-        self.task.logger.warning(f"Restarting shiny route from the first segment after {type(exc).__name__}{location}: {exc}")
+        self.task.logger.warning(
+            f"Restarting shiny route from the first segment after {type(exc).__name__}{location}: {exc}"
+        )
         return True
 
     def before_input(self):
@@ -85,13 +87,15 @@ class ShinyScheduler(DefaultScheduler):
             # The numbered party badges can acquire the marker's blue and gold
             # outline when a companion passes behind the translucent slots.
             if 917 <= x <= 944 and any(
-                contrast and abs(y - (116.75 + 42.5 * slot)) <= 12
-                for slot, contrast in enumerate(read_team_hud(frame))
+                contrast and abs(y - (116.75 + 42.5 * slot)) <= 12 for slot, contrast in enumerate(read_team_hud(frame))
             ):
                 continue
-            label = (max(0, x-37)/960, (y+10)/540, min(960, x+30)/960, min(540, y+48)/540)
-            if (shiny_badge_rim(view, x, y) or (x < 119 and y < 111 and self.task._map_hud(frame))
-                    or self.task._map_text(frame, "marker_distance", label)):
+            label = (max(0, x - 37) / 960, (y + 10) / 540, min(960, x + 30) / 960, min(540, y + 48) / 540)
+            if (
+                shiny_badge_rim(view, x, y)
+                or (x < 119 and y < 111 and self.task._map_hud(frame))
+                or self.task._map_text(frame, "marker_distance", label)
+            ):
                 raise RoutePause(self.task.tr("发现闪光奇波！已停止操作，请前往捕捉。"), frame)
 
     def _target_visible(self, frame):
@@ -104,8 +108,9 @@ class ShinyScheduler(DefaultScheduler):
             return True
         # The white character menu icon can blend into a bright sky mid-turn.
         # The minimap, party slots and explicit Mount prompt also establish the on-foot HUD.
-        if (not self.task._map_hud(frame)
-                and not (party_and_minimap_visible(frame) and self.task._riding(frame) is False)):
+        if not self.task._map_hud(frame) and not (
+            party_and_minimap_visible(frame) and self.task._riding(frame) is False
+        ):
             raise RouteNavigationError(self.task.tr("无法确认本途径点已清空。"))
         return self._target_visible(self.combat.acquire_target()) or self._target_visible(self.task.next_frame())
 
@@ -116,7 +121,11 @@ class ShinyScheduler(DefaultScheduler):
         for sidestep in ("a", "d", None):
             entered = self.combat.combat_once(raise_if_not_found=False)
             engaged = engaged or bool(entered)
-            if not entered or self.combat.last_result is None or self.combat.last_result.reason != ShinyRouteCombat.REPOSITION_REASON:
+            if (
+                not entered
+                or self.combat.last_result is None
+                or self.combat.last_result.reason != ShinyRouteCombat.REPOSITION_REASON
+            ):
                 return engaged
             if not has_kibo_target_lock(self.task.next_frame()):
                 return engaged
