@@ -5,7 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 from unittest import mock
 
-from src.tasks.account import account_scope_store as store
+from src.core import account_scope_store as store
 
 
 class TestAccountScopeStore(unittest.TestCase):
