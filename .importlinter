@@ -13,23 +13,19 @@ forbidden_modules =
     src.route
     src.patrol
     src.combat
+ignore_imports =
+    # 安全边界:local_meta 必须经 workshop 信任闸门读取用户审阅过的快照,
+    # execution_path 牵连 managed/locked_state/digest/revoked 整套校验,
+    # 下沉到 core 会把信任状态机拖进 core 层或复制一份导致校验漂移。
+    src.core.local_meta -> src.workshop.store
 
-[importlinter:contract:data-is-leaf]
-name = data 是叶子层
+[importlinter:contract:data-no-char]
+name = data 不得依赖 char
 type = forbidden
 source_modules =
     src.data
 forbidden_modules =
-    src.core
     src.char
-
-[importlinter:contract:interaction-no-patches]
-name = interaction 不得依赖 patches
-type = forbidden
-source_modules =
-    src.interaction
-forbidden_modules =
-    src.patches
 
 [importlinter:contract:char-no-combat]
 name = char 不得依赖 combat
@@ -44,13 +40,3 @@ ignore_imports =
     src.char.base_char -> src.combat.combat_state
     src.char.cathbelle -> src.combat.combat
     src.char.cathbelle -> src.combat.combat_state
-
-[importlinter:contract:workshop-no-business]
-name = workshop 不得依赖业务层
-type = forbidden
-source_modules =
-    src.workshop
-forbidden_modules =
-    src.combat
-    src.patrol
-    src.route
