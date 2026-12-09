@@ -199,6 +199,9 @@ venv.bak/
 .dmypy.json
 dmypy.json
 
+# import-linter 导入图缓存
+.import_linter_cache/
+
 # Pyre type checker
 .pyre/
 

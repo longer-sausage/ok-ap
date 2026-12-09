@@ -1,0 +1,42 @@
+[importlinter]
+root_package = src
+
+[importlinter:contract:core-is-independent]
+name = core 不得依赖上层
+type = forbidden
+source_modules =
+    src.core
+forbidden_modules =
+    src.tasks
+    src.workshop
+    src.patches
+    src.route
+    src.patrol
+    src.combat
+ignore_imports =
+    # 安全边界:local_meta 必须经 workshop 信任闸门读取用户审阅过的快照,
+    # execution_path 牵连 managed/locked_state/digest/revoked 整套校验,
+    # 下沉到 core 会把信任状态机拖进 core 层或复制一份导致校验漂移。
+    src.core.local_meta -> src.workshop.store
+
+[importlinter:contract:data-no-char]
+name = data 不得依赖 char
+type = forbidden
+source_modules =
+    src.data
+forbidden_modules =
+    src.char
+
+[importlinter:contract:char-no-combat]
+name = char 不得依赖 combat
+type = forbidden
+source_modules =
+    src.char
+forbidden_modules =
+    src.combat
+ignore_imports =
+    # 仅类型注解(TYPE_CHECKING 块),运行时不产生依赖。
+    src.char.base_char -> src.combat.combat
+    src.char.base_char -> src.combat.combat_state
+    src.char.cathbelle -> src.combat.combat
+    src.char.cathbelle -> src.combat.combat_state
