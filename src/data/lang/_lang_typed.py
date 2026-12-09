@@ -346,6 +346,16 @@ class SkipDialogModule(_LangModuleBaseT):
     """跳过.{0,6}剧情"""
 
 
+class SilverFarmModule(_LangModuleBaseT):
+    """silver_farm — OCR 语言节点（值取自 zh_CN）"""
+
+    defeat_all_enemies: re.Pattern[str]
+    """击败所有敌人"""
+
+    stardust_echo: re.Pattern[str]
+    """星沙颂痕"""
+
+
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
 
@@ -357,4 +367,5 @@ class _LangAccessorTyped:
     map_names: MapNamesModule
     map_ui: MapUiModule
     resource_gathering: ResourceGatheringModule
+    silver_farm: SilverFarmModule
     skip_dialog: SkipDialogModule

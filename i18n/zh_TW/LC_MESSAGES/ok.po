@@ -1536,3 +1536,79 @@ msgstr "子路線清單"
 
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "請先為每條子路線錄製至少一個途徑點。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "自动奇波练级"
+msgstr "自動奇波練級"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "在日渡尘影·塑流圆影反复重新挑战本间，切人放奇波技刷释放次数，自动提升奇波等级。"
+msgstr "在日渡塵影·塑流圓影反覆重新挑戰本間，切人放奇波技刷釋放次數，自動提升奇波等級。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "预设编队里的第几队（1~4）。5 队以后列表要滚动，暂不支持。"
+msgstr "預設編隊裡的第幾隊（1~4）。5 隊以後列表要捲動，暫不支援。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "一共刷多少轮，社区做法是 15 轮。"
+msgstr "一共刷多少輪，社群做法是 15 輪。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "入场后按住 W 走向光柱的时长，视距离微调。"
+msgstr "入場後按住 W 走向光柱的時長，視距離微調。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "进入委托界面"
+msgstr "進入委託介面"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "切到星协集会"
+msgstr "切到星協集會"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "打开日渡尘影"
+msgstr "開啟日渡塵影"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择塑流圆影"
+msgstr "選擇塑流圓影"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "拖动关卡列表到最左"
+msgstr "拖曳關卡列表到最左"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择第 {team} 小队"
+msgstr "選擇第 {team} 小隊"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到开始挑战按钮，停止任务"
+msgstr "找不到開始挑戰按鈕，停止任務"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到增益提示，按预设坐标关闭"
+msgstr "未等到增益提示，按預設座標關閉"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "向前走到光柱"
+msgstr "向前走到光柱"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到敌人出现，仍按预设序列释放奇波技"
+msgstr "未等到敵人出現，仍按預設序列釋放奇波技"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "依次切人放奇波技"
+msgstr "依序切人放奇波技"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到「重新挑战本间」，停止刷关"
+msgstr "找不到「重新挑戰本間」，停止刷關"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "第 {current}/{total} 轮完成"
+msgstr "第 {current}/{total} 輪完成"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "奇波练级完成"
+msgstr "奇波練級完成"

@@ -1,0 +1,18 @@
+{
+    "defeat_all_enemies": {
+        "zh_CN": {"pattern": "击败所有敌人"},
+        "zh_TW": {"pattern": "擊敗所有敵人"},
+        "en_US": {"pattern": "(?i)defeat all enemies"},
+        "ja_JP": {"pattern": "すべての敵を倒す"},
+        "ko_KR": {"pattern": "모든 적 처치"},
+        "es_ES": {"pattern": "(?i)derrota a todos los enemigos"}
+    },
+    "stardust_echo": {
+        "zh_CN": {"pattern": "星沙颂痕"},
+        "zh_TW": {"pattern": "星沙頌痕"},
+        "en_US": {"pattern": "(?i)stardust trace"},
+        "ja_JP": {"pattern": "星砂の痕"},
+        "ko_KR": {"pattern": "별모래 흔적"},
+        "es_ES": {"pattern": "(?i)huella de polvo estelar"}
+    }
+}

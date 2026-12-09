@@ -347,6 +347,431 @@
       "file_name": "home_hatch_list.png",
       "width": 2560,
       "height": 1440
+    },
+    {
+      "id": 1001,
+      "file_name": "commission_society_tab.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 1002,
+      "file_name": "society_abyss_card.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 1003,
+      "file_name": "abyss_shop_entry.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 1004,
+      "file_name": "stage_detail.png",
+      "width": 1920,
+      "height": 1080
+    },
+    {
+      "id": 1005,
+      "file_name": "retry_pause.png",
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "categories": [
+    {
+      "id": 1,
+      "name": "confirm_button"
+    },
+    {
+      "id": 2,
+      "name": "close_button"
+    },
+    {
+      "id": 3,
+      "name": "login_out"
+    },
+    {
+      "id": 4,
+      "name": "confirm_button_2"
+    },
+    {
+      "id": 5,
+      "name": "login_in"
+    },
+    {
+      "id": 6,
+      "name": "account_switch"
+    },
+    {
+      "id": 7,
+      "name": "interact_mining",
+      "supercategory": ""
+    },
+    {
+      "id": 8,
+      "name": "skip_confirm",
+      "supercategory": ""
+    },
+    {
+      "id": 9,
+      "name": "treasure_icon",
+      "supercategory": ""
+    },
+    {
+      "id": 10,
+      "name": "treasure_key_icon",
+      "supercategory": ""
+    },
+    {
+      "id": 11,
+      "name": "star_link_icon",
+      "supercategory": ""
+    },
+    {
+      "id": 12,
+      "name": "char_button",
+      "supercategory": ""
+    },
+    {
+      "id": 13,
+      "name": "menu_backpack",
+      "supercategory": ""
+    },
+    {
+      "id": 14,
+      "name": "interact_logging",
+      "supercategory": ""
+    },
+    {
+      "id": 15,
+      "name": "home_kibo_manage",
+      "supercategory": ""
+    },
+    {
+      "id": 16,
+      "name": "home_building_check",
+      "supercategory": ""
+    },
+    {
+      "id": 17,
+      "name": "home_restaurant_check",
+      "supercategory": ""
+    },
+    {
+      "id": 18,
+      "name": "home_building_crafting_table",
+      "supercategory": ""
+    },
+    {
+      "id": 20,
+      "name": "home_claim_cross",
+      "supercategory": ""
+    },
+    {
+      "id": 21,
+      "name": "home_building_pot",
+      "supercategory": ""
+    },
+    {
+      "id": 23,
+      "name": "pot_category_all_activated",
+      "supercategory": ""
+    },
+    {
+      "id": 24,
+      "name": "food_little_bobo",
+      "supercategory": ""
+    },
+    {
+      "id": 25,
+      "name": "home_levelup_popup",
+      "supercategory": ""
+    },
+    {
+      "id": 26,
+      "name": "home_ranch_claim",
+      "supercategory": ""
+    },
+    {
+      "id": 27,
+      "name": "commission_check",
+      "supercategory": ""
+    },
+    {
+      "id": 28,
+      "name": "commission_daily_material_check",
+      "supercategory": ""
+    },
+    {
+      "id": 29,
+      "name": "commission_daily_boss_check",
+      "supercategory": ""
+    },
+    {
+      "id": 30,
+      "name": "commission_daily_equipment_check",
+      "supercategory": ""
+    },
+    {
+      "id": 33,
+      "name": "auto_combat_check",
+      "supercategory": ""
+    },
+    {
+      "id": 34,
+      "name": "auto_combat_setting",
+      "supercategory": ""
+    },
+    {
+      "id": 37,
+      "name": "mail_button_claim_all",
+      "supercategory": ""
+    },
+    {
+      "id": 38,
+      "name": "confirm_button_3",
+      "supercategory": ""
+    },
+    {
+      "id": 39,
+      "name": "claim_popup",
+      "supercategory": ""
+    },
+    {
+      "id": 40,
+      "name": "shop_check",
+      "supercategory": ""
+    },
+    {
+      "id": 41,
+      "name": "shop_click_1_check",
+      "supercategory": ""
+    },
+    {
+      "id": 42,
+      "name": "shop_click_2_check",
+      "supercategory": ""
+    },
+    {
+      "id": 45,
+      "name": "active_daily_check",
+      "supercategory": ""
+    },
+    {
+      "id": 46,
+      "name": "active_weekly_check",
+      "supercategory": ""
+    },
+    {
+      "id": 47,
+      "name": "active_daily_claim_task",
+      "supercategory": ""
+    },
+    {
+      "id": 48,
+      "name": "active_weekly_claim_task",
+      "supercategory": ""
+    },
+    {
+      "id": 49,
+      "name": "active_daily_exclamation_mark",
+      "supercategory": ""
+    },
+    {
+      "id": 50,
+      "name": "active_weekly_exclamation_mark",
+      "supercategory": ""
+    },
+    {
+      "id": 51,
+      "name": "big_month_card_task_check",
+      "supercategory": ""
+    },
+    {
+      "id": 52,
+      "name": "big_month_card_button_claim_all",
+      "supercategory": ""
+    },
+    {
+      "id": 53,
+      "name": "big_month_card_reward_check",
+      "supercategory": ""
+    },
+    {
+      "id": 54,
+      "name": "big_month_card_levelup_popup",
+      "supercategory": ""
+    },
+    {
+      "id": 55,
+      "name": "big_month_card_check",
+      "supercategory": ""
+    },
+    {
+      "id": 56,
+      "name": "skip_dialog",
+      "supercategory": ""
+    },
+    {
+      "id": 57,
+      "name": "tutorial_arrow_right",
+      "supercategory": ""
+    },
+    {
+      "id": 58,
+      "name": "tutorial_close",
+      "supercategory": ""
+    },
+    {
+      "id": 59,
+      "name": "dialog_remember_uncheck",
+      "supercategory": ""
+    },
+    {
+      "id": 60,
+      "name": "dialog_remember_check",
+      "supercategory": ""
+    },
+    {
+      "id": 61,
+      "name": "interact_collect",
+      "supercategory": ""
+    },
+    {
+      "id": 62,
+      "name": "shop_limited_tab_icon",
+      "supercategory": ""
+    },
+    {
+      "id": 63,
+      "name": "home_building_claim",
+      "supercategory": ""
+    },
+    {
+      "id": 64,
+      "name": "interact_collect_key",
+      "supercategory": ""
+    },
+    {
+      "id": 65,
+      "name": "active_check",
+      "supercategory": ""
+    },
+    {
+      "id": 66,
+      "name": "mail_claimed_popup",
+      "supercategory": ""
+    },
+    {
+      "id": 67,
+      "name": "home_order_sell",
+      "supercategory": ""
+    },
+    {
+      "id": 68,
+      "name": "mail_all_icon",
+      "supercategory": ""
+    },
+    {
+      "id": 69,
+      "name": "home_building_manage",
+      "supercategory": "features"
+    },
+    {
+      "id": 70,
+      "name": "home_hatch_station",
+      "supercategory": "features"
+    },
+    {
+      "id": 71,
+      "name": "home_hatch_collect",
+      "supercategory": "features"
+    },
+    {
+      "id": 72,
+      "name": "home_hatch_result",
+      "supercategory": "features"
+    },
+    {
+      "id": 73,
+      "name": "small_month_card",
+      "supercategory": ""
+    },
+    {
+      "id": 75,
+      "name": "home_building_resonance",
+      "supercategory": "features"
+    },
+    {
+      "id": 76,
+      "name": "home_building_elemental_kiln",
+      "supercategory": "features"
+    },
+    {
+      "id": 77,
+      "name": "home_building_mill",
+      "supercategory": "features"
+    },
+    {
+      "id": 78,
+      "name": "home_building_forge",
+      "supercategory": "features"
+    },
+    {
+      "id": 80,
+      "name": "home_building_tannery",
+      "supercategory": "features"
+    },
+    {
+      "id": 81,
+      "name": "home_building_weavery",
+      "supercategory": "features"
+    },
+    {
+      "id": 82,
+      "name": "home_building_smeltery",
+      "supercategory": "features"
+    },
+    {
+      "id": 83,
+      "name": "home_building_kitchen",
+      "supercategory": "features"
+    },
+    {
+      "id": 84,
+      "name": "home_building_alchemy",
+      "supercategory": "features"
+    },
+    {
+      "id": 85,
+      "name": "home_building_workshop",
+      "supercategory": "features"
+    },
+    {
+      "id": 1001,
+      "name": "silver_tab_society"
+    },
+    {
+      "id": 1002,
+      "name": "silver_card_abyss"
+    },
+    {
+      "id": 1003,
+      "name": "silver_shop"
+    },
+    {
+      "id": 1004,
+      "name": "silver_team_btn"
+    },
+    {
+      "id": 1005,
+      "name": "silver_start_btn"
+    },
+    {
+      "id": 1006,
+      "name": "silver_retry"
     }
   ],
   "annotations": [
@@ -1324,377 +1749,84 @@
       ],
       "area": 14170,
       "iscrowd": 0
-    }
-  ],
-  "categories": [
-    {
-      "id": 1,
-      "name": "confirm_button"
-    },
-    {
-      "id": 2,
-      "name": "close_button"
-    },
-    {
-      "id": 3,
-      "name": "login_out"
-    },
-    {
-      "id": 4,
-      "name": "confirm_button_2"
-    },
-    {
-      "id": 5,
-      "name": "login_in"
-    },
-    {
-      "id": 6,
-      "name": "account_switch"
-    },
-    {
-      "id": 7,
-      "name": "interact_mining",
-      "supercategory": ""
-    },
-    {
-      "id": 8,
-      "name": "skip_confirm",
-      "supercategory": ""
-    },
-    {
-      "id": 9,
-      "name": "treasure_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 10,
-      "name": "treasure_key_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 11,
-      "name": "star_link_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 12,
-      "name": "char_button",
-      "supercategory": ""
-    },
-    {
-      "id": 13,
-      "name": "menu_backpack",
-      "supercategory": ""
-    },
-    {
-      "id": 14,
-      "name": "interact_logging",
-      "supercategory": ""
-    },
-    {
-      "id": 15,
-      "name": "home_kibo_manage",
-      "supercategory": ""
-    },
-    {
-      "id": 16,
-      "name": "home_building_check",
-      "supercategory": ""
-    },
-    {
-      "id": 17,
-      "name": "home_restaurant_check",
-      "supercategory": ""
-    },
-    {
-      "id": 18,
-      "name": "home_building_crafting_table",
-      "supercategory": ""
-    },
-    {
-      "id": 20,
-      "name": "home_claim_cross",
-      "supercategory": ""
-    },
-    {
-      "id": 21,
-      "name": "home_building_pot",
-      "supercategory": ""
-    },
-    {
-      "id": 23,
-      "name": "pot_category_all_activated",
-      "supercategory": ""
-    },
-    {
-      "id": 24,
-      "name": "food_little_bobo",
-      "supercategory": ""
-    },
-    {
-      "id": 25,
-      "name": "home_levelup_popup",
-      "supercategory": ""
-    },
-    {
-      "id": 26,
-      "name": "home_ranch_claim",
-      "supercategory": ""
-    },
-    {
-      "id": 27,
-      "name": "commission_check",
-      "supercategory": ""
-    },
-    {
-      "id": 28,
-      "name": "commission_daily_material_check",
-      "supercategory": ""
-    },
-    {
-      "id": 29,
-      "name": "commission_daily_boss_check",
-      "supercategory": ""
-    },
-    {
-      "id": 30,
-      "name": "commission_daily_equipment_check",
-      "supercategory": ""
-    },
-    {
-      "id": 33,
-      "name": "auto_combat_check",
-      "supercategory": ""
-    },
-    {
-      "id": 34,
-      "name": "auto_combat_setting",
-      "supercategory": ""
-    },
-    {
-      "id": 37,
-      "name": "mail_button_claim_all",
-      "supercategory": ""
-    },
-    {
-      "id": 38,
-      "name": "confirm_button_3",
-      "supercategory": ""
-    },
-    {
-      "id": 39,
-      "name": "claim_popup",
-      "supercategory": ""
-    },
-    {
-      "id": 40,
-      "name": "shop_check",
-      "supercategory": ""
-    },
-    {
-      "id": 41,
-      "name": "shop_click_1_check",
-      "supercategory": ""
-    },
-    {
-      "id": 42,
-      "name": "shop_click_2_check",
-      "supercategory": ""
-    },
-    {
-      "id": 45,
-      "name": "active_daily_check",
-      "supercategory": ""
-    },
-    {
-      "id": 46,
-      "name": "active_weekly_check",
-      "supercategory": ""
-    },
-    {
-      "id": 47,
-      "name": "active_daily_claim_task",
-      "supercategory": ""
-    },
-    {
-      "id": 48,
-      "name": "active_weekly_claim_task",
-      "supercategory": ""
-    },
-    {
-      "id": 49,
-      "name": "active_daily_exclamation_mark",
-      "supercategory": ""
-    },
-    {
-      "id": 50,
-      "name": "active_weekly_exclamation_mark",
-      "supercategory": ""
-    },
-    {
-      "id": 51,
-      "name": "big_month_card_task_check",
-      "supercategory": ""
-    },
-    {
-      "id": 52,
-      "name": "big_month_card_button_claim_all",
-      "supercategory": ""
-    },
-    {
-      "id": 53,
-      "name": "big_month_card_reward_check",
-      "supercategory": ""
-    },
-    {
-      "id": 54,
-      "name": "big_month_card_levelup_popup",
-      "supercategory": ""
-    },
-    {
-      "id": 55,
-      "name": "big_month_card_check",
-      "supercategory": ""
-    },
-    {
-      "id": 56,
-      "name": "skip_dialog",
-      "supercategory": ""
-    },
-    {
-      "id": 57,
-      "name": "tutorial_arrow_right",
-      "supercategory": ""
-    },
-    {
-      "id": 58,
-      "name": "tutorial_close",
-      "supercategory": ""
-    },
-    {
-      "id": 59,
-      "name": "dialog_remember_uncheck",
-      "supercategory": ""
-    },
-    {
-      "id": 60,
-      "name": "dialog_remember_check",
-      "supercategory": ""
-    },
-    {
-      "id": 61,
-      "name": "interact_collect",
-      "supercategory": ""
-    },
-    {
-      "id": 62,
-      "name": "shop_limited_tab_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 63,
-      "name": "home_building_claim",
-      "supercategory": ""
-    },
-    {
-      "id": 64,
-      "name": "interact_collect_key",
-      "supercategory": ""
-    },
-    {
-      "id": 65,
-      "name": "active_check",
-      "supercategory": ""
-    },
-    {
-      "id": 66,
-      "name": "mail_claimed_popup",
-      "supercategory": ""
-    },
-    {
-      "id": 67,
-      "name": "home_order_sell",
-      "supercategory": ""
-    },
-    {
-      "id": 68,
-      "name": "mail_all_icon",
-      "supercategory": ""
-    },
-    {
-      "id": 69,
-      "name": "home_building_manage",
-      "supercategory": "features"
-    },
-    {
-      "id": 70,
-      "name": "home_hatch_station",
-      "supercategory": "features"
-    },
-    {
-      "id": 71,
-      "name": "home_hatch_collect",
-      "supercategory": "features"
-    },
-    {
-      "id": 72,
-      "name": "home_hatch_result",
-      "supercategory": "features"
-    },
-    {
-      "id": 73,
-      "name": "small_month_card",
-      "supercategory": ""
-    },
-    {
-      "id": 75,
-      "name": "home_building_resonance",
-      "supercategory": "features"
-    },
-    {
-      "id": 76,
-      "name": "home_building_elemental_kiln",
-      "supercategory": "features"
-    },
-    {
-      "id": 77,
-      "name": "home_building_mill",
-      "supercategory": "features"
-    },
-    {
-      "id": 78,
-      "name": "home_building_forge",
-      "supercategory": "features"
-    },
-    {
-      "id": 80,
-      "name": "home_building_tannery",
-      "supercategory": "features"
-    },
-    {
-      "id": 81,
-      "name": "home_building_weavery",
-      "supercategory": "features"
-    },
-    {
-      "id": 82,
-      "name": "home_building_smeltery",
-      "supercategory": "features"
-    },
-    {
-      "id": 83,
-      "name": "home_building_kitchen",
-      "supercategory": "features"
-    },
-    {
-      "id": 84,
-      "name": "home_building_alchemy",
-      "supercategory": "features"
     },
     {
-      "id": 85,
-      "name": "home_building_workshop",
-      "supercategory": "features"
+      "id": 1001,
+      "image_id": 1001,
+      "category_id": 1001,
+      "bbox": [
+        860,
+        985,
+        320,
+        60
+      ],
+      "area": 19200,
+      "iscrowd": 0
+    },
+    {
+      "id": 1002,
+      "image_id": 1002,
+      "category_id": 1002,
+      "bbox": [
+        1560,
+        612,
+        200,
+        48
+      ],
+      "area": 9600,
+      "iscrowd": 0
+    },
+    {
+      "id": 1003,
+      "image_id": 1003,
+      "category_id": 1003,
+      "bbox": [
+        1519,
+        900,
+        280,
+        90
+      ],
+      "area": 25200,
+      "iscrowd": 0
+    },
+    {
+      "id": 1004,
+      "image_id": 1004,
+      "category_id": 1004,
+      "bbox": [
+        1003,
+        821,
+        160,
+        80
+      ],
+      "area": 12800,
+      "iscrowd": 0
+    },
+    {
+      "id": 1005,
+      "image_id": 1004,
+      "category_id": 1005,
+      "bbox": [
+        1271,
+        816,
+        365,
+        85
+      ],
+      "area": 31025,
+      "iscrowd": 0
+    },
+    {
+      "id": 1006,
+      "image_id": 1005,
+      "category_id": 1006,
+      "bbox": [
+        895,
+        688,
+        200,
+        84
+      ],
+      "area": 16800,
+      "iscrowd": 0
     }
   ]
 }

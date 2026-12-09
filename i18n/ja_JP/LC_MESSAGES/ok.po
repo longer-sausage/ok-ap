@@ -1632,3 +1632,79 @@ msgstr "サブルート一覧"
 
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "各サブルートに少なくとも1つの経由地を録画してください。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "自动奇波练级"
+msgstr "自動キポレベリング"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "在日渡尘影·塑流圆影反复重新挑战本间，切人放奇波技刷释放次数，自动提升奇波等级。"
+msgstr "日渡塵影・塑流円影で本間を繰り返し再挑戦し、キャラを切り替えてキポスキルを発動させ、キポレベルを自動で上げます。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "预设编队里的第几队（1~4）。5 队以后列表要滚动，暂不支持。"
+msgstr "プリセット編隊の何番目か（1~4）。5番以降はスクロールが必要なため未対応。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "一共刷多少轮，社区做法是 15 轮。"
+msgstr "周回数。コミュニティでは15周が推奨されています。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "入场后按住 W 走向光柱的时长，视距离微调。"
+msgstr "入場後にWを押し続けて光柱まで移動。距離に合わせて時間を調整。"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "进入委托界面"
+msgstr "委託画面に入る"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "切到星协集会"
+msgstr "星協集会に切り替え"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "打开日渡尘影"
+msgstr "日渡塵影を開く"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择塑流圆影"
+msgstr "塑流円影を選択"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "拖动关卡列表到最左"
+msgstr "ステージ一覧を左端までドラッグ"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择第 {team} 小队"
+msgstr "第{team}チームを選択"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到开始挑战按钮，停止任务"
+msgstr "挑戦開始ボタンが見つからないため停止します"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到增益提示，按预设坐标关闭"
+msgstr "バフ表示が確認できないため、プリセット座標で閉じます"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "向前走到光柱"
+msgstr "光柱まで前進"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到敌人出现，仍按预设序列释放奇波技"
+msgstr "敵が出現しないため、プリセットの順序でキポスキルを発動します"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "依次切人放奇波技"
+msgstr "順番にキャラを切り替えてキポスキルを使う"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到「重新挑战本间」，停止刷关"
+msgstr "「本間を再挑戦」が見つからないため停止します"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "第 {current}/{total} 轮完成"
+msgstr "{current}/{total} 周目完了"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "奇波练级完成"
+msgstr "キポレベリング完了"

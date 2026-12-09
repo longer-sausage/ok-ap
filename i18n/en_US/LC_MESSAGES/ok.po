@@ -1536,3 +1536,79 @@ msgstr "Sub-routes"
 
 msgid "请先为每条子路线录制至少一个途径点。"
 msgstr "Record at least one waypoint for every sub-route first."
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "自动奇波练级"
+msgstr "Auto Qipo Leveling"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "在日渡尘影·塑流圆影反复重新挑战本间，切人放奇波技刷释放次数，自动提升奇波等级。"
+msgstr "Repeatedly retry the instance at Rishu Shadow - Flowing Circle, switching characters to trigger Qipo skills, automatically raising Qipo levels."
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "预设编队里的第几队（1~4）。5 队以后列表要滚动，暂不支持。"
+msgstr "Which preset team to use (1~4). Teams beyond 5 require scrolling, not supported yet."
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "一共刷多少轮，社区做法是 15 轮。"
+msgstr "How many rounds to farm; the community recommends 15."
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "入场后按住 W 走向光柱的时长，视距离微调。"
+msgstr "Hold W after entering to walk toward the light pillar; adjust the duration to fit the distance."
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "进入委托界面"
+msgstr "Entering commission screen"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "切到星协集会"
+msgstr "Switch to Star Association Gathering"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "打开日渡尘影"
+msgstr "Open Rishu Shadow"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择塑流圆影"
+msgstr "Select Flowing Circle"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "拖动关卡列表到最左"
+msgstr "Drag the stage list all the way left"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "选择第 {team} 小队"
+msgstr "Select team {team}"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到开始挑战按钮，停止任务"
+msgstr "Could not find the Start Challenge button; stopping task"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到增益提示，按预设坐标关闭"
+msgstr "Buff prompt not detected; closing using preset coordinates"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "向前走到光柱"
+msgstr "Walk forward to the light pillar"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未等到敌人出现，仍按预设序列释放奇波技"
+msgstr "Enemies did not appear; triggering Qipo skills using the preset sequence anyway"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "依次切人放奇波技"
+msgstr "Switch characters in order and use Qipo skills"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "未找到「重新挑战本间」，停止刷关"
+msgstr "Could not find \"Retry This Instance\"; stopping"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "第 {current}/{total} 轮完成"
+msgstr "Round {current}/{total} complete"
+
+#: src/tasks/onetime/silver_farm_task.py
+msgid "奇波练级完成"
+msgstr "Qipo leveling complete"
