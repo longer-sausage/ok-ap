@@ -18,8 +18,8 @@ import re
 import unicodedata
 
 import numpy as np
-
 from ok import TaskDisabledException
+
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.page import page_home, page_home_building
