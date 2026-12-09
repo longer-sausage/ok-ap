@@ -341,6 +341,18 @@
       "file_name": "screenshot_20261208_164835.png",
       "width": 1920,
       "height": 1080
+    },
+    {
+      "id": 78,
+      "file_name": "seed_shop_list.png",
+      "width": 2560,
+      "height": 1440
+    },
+    {
+      "id": 79,
+      "file_name": "seed_shop_panel.png",
+      "width": 2560,
+      "height": 1440
     }
   ],
   "annotations": [
@@ -1214,6 +1226,149 @@
       ],
       "area": 15936.0,
       "iscrowd": 0
+    },
+    {
+      "id": 108,
+      "image_id": 79,
+      "category_id": 74,
+      "bbox": [
+        2043,
+        1310,
+        344,
+        65
+      ],
+      "area": 22360,
+      "iscrowd": 0
+    },
+    {
+      "id": 109,
+      "image_id": 78,
+      "category_id": 75,
+      "bbox": [
+        467,
+        779,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 110,
+      "image_id": 78,
+      "category_id": 76,
+      "bbox": [
+        706,
+        467,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 111,
+      "image_id": 79,
+      "category_id": 77,
+      "bbox": [
+        2274,
+        1190,
+        60,
+        60
+      ],
+      "area": 3600,
+      "iscrowd": 0
+    },
+    {
+      "id": 112,
+      "image_id": 79,
+      "category_id": 78,
+      "bbox": [
+        1637,
+        1193,
+        56,
+        56
+      ],
+      "area": 3136,
+      "iscrowd": 0
+    },
+    {
+      "id": 113,
+      "image_id": 78,
+      "category_id": 79,
+      "bbox": [
+        467,
+        467,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 114,
+      "image_id": 78,
+      "category_id": 80,
+      "bbox": [
+        467,
+        1092,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 115,
+      "image_id": 78,
+      "category_id": 81,
+      "bbox": [
+        460,
+        215,
+        271,
+        57
+      ],
+      "area": 15447,
+      "iscrowd": 0
+    },
+    {
+      "id": 116,
+      "image_id": 78,
+      "category_id": 82,
+      "bbox": [
+        228,
+        779,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 117,
+      "image_id": 78,
+      "category_id": 83,
+      "bbox": [
+        228,
+        467,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
+    },
+    {
+      "id": 118,
+      "image_id": 78,
+      "category_id": 84,
+      "bbox": [
+        706,
+        779,
+        110,
+        58
+      ],
+      "area": 6380,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -1545,6 +1700,50 @@
       "id": 73,
       "name": "small_month_card",
       "supercategory": ""
+    },
+    {
+      "id": 74,
+      "name": "seed_shop_buy"
+    },
+    {
+      "id": 75,
+      "name": "seed_shop_cabbage"
+    },
+    {
+      "id": 76,
+      "name": "seed_shop_corn"
+    },
+    {
+      "id": 77,
+      "name": "seed_shop_max"
+    },
+    {
+      "id": 78,
+      "name": "seed_shop_min"
+    },
+    {
+      "id": 79,
+      "name": "seed_shop_newmoon_potato"
+    },
+    {
+      "id": 80,
+      "name": "seed_shop_pie_fruit"
+    },
+    {
+      "id": 81,
+      "name": "seed_shop_title"
+    },
+    {
+      "id": 82,
+      "name": "seed_shop_tomato"
+    },
+    {
+      "id": 83,
+      "name": "seed_shop_wheat"
+    },
+    {
+      "id": 84,
+      "name": "seed_shop_wolfpepper"
     }
   ]
 }
