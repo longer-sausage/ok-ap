@@ -38,6 +38,7 @@ class RecordingControl:
 
 
 class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
+    route_config_key: str
     # Only new-route capture has no directory yet.
     new_route_types = META
 
@@ -46,7 +47,12 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         self._control = None
         self.scheduler: BaseScheduler | None = None
         self.running_route_key = None
+        self.single_route_key = None
         self._next_inspection = 0.0
+
+    def _configured_queue(self):
+        raw = self.config.get(self.route_config_key, ())
+        return tuple(raw) if isinstance(raw, (list, tuple)) else ()
 
     def active_time(self):
         # An editor job can run while the ordinary task scheduler is paused.
@@ -214,16 +220,30 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         area, point = nearby[0]
         return area, point, (position.x, position.z)
 
-    def edit_segment(self, route, index, control, report, store=route_store):
+    def add_subroute(self, route: Route, *, name: str = "", store=route_store, control=None):
         with self.watching(route.type_id, route, control=control):
-            path = self._record_motion(route, index, control, report)
+            area, point, origin = self._find_origin()
+            if control:
+                control.check()
+            return store.add_subroute(route, area, point, origin, name=name)
+
+    def edit_segment(self, route, index, control, report, store=route_store, *, subroute: int = 0):
+        with self.watching(route.type_id, route, control=control):
+            target = route.subroutes[subroute] if isinstance(route, Route) and (subroute or route.is_multi) else route
+            path = self._record_motion(target, index, control, report)
             control.check()
+            if subroute:
+                return store.save_segment(route, index, path, subroute=subroute)
             return store.save_segment(route, index, path)
 
-    def preview_segment(self, route, index, *, control=None):
+    def preview_segment(self, route, index, *, control=None, subroute: int = 0):
         with self.watching(route.type_id, route, control=control):
             self._manual_frame()
-            self.replay_segment(route, index, route.segment(index))
+            if isinstance(route, Route) and (subroute or route.is_multi):
+                global_index = route.subroute_offset(subroute) + index
+                self.replay_segment(route, global_index, route.segment(index, subroute=subroute))
+            else:
+                self.replay_segment(route, index, route.segment(index))
 
     def run_route(self, route: Route, *, scheduler=None):
         """Use this route's meta.py, or supply a class/factory for this run only."""

@@ -66,7 +66,7 @@ def verify_release(release: dict, key: bytes, work_id: int, version_id: int) -> 
     if (
         release.get("work_id") != work_id
         or release.get("version_id") != version_id
-        or release.get("type") not in ("route", "combat")
+        or release.get("type") not in ("route", "combat", "patrol")
         or not re.fullmatch(r"[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}", str(release.get("version")))
         or not re.fullmatch(r"[a-f0-9]{64}", str(release.get("sha256")))
         or type(release.get("file_size")) is not int

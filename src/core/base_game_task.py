@@ -16,11 +16,18 @@ from src.core.config_migration import migrate_config_file_keys, migrate_config_v
 from src.core.game_window import find_game_hwnd
 from src.data.feature_list import FeatureList
 from src.data.lang import get_lang_accessor
-from src.data.page import PageNotFoundError, page_claim_popup, page_main
+from src.data.page import (
+    PageNotFoundError,
+    page_claim_popup,
+    page_login,
+    page_main,
+    page_small_month_card,
+)
 from src.image.button_detector import ButtonThresholds
 from src.image.frame_processes import make_hsv_isolator
 from src.image.hsv_config import HSVRange
 from src.image.stability import hamming_distance, perceptual_hash
+from src.interaction.child_session import is_child_session_window
 from src.interaction.screen_position import ScreenPosition
 
 # 剧情梗概页右侧「跳过剧情 / ストーリーをスキップ」完整按钮区域（1920x1080: 1083,770 -> 1513,826）。
@@ -67,6 +74,8 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
     """
 
     previous_trigger_config: str | None = None
+    ensure_main_on_start: bool = True
+    start_ensure_main_timeout: float = 90.0
     config: dict[str, TaskConfigValue]
     default_config: dict[str, TaskConfigValue]
     config_type: dict[str, ConfigTypeSpec]
@@ -405,15 +414,49 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
                 return
         raise RuntimeError("Failed to ensure main.")
 
+    def should_ensure_main_on_start(self) -> bool:
+        """一次性任务由执行器启动前，是否自动处理登录并返回主界面。"""
+        return (
+            bool(self.ensure_main_on_start)
+            and not isinstance(self, TriggerTask)
+            and bool(getattr(self, "needs_frame", True))
+        )
+
+    def _has_login_out_button(self, frame=None) -> bool:
+        return (
+            self.find_one(
+                feature=[FeatureList.login_out],
+                mask_function=make_hsv_isolator(HSVRange.WHITE),
+                box=self.box_of_screen(0.92, 0.65, 0.99, 0.99),
+                frame=frame,
+            )
+            is not None
+        )
+
+    def is_login_screen(self, frame=None) -> bool:
+        """判断当前画面是否处于登录页、登录加载或小月卡等启动登录阶段。"""
+        current = self.frame if frame is None else frame
+        if current is None:
+            return False
+        if self.is_loading_screen(current):
+            return True
+        if frame is None or frame is getattr(self.executor, "frame", None):
+            return (
+                self.ui_page_appear(page_login)
+                or self.ui_page_appear(page_small_month_card)
+                or self._has_login_out_button(frame=frame)
+            )
+        return (
+            self._ui_page_appear_in_frame(page_login, current)
+            or self._ui_page_appear_in_frame(page_small_month_card, current)
+            or self._has_login_out_button(frame=current)
+        )
+
     def handle_login(self):
         """
         处理登录界面的各种弹窗（月卡、签到、奖励等）。
         """
-        if not self._logged_in and self.find_one(
-            feature=[FeatureList.login_out],
-            mask_function=make_hsv_isolator(HSVRange.WHITE),
-            box=self.box_of_screen(0.92, 0.65, 0.99, 0.99),
-        ):
+        if not self._logged_in and self._has_login_out_button():
             self.click(0.5, 0.5)
             return True
         return False
@@ -445,11 +488,13 @@ class BaseGameTask(RuntimeMixin, UIMixin, MapMixin, FrameworkOverrideMixin, Base
 
     def get_game_hwnd(self) -> int:
         """Return the game hwnd resolved from the configured window features."""
+        device_manager = getattr(getattr(self, "executor", None), "device_manager", None)
+        hwnd_window = getattr(device_manager, "hwnd_window", None)
+        if is_child_session_window(hwnd_window):
+            return 0
         hwnd = find_game_hwnd(app_config.get("windows", {}))
         if hwnd:
             return hwnd
-        device_manager = getattr(getattr(self, "executor", None), "device_manager", None)
-        hwnd_window = getattr(device_manager, "hwnd_window", None)
         return getattr(hwnd_window, "hwnd", 0)
 
     def register_config_groups(self, groups: dict, dropdown_name: str = "配置选择"):

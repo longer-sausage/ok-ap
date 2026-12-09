@@ -21,8 +21,9 @@ from src.data.game_map import map_catalog
 from src.image.combat_hud import battle_visible, on_foot_attack_visible
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
+from src.interaction.child_session import child_session_window_id, is_child_session_window
 from src.interaction.key_mapping import key_mapping
-from src.route.store import POINT_RADIUS, RoutePose
+from src.route.store import POINT_RADIUS, Route, RoutePose
 
 if TYPE_CHECKING:
     from src.core.base_game_task import BaseGameTask
@@ -114,9 +115,9 @@ class RouteKeys:
         self.thread.start()
         return self
 
-    def set(self, *keys):
+    def set(self, *keys, max_hold=0.65):
         with self.lock:
-            self.until = time.monotonic() + 0.65
+            self.until = time.monotonic() + min(0.65, max_hold)
             wanted = set(keys) if self.can_move() else set()
             _release_keys(self.interaction, self.held, self.held - wanted)
             for key in keys:
@@ -386,6 +387,14 @@ class FlightControl:
         return lift, round(np.clip(0.65 * pitch, -70, 70)) if abs(pitch) > 5 else 0
 
 
+def _segment_target(route, index):
+    if isinstance(route, Route) and len(route.subroutes) > 1:
+        sub_index, local_index = route.subroute_of(index)
+        target = route.subroutes[sub_index]
+        return target, target.start(local_index)
+    return route, route.start(index)
+
+
 class RouteNavigationMixin(_RouteNavigationBase):
     def _riding(self, frame):
         words = self.ocr(0.79, 0.525, 0.992, 0.79, frame=frame)
@@ -400,6 +409,31 @@ class RouteNavigationMixin(_RouteNavigationBase):
             ):
                 return state
         return None
+
+    def _ensure_airborne(self):
+        # T can put a land-capable mount on the ground. Its HUD explicitly
+        # requests a double tap; holding Space here only repeats a ground jump.
+        region = (0.81, 0.49, 0.993, 0.76)
+        labels = self.lang.cloud_route
+        takeoff = labels.matchers_for_all_locales("takeoff")
+        altitude = labels.matchers_for_all_locales("altitude")
+        for _ in range(2):
+            for frame in self.loop(time_out=1.2, raise_if_time_out=False):
+                if self.ocr(*region, frame=frame, match=altitude):
+                    return
+                if self.ocr(*region, frame=frame, match=takeoff):
+                    break
+            else:
+                continue
+            if not self._can_drive():
+                break
+            self.send_key("space", down_time=0.055, after_sleep=0.055)
+            self.send_key("space", down_time=0.07, after_sleep=0.45)
+            for frame in self.loop(time_out=1.2, raise_if_time_out=False):
+                if self.ocr(*region, frame=frame, match=altitude):
+                    self.logger.info("Confirmed airborne mount")
+                    return
+        raise RouteNavigationError(self.tr("未能确认骑乘状态。"))
 
     def _set_mounted(self, mounted):
         next_press = 0
@@ -503,6 +537,18 @@ class RouteNavigationMixin(_RouteNavigationBase):
         # block the worker that handles that very click and restores the game window.
         if self.executor.exit_event.is_set():
             raise TaskDisabledException()
+        if is_child_session_window(self.hwnd):
+            remote_hwnd = child_session_window_id(self.hwnd)
+            if not remote_hwnd or not self.hwnd.is_foreground():
+                return None
+            try:
+                frame = self.executor.method.get_frame(busy_wait=0.06)
+            except CaptureBusyException:
+                return None
+            if frame is None or child_session_window_id(self.hwnd) != remote_hwnd:
+                return None
+            self._inspect_frame(frame)
+            return frame
         window = self.hwnd.hwnd
         if not window or win32gui.GetForegroundWindow() != window:
             return None
@@ -551,17 +597,19 @@ class RouteNavigationMixin(_RouteNavigationBase):
 
     def _can_drive(self):
         job = self.executor.current_job
+        if (
+            self.executor.exit_event.is_set()
+            or (self._control and self._control.cancel.is_set())
+            or (job and job.cancel_requested)
+            or (self.executor.paused and not (job and job.ignore_pause))
+        ):
+            return False
+        if is_child_session_window(self.hwnd):
+            return bool(self.hwnd.exists and self.hwnd.is_foreground())
         hwnd = getattr(self.hwnd, "hwnd", None)
-        return (
-            bool(hwnd)
-            and not self.executor.exit_event.is_set()
-            and not (self._control and self._control.cancel.is_set())
-            and not (job and job.cancel_requested)
-            and (not self.executor.paused or (job and job.ignore_pause))
-            and (
-                hwnd == win32gui.GetForegroundWindow()
-                or hwnd == getattr(getattr(self.executor, "interaction", None), "background_route_hwnd", None)
-            )
+        return bool(hwnd) and (
+            hwnd == win32gui.GetForegroundWindow()
+            or hwnd == getattr(getattr(self.executor, "interaction", None), "background_route_hwnd", None)
         )
 
     def _route_turn(self, dx, dy):
@@ -666,6 +714,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
         align_departure=False,
         stop_at_end=False,
         dismount_at=None,
+        coast_seconds=0.0,
     ):
         land_at_release = False
         if flight and dismount_at is not None and not poses[-1].lift:
@@ -776,6 +825,11 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 # Dense stationary fixes can be closer together than the mount's
                 # smallest nudge. Let it settle inside the arrival radius.
                 at_end = True
+            if coast_seconds:
+                # Stop even after coasting past the point. The caller rechecks the
+                # stationary fix and starts any short correction from rest.
+                lead = min(7.0, speed * coast_seconds, line.lengths[-1] * 0.55)
+                at_end = at_end or braking or remaining <= lead
             if at_end and now >= jump_until:
                 if not stop_at_end or speed <= 1.8:
                     return land_at_release
@@ -871,7 +925,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
                     braking = speed > 3
             if braking and not was_braking:
                 brake_course = course
-                brake_probe = now + 0.65
+                brake_probe = now + (0.15 if coast_seconds else 0.65)
                 brake_until = now
             translating = precise or missed_edge is not None
             if translating and not braking:
@@ -1074,7 +1128,8 @@ class RouteNavigationMixin(_RouteNavigationBase):
 
     def replay_segment(self, route, index, path, *, locator=None, take_off=None):
         if locator is None:
-            locator = self._position_at(route, route.start(index))
+            target, origin = _segment_target(route, index)
+            locator = self._position_at(target, origin)
         first = path[0]
         if not self._set_mounted(first.flying):
             raise RouteNavigationError(self.tr("未能确认骑乘状态。"))
@@ -1170,7 +1225,8 @@ class RouteNavigationMixin(_RouteNavigationBase):
 
     def rejoin_segment(self, route, index, path):
         # A point action can end far from the recorded departure, even below its ledge.
-        locator = MinimapLocator(map_catalog()[route.area_id], route.start(index))
+        target, origin = _segment_target(route, index)
+        locator = MinimapLocator(map_catalog()[target.area_id], origin)
         for frame in self.loop(time_out=3, raise_if_time_out=False):
             here = locator.locate(frame, radius=100)
             if here is not None:
