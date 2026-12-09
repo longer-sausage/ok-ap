@@ -1,0 +1,56 @@
+[importlinter]
+root_package = src
+
+[importlinter:contract:core-is-independent]
+name = core 不得依赖上层
+type = forbidden
+source_modules =
+    src.core
+forbidden_modules =
+    src.tasks
+    src.workshop
+    src.patches
+    src.route
+    src.patrol
+    src.combat
+
+[importlinter:contract:data-is-leaf]
+name = data 是叶子层
+type = forbidden
+source_modules =
+    src.data
+forbidden_modules =
+    src.core
+    src.char
+
+[importlinter:contract:interaction-no-patches]
+name = interaction 不得依赖 patches
+type = forbidden
+source_modules =
+    src.interaction
+forbidden_modules =
+    src.patches
+
+[importlinter:contract:char-no-combat]
+name = char 不得依赖 combat
+type = forbidden
+source_modules =
+    src.char
+forbidden_modules =
+    src.combat
+ignore_imports =
+    # 仅类型注解(TYPE_CHECKING 块),运行时不产生依赖。
+    src.char.base_char -> src.combat.combat
+    src.char.base_char -> src.combat.combat_state
+    src.char.cathbelle -> src.combat.combat
+    src.char.cathbelle -> src.combat.combat_state
+
+[importlinter:contract:workshop-no-business]
+name = workshop 不得依赖业务层
+type = forbidden
+source_modules =
+    src.workshop
+forbidden_modules =
+    src.combat
+    src.patrol
+    src.route
