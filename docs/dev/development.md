@@ -1212,7 +1212,7 @@ python tools/task_i18n_helper.py scan --task src/tasks/onetime/daily_task.py
 
 ```bash
 # 重新生成 src/data/lang/_lang_typed.py 类型桩
-python tools/gen_lang_stubs.py
+uv run --locked python tools/gen_lang_stubs.py
 
 # 补全 assets/lang/*.json 缺失语言（--dry-run 可预览）
 python scripts/lang_fill_missing.py

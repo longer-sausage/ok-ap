@@ -453,10 +453,16 @@ action(hit: Hit | None) -> bool | None  # 或 action() -> bool | None
 repeat_action(hit: Hit) -> None         # 或 repeat_action() -> None
 ```
 
-因为返回值不用，多语句回调写成 lambda 时用元组技巧：
+例如，识别到确认按钮后，回调先记录文字，再点击目标。
+`wait_action_result` 会忽略回调返回的元组。
 
 ```python
-action = (lambda hit: (self.log_info(f"点击「{hit.text}」"), self.click(hit.box)),)
+from src.core.detector import OcrDetector
+
+self.wait_action_result(
+    condition=OcrDetector(self.lang.example.confirm_button),
+    action=lambda hit: (self.log_info(f"点击「{hit.text}」"), self.click(hit.box)),
+)
 ```
 
 复杂逻辑建议定义独立方法，可读性更好：
