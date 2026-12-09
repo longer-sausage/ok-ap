@@ -13,8 +13,8 @@ from uuid import UUID, uuid4
 import cv2
 import numpy as np
 
-from src.char import normalize_binding_name
 from src.core.user_data import CHAR_DIR, LEGACY_CHAR_DIR
+from src.data.char_names import normalize_binding_name
 from src.image.team_portraits import PORTRAIT_SIZE
 
 BUILTIN_CHAR_PORTRAITS_DIR = Path("assets/char_portraits")
