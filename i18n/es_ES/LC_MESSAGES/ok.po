@@ -1543,12 +1543,6 @@ msgstr "Producción del molino"
 msgid "在家园中枢的磨坊里按优先级自动生产。"
 msgstr "Produce en el molino del hogar según la prioridad."
 
-msgid "生产清单"
-msgstr "Lista de producción"
-
-msgid "按优先级排序的配方名，用逗号分隔，填写游戏内显示的名称。"
-msgstr "Nombres de recetas por prioridad, separados por comas, tal como aparecen en el juego."
-
 msgid "优先高品质食材"
 msgstr "Preferir ingredientes de alta calidad"
 
@@ -1564,17 +1558,8 @@ msgstr "Recolecta el diario del hogar antes de producir para contar los ingredie
 msgid "生产数量取最大"
 msgstr "Usar cantidad máxima"
 
-msgid "点「MAX」按现有原料尽量排满，关闭时每次只排 1 个。"
-msgstr "Pulsa MAX para llenar con los ingredientes disponibles; apagado produce una unidad."
-
 msgid "已排产"
 msgstr "En cola"
-
-msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
-msgstr "No se encontró el molino; comprueba que sea un edificio de producción."
-
-msgid "生产时离开了磨坊界面"
-msgstr "Se salió de la pantalla del molino durante la producción"
 
 msgid "生产·盐"
 msgstr "Producir: Sal"
@@ -1600,29 +1585,14 @@ msgstr "Producir: Harina de tarta"
 msgid "要在磨坊里生产的产物；按下面的先后顺序排队，原料不够的自动跳过。"
 msgstr "Productos a fabricar en el molino, en este orden; se omiten los que no tienen material."
 
-msgid "点「MAX」按现有原料尽量排满；关闭时每种只排 1 个，方便把多种产物都排上去。"
-msgstr "MAX llena la cola con el material disponible; apagado produce una unidad por producto."
-
 msgid "循环执行"
 msgstr "Bucle"
-
-msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮，直到手动停止。"
-msgstr "Sigue llenando los cuatro huecos de la cola hasta que detengas la tarea."
 
 msgid "循环间隔(秒)"
 msgstr "Intervalo (s)"
 
-msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填秒数则固定等待。"
-msgstr "Espera entre rondas; 0 espera automáticamente un hueco libre."
-
 msgid "灰卡用相对亮度判定"
 msgstr "Tarjeta gris: brillo relativo"
-
-msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮；没有可排产物且队列已空时自动结束，其余情况一直运行到手动停止。"
-msgstr "Tras llenar los cuatro huecos sigue reponiendo a medida que se liberan; se detiene solo cuando no hay nada que producir y la cola está vacía, si no sigue hasta que lo pares."
-
-msgid "默认按绝对亮度判灰卡（1080p SDR 实测）。开 HDR 或显卡色彩增强时勾上，改成与同帧其它卡片比亮度：只有明显更暗才算灰卡；参照卡片不足 3 张时不判灰卡。"
-msgstr "Desactivado usa un umbral absoluto de brillo (medido en 1080p SDR). Actívalo con HDR o mejora de color de la GPU para comparar con las demás tarjetas del mismo fotograma: solo es gris si es claramente más oscura. Con menos de tres referencias no se evalúa como gris."
 
 msgid "点「MAX」按现有原料尽量排满；关闭时每次只排 1 个（同一种产物可能占多格），方便把多种产物都排上去。"
 msgstr "MAX llena cada hueco con el material disponible; apagado, 1 unidad por tanda (un mismo producto puede ocupar varios huecos)."
@@ -1635,3 +1605,12 @@ msgstr "Desactivado usa un umbral absoluto de brillo (medido en 1080p SDR). Act�
 
 msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填正数就固定等这么多秒。"
 msgstr "Espera entre rondas; 0 espera automáticamente un hueco libre (recomendado), un valor positivo espera siempre esos segundos."
+
+msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
+msgstr "No se encontró el molino; comprueba que sea un edificio de producción."
+
+msgid "磨坊操作未确认，请检查游戏画面和生产队列。"
+msgstr "No se pudo confirmar la acción del molino. Revisa la pantalla del juego y la cola de producción."
+
+msgid "无法确认磨坊配方或原料数量（{product}）。"
+msgstr "No se pudo verificar la receta del molino o la cantidad de ingredientes ({product})."

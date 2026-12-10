@@ -119,12 +119,6 @@ class HomeModule(_LangModuleBaseT):
 class HomeMillModule(_LangModuleBaseT):
     """home_mill — OCR 语言节点（值取自 zh_CN）"""
 
-    building: re.Pattern[str]
-    """(?i)(?:磨坊)"""
-
-    idle: re.Pattern[str]
-    """(?i)^(?:空闲中|空閒中)$"""
-
     working: re.Pattern[str]
     """(?i)^(?:工作中)$"""
 
@@ -133,18 +127,6 @@ class HomeMillModule(_LangModuleBaseT):
 
     crafted: re.Pattern[str]
     """(?i)^(?:制作完成|製作完成)[!！]?$"""
-
-    start: re.Pattern[str]
-    """(?i)^(?:开始生产|開始生產)$"""
-
-    all: re.Pattern[str]
-    """(?i)^(?:全部)$"""
-
-    picker_title: re.Pattern[str]
-    """(?i)^(?:选择使用的原料|選擇使用的原料)$"""
-
-    picker_use: re.Pattern[str]
-    """(?i)^(?:使用)$"""
 
     product_salt: re.Pattern[str]
     """(?i)(?:盐|鹽)"""

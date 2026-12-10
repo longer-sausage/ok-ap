@@ -1543,12 +1543,6 @@ msgstr "Mill Production"
 msgid "在家园中枢的磨坊里按优先级自动生产。"
 msgstr "Queue mill recipes in priority order from the homestead."
 
-msgid "生产清单"
-msgstr "Production List"
-
-msgid "按优先级排序的配方名，用逗号分隔，填写游戏内显示的名称。"
-msgstr "Recipe names in priority order, separated by commas, exactly as shown in game."
-
 msgid "优先高品质食材"
 msgstr "Prefer High-Quality Ingredients"
 
@@ -1564,17 +1558,8 @@ msgstr "Run the Home Daily harvest before producing so the ingredients are count
 msgid "生产数量取最大"
 msgstr "Use Max Quantity"
 
-msgid "点「MAX」按现有原料尽量排满，关闭时每次只排 1 个。"
-msgstr "Click MAX to fill the queue with available ingredients; off queues one unit."
-
 msgid "已排产"
 msgstr "Queued"
-
-msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
-msgstr "Mill not found in building management; make sure it is a production building."
-
-msgid "生产时离开了磨坊界面"
-msgstr "Left the mill screen during production"
 
 msgid "生产·盐"
 msgstr "Produce: Salt"
@@ -1600,29 +1585,14 @@ msgstr "Produce: Pie Flour"
 msgid "要在磨坊里生产的产物；按下面的先后顺序排队，原料不够的自动跳过。"
 msgstr "Products to make at the mill, queued in this order; ones without material are skipped."
 
-msgid "点「MAX」按现有原料尽量排满；关闭时每种只排 1 个，方便把多种产物都排上去。"
-msgstr "MAX fills the queue with available material; when off, one unit per product so several get queued."
-
 msgid "循环执行"
 msgstr "Loop"
-
-msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮，直到手动停止。"
-msgstr "Keep filling the four queue slots as they free up until you stop the task."
 
 msgid "循环间隔(秒)"
 msgstr "Loop Interval (s)"
 
-msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填秒数则固定等待。"
-msgstr "Wait between rounds; 0 waits for a free queue slot automatically."
-
 msgid "灰卡用相对亮度判定"
 msgstr "Grey card: relative brightness"
-
-msgid "排满 4 个队列后不结束，等队列空出位置再排下一轮；没有可排产物且队列已空时自动结束，其余情况一直运行到手动停止。"
-msgstr "After filling the four queue slots the task keeps going, refilling as slots free up; it stops automatically when nothing can be produced and the queue is empty, otherwise it runs until you stop it."
-
-msgid "默认按绝对亮度判灰卡（1080p SDR 实测）。开 HDR 或显卡色彩增强时勾上，改成与同帧其它卡片比亮度：只有明显更暗才算灰卡；参照卡片不足 3 张时不判灰卡。"
-msgstr "Off uses an absolute brightness threshold (measured at 1080p SDR). Enable it with HDR or GPU colour enhancement to compare with the other cards in the same frame: a card is grey only when clearly darker. With fewer than three reference cards it is not treated as grey."
 
 msgid "点「MAX」按现有原料尽量排满；关闭时每次只排 1 个（同一种产物可能占多格），方便把多种产物都排上去。"
 msgstr "MAX fills each slot with available material; when off each batch is 1 unit (the same product may take several slots), so several products still get queued."
@@ -1635,3 +1605,12 @@ msgstr "Off uses an absolute brightness threshold (measured at 1080p SDR). Enabl
 
 msgid "两轮之间等多久；0 表示自动等队列空出位置（推荐），填正数就固定等这么多秒。"
 msgstr "How long to wait between rounds; 0 waits for a free queue slot automatically (recommended), a positive value always waits that many seconds."
+
+msgid "未在建筑管理中找到磨坊，请确认磨坊建在「生产建筑」里"
+msgstr "Mill not found in building management; make sure it is a production building."
+
+msgid "磨坊操作未确认，请检查游戏画面和生产队列。"
+msgstr "Could not confirm the mill action. Check the game screen and production queue."
+
+msgid "无法确认磨坊配方或原料数量（{product}）。"
+msgstr "Could not verify the mill recipe or ingredient quantity ({product})."

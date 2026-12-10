@@ -1,44 +1,4 @@
 {
-  "building": {
-    "zh_CN": {
-      "pattern": "(?i)(?:磨坊)"
-    },
-    "zh_TW": {
-      "pattern": "(?i)(?:磨坊)"
-    },
-    "en_US": {
-      "pattern": "(?i)(?:millhouse|mill)"
-    },
-    "ja_JP": {
-      "pattern": "(?i)(?:製粉所|ミル)"
-    },
-    "ko_KR": {
-      "pattern": "(?i)(?:제분소|방앗간)"
-    },
-    "es_ES": {
-      "pattern": "(?i)(?:molino)"
-    }
-  },
-  "idle": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:空闲中|空閒中)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:空閒中)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Idle)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:待機中)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:대기중)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Inactivo)$"
-    }
-  },
   "working": {
     "zh_CN": {
       "pattern": "(?i)^(?:工作中)$"
@@ -90,93 +50,13 @@
       "pattern": "(?i)^(?:Complete|Completed|Done)[!！]?$"
     },
     "ja_JP": {
-      "pattern": "(?i)^(?:製作完了|完成)[!！]?$"
+      "pattern": "(?i)^(?:生産完了|製作完了|完成)[!！]?$"
     },
     "ko_KR": {
       "pattern": "(?i)^(?:제작완료|완료)[!！]?$"
     },
     "es_ES": {
       "pattern": "(?i)^(?:Completado|Listo)[!！]?$"
-    }
-  },
-  "start": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:开始生产|開始生產)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:開始生產)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Start|StartProduction)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:生産開始|製作開始)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:생산시작)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Producir|Iniciar)$"
-    }
-  },
-  "all": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:全部)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:全部)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:All)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:すべて|全て)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:전체)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Todo|Todos)$"
-    }
-  },
-  "picker_title": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:选择使用的原料|選擇使用的原料)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:選擇使用的原料)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Choose|Select).{0,20}(?:Material|Ingredient)s?$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:使用する材料を選択|材料選択)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:사용할재료선택)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Elegir|Seleccionar).{0,20}(?:material|ingrediente)s?$"
-    }
-  },
-  "picker_use": {
-    "zh_CN": {
-      "pattern": "(?i)^(?:使用)$"
-    },
-    "zh_TW": {
-      "pattern": "(?i)^(?:使用)$"
-    },
-    "en_US": {
-      "pattern": "(?i)^(?:Use)$"
-    },
-    "ja_JP": {
-      "pattern": "(?i)^(?:使用)$"
-    },
-    "ko_KR": {
-      "pattern": "(?i)^(?:사용)$"
-    },
-    "es_ES": {
-      "pattern": "(?i)^(?:Usar)$"
     }
   },
   "product_salt": {
@@ -207,7 +87,7 @@
       "pattern": "(?i)(?:金麥麵粉)"
     },
     "en_US": {
-      "pattern": "(?i)(?:golden?wheatflour|wheatflour)"
+      "pattern": "(?i)(?:(?:gold(?:en)?)?wheatflour)"
     },
     "ja_JP": {
       "pattern": "(?i)(?:金麦粉|金小麦粉)"
@@ -230,7 +110,7 @@
       "pattern": "(?i)(?:crescentpotatomash|moonpotatomash|potatomash)"
     },
     "ja_JP": {
-      "pattern": "(?i)(?:三日月ポテト)"
+      "pattern": "イモペースト"
     },
     "ko_KR": {
       "pattern": "(?i)(?:초승달감자)"
@@ -250,7 +130,7 @@
       "pattern": "(?i)(?:wolfpepperpowder|wolfpepper)"
     },
     "ja_JP": {
-      "pattern": "(?i)(?:狼胡椒)"
+      "pattern": "レッチルフの粉"
     },
     "ko_KR": {
       "pattern": "(?i)(?:늑대후추)"
@@ -270,7 +150,7 @@
       "pattern": "(?i)(?:tomatosauce|tomatopaste)"
     },
     "ja_JP": {
-      "pattern": "(?i)(?:トマトソース)"
+      "pattern": "潤いトマトソ(?:ース|[.]{2,})"
     },
     "ko_KR": {
       "pattern": "(?i)(?:토마토소스)"
@@ -290,7 +170,7 @@
       "pattern": "(?i)(?:cornflour|cornmeal)"
     },
     "ja_JP": {
-      "pattern": "(?i)(?:コーンフラワー|とうもろこし粉)"
+      "pattern": "コーンミール"
     },
     "ko_KR": {
       "pattern": "(?i)(?:옥수수가루)"
@@ -310,10 +190,10 @@
       "pattern": "(?i)(?:pieflour|paiflour)"
     },
     "ja_JP": {
-      "pattern": "(?i)(?:パイ粉)"
+      "pattern": "ペペパウダー"
     },
     "ko_KR": {
-      "pattern": "(?i)(?:파이 가루|파이가루)"
+      "pattern": "파이가루"
     },
     "es_ES": {
       "pattern": "(?i)(?:harinadetarta)"
