@@ -135,9 +135,6 @@ msgid "音游"
 msgstr "Juego de ritmo"
 
 #: src/tasks/trigger/auto_minigame_task.py
-msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
-msgstr "Al detectar un minijuego activado, completa la Escalera de Zuzanka, juega al juego de ritmo o abre el cofre automáticamente."
-
 #: src/tasks/trigger/auto_jenga_task.py
 msgid "正在对准图腾"
 msgstr "Alineando el tótem"
@@ -1734,3 +1731,24 @@ msgstr "Elige el backend preferido. La aplicación cambia automáticamente a otr
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Juego en la nube oficial"
+
+msgid "奇波好伙伴"
+msgstr "Amigos Kibo"
+
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游、宝箱开锁或奇波好伙伴。"
+msgstr "Al detectar un minijuego activado, completa automáticamente Escalera de Zuzanka, Juego de ritmo, Desbloqueo de cofres o Amigos Kibo."
+
+msgid "正在消奇波"
+msgstr "Eliminando parejas de Kibo"
+
+msgid "无解，新开一局"
+msgstr "Sin movimientos, iniciando una ronda nueva"
+
+msgid "奇波好伙伴已停止"
+msgstr "Amigos Kibo detenido"
+
+msgid "消奇波 剩 {cards} 张（计划 {pairs} 对）"
+msgstr "Eliminando Kibo: quedan {cards} cartas (planificando {pairs} pares)"
+
+msgid "消奇波 最后两张"
+msgstr "Eliminando Kibo: últimas dos cartas"

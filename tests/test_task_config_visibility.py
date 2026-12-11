@@ -41,7 +41,14 @@ EXPECTED_VISIBLE_KEYS = {
         "切人后首次冲刺延迟 (ms)",
         "长按 Shift 时关闭自动战斗",
     ],
-    AutoMinigameTask: ["祖赞卡之梯", "音游", "宝箱开锁", "输入延迟 (ms)", "画调试框"],
+    AutoMinigameTask: [
+        "祖赞卡之梯",
+        "音游",
+        "宝箱开锁",
+        "奇波好伙伴",
+        "输入延迟 (ms)",
+        "画调试框",
+    ],
     StarLinkAssistTask: [
         "检测绿色",
         "检测黄色",

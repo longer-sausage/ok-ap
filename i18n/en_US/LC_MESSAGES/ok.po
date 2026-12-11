@@ -135,9 +135,6 @@ msgid "音游"
 msgstr "Rhythm Game"
 
 #: src/tasks/trigger/auto_minigame_task.py
-msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
-msgstr "When an enabled minigame appears, automatically completes Zuzanka’s Ladder, plays the rhythm game, or unlocks the treasure chest."
-
 #: src/tasks/trigger/auto_jenga_task.py
 msgid "正在对准图腾"
 msgstr "Aligning the totem"
@@ -1734,3 +1731,24 @@ msgstr "Choose the preferred backend. The app falls back automatically if the se
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Official Cloud Game"
+
+msgid "奇波好伙伴"
+msgstr "Kibo Friends"
+
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游、宝箱开锁或奇波好伙伴。"
+msgstr "When an enabled minigame is detected, automatically finish Zuzanka’s Ladder, Rhythm Game, Treasure Unlock, or Kibo Friends."
+
+msgid "正在消奇波"
+msgstr "Clearing Kibo pairs"
+
+msgid "无解，新开一局"
+msgstr "No moves left, starting a new round"
+
+msgid "奇波好伙伴已停止"
+msgstr "Kibo Friends stopped"
+
+msgid "消奇波 剩 {cards} 张（计划 {pairs} 对）"
+msgstr "Clearing Kibo: {cards} cards left (planning {pairs} pairs)"
+
+msgid "消奇波 最后两张"
+msgstr "Clearing Kibo: last two cards"
