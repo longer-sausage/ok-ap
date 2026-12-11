@@ -135,9 +135,6 @@ msgid "音游"
 msgstr "音遊"
 
 #: src/tasks/trigger/auto_minigame_task.py
-msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游或宝箱开锁。"
-msgstr "偵測到已啟用的小遊戲時，自動完成祖贊卡之梯、音遊或寶箱開鎖。"
-
 #: src/tasks/trigger/auto_jenga_task.py
 msgid "正在对准图腾"
 msgstr "正在對準圖騰"
@@ -1734,3 +1731,24 @@ msgstr "選擇優先使用的後端。所選後端無法使用時會自動切換
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方雲端遊戲"
+
+msgid "奇波好伙伴"
+msgstr "奇波好夥伴"
+
+msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游、宝箱开锁或奇波好伙伴。"
+msgstr "偵測到已啟用的小遊戲時，自動完成祖贊卡之梯、音遊、寶箱開鎖或奇波好夥伴。"
+
+msgid "正在消奇波"
+msgstr "正在消奇波"
+
+msgid "无解，新开一局"
+msgstr "無解，新開一局"
+
+msgid "奇波好伙伴已停止"
+msgstr "奇波好夥伴已停止"
+
+msgid "消奇波 剩 {cards} 张（计划 {pairs} 对）"
+msgstr "消奇波 剩 {cards} 張（計劃 {pairs} 對）"
+
+msgid "消奇波 最后两张"
+msgstr "消奇波 最後兩張"
