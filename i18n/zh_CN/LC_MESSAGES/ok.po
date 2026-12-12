@@ -1722,3 +1722,69 @@ msgstr "检测到黄光招式提示时自动按下弹反键。"
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方云游戏"
+
+msgid "料理生产"
+msgstr "料理生产"
+
+msgid "在料理铺按顺序制作料理，工位满或队列执行一遍后结束。"
+msgstr "在料理铺按顺序制作料理，工位满或队列执行一遍后结束。"
+
+msgid "料理队列"
+msgstr "料理队列"
+
+msgid "食材品质"
+msgstr "食材品质"
+
+msgid "优先高品质"
+msgstr "优先高品质"
+
+msgid "优先低品质"
+msgstr "优先低品质"
+
+msgid "每行单独选择食材品质。每批取 MAX，成功后继续做同一道，连续两次未开工才换下一道。"
+msgstr "每行单独选择食材品质。每批取 MAX，成功后继续做同一道，连续两次未开工才换下一道。"
+
+msgid "料理"
+msgstr "料理"
+
+msgid "选择料理"
+msgstr "选择料理"
+
+msgid "请先添加料理。"
+msgstr "请先添加料理。"
+
+msgid "请为队列第 {number} 项选择料理。"
+msgstr "请为队列第 {number} 项选择料理。"
+
+msgid "未在建筑管理中找到料理铺。"
+msgstr "未在建筑管理中找到料理铺。"
+
+msgid "无法确认料理铺工位，请检查游戏画面和生产队列。"
+msgstr "无法确认料理铺工位，请检查游戏画面和生产队列。"
+
+msgid "未能排产，跳过「{dish}」。"
+msgstr "未能排产，跳过「{dish}」。"
+
+msgid "紫色 · 红茄汁"
+msgstr "紫色 · 红茄汁"
+
+msgid "紫色 · 茄红肉丸"
+msgstr "紫色 · 茄红肉丸"
+
+msgid "紫色 · 浓郁茄汁烩面"
+msgstr "紫色 · 浓郁茄汁烩面"
+
+msgid "紫色 · 丰获恩典"
+msgstr "紫色 · 丰获恩典"
+
+msgid "紫色 · 南瓜杰克蛋糕"
+msgstr "紫色 · 南瓜杰克蛋糕"
+
+msgid "紫色 · 珍珠薯泥"
+msgstr "紫色 · 珍珠薯泥"
+
+msgid "金色 · 暖洋洋炖菜"
+msgstr "金色 · 暖洋洋炖菜"
+
+msgid "金色 · 金麦腿扒千层"
+msgstr "金色 · 金麦腿扒千层"

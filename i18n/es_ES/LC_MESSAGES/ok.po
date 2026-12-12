@@ -1722,3 +1722,69 @@ msgstr "Pulsa automáticamente la tecla de parry al detectar un destello amarill
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Juego en la nube oficial"
+
+msgid "料理生产"
+msgstr "Preparar platos"
+
+msgid "在料理铺按顺序制作料理，工位满或队列执行一遍后结束。"
+msgstr "Cocina en orden hasta llenar los espacios o recorrer la cola una vez."
+
+msgid "料理队列"
+msgstr "Cola de cocina"
+
+msgid "食材品质"
+msgstr "Calidad de los ingredientes"
+
+msgid "优先高品质"
+msgstr "Alta primero"
+
+msgid "优先低品质"
+msgstr "Baja primero"
+
+msgid "每行单独选择食材品质。每批取 MAX，成功后继续做同一道，连续两次未开工才换下一道。"
+msgstr "Elige la calidad de los ingredientes en cada fila. Se prepara cada tanda con MAX y se repite el plato hasta que fallen dos intentos seguidos de iniciar la producción."
+
+msgid "料理"
+msgstr "Plato"
+
+msgid "选择料理"
+msgstr "Seleccionar plato"
+
+msgid "请先添加料理。"
+msgstr "Añade primero un plato."
+
+msgid "请为队列第 {number} 项选择料理。"
+msgstr "Selecciona un plato para la posición {number} de la cola."
+
+msgid "未在建筑管理中找到料理铺。"
+msgstr "No se encontró la cocina en la gestión de edificios."
+
+msgid "无法确认料理铺工位，请检查游戏画面和生产队列。"
+msgstr "No se pudieron confirmar los espacios de cocina. Revisa la pantalla del juego y la cola de producción."
+
+msgid "未能排产，跳过「{dish}」。"
+msgstr "No se pudo iniciar la preparación de «{dish}». Se omite este plato."
+
+msgid "紫色 · 红茄汁"
+msgstr "Morado · Zumo de tomate"
+
+msgid "紫色 · 茄红肉丸"
+msgstr "Morado · Albóndigas con tomate"
+
+msgid "紫色 · 浓郁茄汁烩面"
+msgstr "Morado · Pasta con salsa de tomate"
+
+msgid "紫色 · 丰获恩典"
+msgstr "Morado · Bendición de la cosecha"
+
+msgid "紫色 · 南瓜杰克蛋糕"
+msgstr "Morado · Pastel de calabaza de Jack"
+
+msgid "紫色 · 珍珠薯泥"
+msgstr "Morado · Puré de patatas perla"
+
+msgid "金色 · 暖洋洋炖菜"
+msgstr "Dorado · Estofado calentito"
+
+msgid "金色 · 金麦腿扒千层"
+msgstr "Dorado · Sándwich de jamón y trigo dorado"
