@@ -114,7 +114,11 @@ class ProductionInterface(OrderInterface):
         return words + recovered
 
     def _on_building(self, frame, building):
-        return is_workshop(frame) and self._production_match(building, self._text(frame, BUILDING_TITLE))
+        return (
+            frame is not None
+            and is_workshop(frame)
+            and self._production_match(building, self._text(frame, BUILDING_TITLE))
+        )
 
     def _on_product(self, frame, station, product):
         if self._active_station != station or not self._on_building(frame, station.building):
@@ -135,11 +139,17 @@ class ProductionInterface(OrderInterface):
     def _building_scroll(self, *, down):
         self.scroll_relative(0.5, 0.5, -9 if down else 9, after_sleep=0.45)
 
+    def _next_production_frame(self):
+        frame = self.next_frame()
+        if frame is None:
+            raise OrderReadError("Screenshot timed out while reading home production")
+        return frame
+
     def _scroll_views(self, region, scroll, limit):
         """Yield the initial view and each changed view, including the last page."""
         previous = None
         for index in range(limit + 1):
-            frame = self.next_frame()
+            frame = self._next_production_frame()
             fingerprint = perceptual_hash(crop(frame, *region))
             if previous is not None and hamming_distance(previous, fingerprint) <= 2:
                 return
@@ -176,7 +186,7 @@ class ProductionInterface(OrderInterface):
         return None
 
     def _building_pages(self, *, try_current=False):
-        frame = self.next_frame()
+        frame = self._next_production_frame()
         self._active_station = None
         if is_workshop(frame):
             self.send_key("esc", after_sleep=0.6)
@@ -188,7 +198,7 @@ class ProductionInterface(OrderInterface):
             raise OrderReadError("Could not reach Building Management")
 
         if try_current:
-            yield self.next_frame()
+            yield self._next_production_frame()
         for _ in self._scroll_views(BUILDING_GRID, lambda: self._building_scroll(down=False), MAX_BUILDING_SCROLLS):
             pass
         yield from self._scroll_views(BUILDING_GRID, lambda: self._building_scroll(down=True), MAX_BUILDING_SCROLLS)
@@ -221,7 +231,7 @@ class ProductionInterface(OrderInterface):
         }
 
     def _open_station(self, station):
-        frame = self.next_frame()
+        frame = self._next_production_frame()
         if self._active_station == station and self._on_building(frame, station.building):
             return frame
         for frame in self._building_pages(try_current=True):
@@ -334,7 +344,7 @@ class ProductionInterface(OrderInterface):
         tabbed = preferred is not None or bool(tabs)
         if preferred is not None:
             self.click(*preferred, after_sleep=0.45)
-            frame = self.next_frame()
+            frame = self._next_production_frame()
         if (
             selected := self._search_recipe_panel(
                 frame, station, product, tabbed=tabbed, title_checked=preferred is None
@@ -343,7 +353,9 @@ class ProductionInterface(OrderInterface):
             return selected
         for point in tabs.values():
             self.click(*point, after_sleep=0.45)
-            if (selected := self._search_recipe_panel(self.next_frame(), station, product, tabbed=True)) is not None:
+            if (
+                selected := self._search_recipe_panel(self._next_production_frame(), station, product, tabbed=True)
+            ) is not None:
                 return selected
         raise OrderReadError(f"Recipe details could not be verified: {product}")
 

@@ -413,6 +413,7 @@ class ProductionQueueTests(unittest.TestCase):
             with patch.object(production_queue_editor, "confirm_overwrite", return_value=False) as confirm:
                 editor.save_button.click()
                 confirm.assert_called_once_with(editor, "常用")
+            self.assertEqual(json.loads(editor.plans_file.read_text(encoding="utf-8")), {"常用": {"queue": saved}})
             cast(Config, self.task.config).reset_to_default()
             editor.update_value()
             self.assertEqual(self.queue_config[QUEUE_KEY], [])
@@ -794,6 +795,7 @@ class ProductionQueueTests(unittest.TestCase):
 
     def test_opening_management_failure_does_not_scroll_or_click(self):
         task = self.task
+        task.next_frame = Mock(return_value=object())
         task.ui_ensure = Mock(return_value=False)
         task._building_scroll = Mock()
         task.click = Mock()
@@ -804,6 +806,19 @@ class ProductionQueueTests(unittest.TestCase):
             task._open_station(WORKSHOP_STATION)
         task._building_scroll.assert_not_called()
         task.click.assert_not_called()
+
+    def test_missing_screenshot_is_a_production_read_error(self):
+        task = self.task
+        task.next_frame = Mock(return_value=None)
+        task.ui_ensure = Mock()
+        scroll = Mock()
+
+        with self.assertRaisesRegex(OrderReadError, "Screenshot timed out"):
+            next(task._building_pages())
+        task.ui_ensure.assert_not_called()
+        with self.assertRaisesRegex(OrderReadError, "Screenshot timed out"):
+            next(task._scroll_views((0, 0, 1, 1), scroll, 1))
+        scroll.assert_not_called()
 
     def test_max_batches_respect_the_remaining_target_and_never_open_materials(self):
         task = self.task
