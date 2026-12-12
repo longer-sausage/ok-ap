@@ -2620,10 +2620,12 @@ class TestHuntSequence(unittest.TestCase):
         task.lang = LangAccessor()
         task.ocr.side_effect = [
             [SimpleNamespace(name="唤回奇波")],
+            [SimpleNamespace(name="喚回奇波")],
             [SimpleNamespace(name="召出奇波")],
             [],
         ]
         scheduler = ShinyScheduler(task, None)
+        self.assertIs(scheduler._kibo_prompt(object()), True)
         self.assertIs(scheduler._kibo_prompt(object()), True)
         self.assertIs(scheduler._kibo_prompt(object()), False)
         self.assertIsNone(scheduler._kibo_prompt(object()))
@@ -2651,18 +2653,41 @@ class TestHuntSequence(unittest.TestCase):
         self.assertFalse(scheduler._recall_kibo())
         task.send_key.assert_not_called()
 
-    def test_site_clearing_recalls_the_follower_after_dismounting(self):
+    def test_recall_timeout_warns_and_keeps_the_route(self):
         task = Mock()
-        task._set_mounted.return_value = True
-        task.next_frame.return_value = np.zeros((540, 960, 3), np.uint8)
+        task.lang = LangAccessor()
+        task.active_time.side_effect = [10.0, 10.4, 10.6, 10.9, 11.3, 11.7]
+        task.loop.return_value = [object()] * 5
+        task.ocr.return_value = [SimpleNamespace(name="唤回奇波")]
+        scheduler = ShinyScheduler(task, None)
+        self.assertFalse(scheduler._recall_kibo())
+        task.send_key.assert_called_once()
+        task.logger.warning.assert_called_once()
+
+    def test_recall_without_confirmation_returns_false_quietly(self):
+        task = Mock()
+        task.lang = LangAccessor()
+        task.active_time.side_effect = [10.0, 10.3, 10.4]
+        task.loop.return_value = [object(), object()]
+        task.ocr.side_effect = [[SimpleNamespace(name="唤回奇波")], []]
+        scheduler = ShinyScheduler(task, None)
+        self.assertFalse(scheduler._recall_kibo())
+        task.send_key.assert_called_once()
+        task.logger.warning.assert_not_called()
+
+    def test_site_clearing_recalls_the_follower_after_dismounting(self):
+        calls = []
+        task = Mock()
+        task._set_mounted.side_effect = lambda mode: calls.append("dismount") or True
+        task.next_frame.side_effect = lambda: calls.append("frame") or np.zeros((540, 960, 3), np.uint8)
         task._route_turn.return_value = True
         task.active_time.return_value = 10.0
         scheduler = ShinyScheduler(task, None)
-        scheduler._recall_kibo = Mock()
+        scheduler._recall_kibo = Mock(side_effect=lambda: calls.append("recall"))
         scheduler._search_view = Mock(return_value=False)
         with patch("src.route.shiny_scheduler.minimap_heading", return_value=None):
             self.assertFalse(scheduler._clear_site())
-        scheduler._recall_kibo.assert_called_once_with()
+        self.assertEqual(calls[:3], ["dismount", "recall", "frame"])
 
 
 class TestRouteSubroutes(unittest.TestCase):
