@@ -448,17 +448,19 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 **随行奇波收回与切人策略。** 刷闪到点下坐骑（T）后，
 `ShinyScheduler._clear_site()` 先用 `map_ui.kibo_recall` 读右下角提示
 （简体/繁体「唤回奇波」），命中就按 Z 并等待提示变为
-`map_ui.kibo_summon`「召出奇波」；读不到、不是中文提示或超时都只记日志，不中断路线。
-其它游戏语言需要往 `assets/lang/map_ui.json` 补对应提示文字。
+`map_ui.kibo_summon`「召出奇波」；读不到或不是中文提示时静默跳过，
+按了 Z 仍不变或超时才记警告。两种情况都不中断路线。
+其它游戏语言需要往 `assets/lang/map_ui.json` 补对应提示文字；
+补齐前用 `{"pattern": "(?!)"}` 占位，避免误匹配。
 
 飞行途中轮流按 1/2/3 属于路线策略，不放进通用任务。需要时复制下面这段到路线目录的
 `meta.py`（或同目录的 `my_scheduler.py`），再把 `META` 的 scheduler 换成它：
 
 ```python
-from src.route import DefaultScheduler
+from src.route.shiny_scheduler import ShinyScheduler
 
 
-class ScanSwitchScheduler(DefaultScheduler):
+class ScanSwitchScheduler(ShinyScheduler):
     switch_interval = 1.5
 
     def __init__(self, task, route):
@@ -467,6 +469,7 @@ class ScanSwitchScheduler(DefaultScheduler):
         self._next_switch = 0.0
 
     def on_frame(self, frame):
+        super().on_frame(frame)  # 保留闪光奇波检测与暂停
         if not self.task.running_route_key:
             return  # 录制和回放不按键
         now = self.task.active_time()
