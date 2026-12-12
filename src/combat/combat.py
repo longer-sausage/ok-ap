@@ -31,6 +31,7 @@ from src.combat.meta import META
 from src.combat.registry import CombatMetaInput, load_plan, selected_plan, validate_meta
 from src.combat.team_manager import TeamManager, TeamSlot
 from src.combat.team_manager import team_manager as default_team_manager
+from src.core.scheduler_dispatch import dispatch_scheduler
 from src.image.combat_hud import battle_visible, read_boss_state, skill_e_cooldown_crop, skill_ready
 from src.image.kibo_hunt import has_kibo_target_lock
 from src.image.team_portraits import SLOT_COUNT, valid_frame
@@ -191,15 +192,7 @@ class Combat:
         return self._scheduler
 
     def _create_scheduler(self) -> BaseScheduler:
-        scheduler = self.meta["scheduler"](self)
-        if not isinstance(scheduler, BaseScheduler):
-            raise TypeError("scheduler factory must return a BaseScheduler")
-        if getattr(scheduler, "combat", None) is not self:
-            raise ValueError("scheduler must be bound to the Combat passed to the factory")
-        if scheduler._dispatched:
-            raise ValueError("scheduler factory must return a new instance for each fight")
-        scheduler._dispatched = True
-        return scheduler
+        return dispatch_scheduler(self.meta["scheduler"](self), BaseScheduler, "combat", self, "Combat")
 
     def validate_team(self, slots: Sequence[TeamSlot]) -> None:
         """用入战时同一组头像匹配结果检查队伍，并确定本场打法。"""
