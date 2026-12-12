@@ -245,5 +245,74 @@ class TestSkipStoryRealScreenshots(unittest.TestCase):
         self.assertIsNone(task.find_skip_story_button(frame=frame))
 
 
+class TestConfirmPopupRateGuard(unittest.TestCase):
+    """确认按钮连续点击不生效时必须掐断循环，避免每 0.5 秒点一次。"""
+
+    def setUp(self):
+        self.frame = np.full((1080, 1920, 3), 40, dtype=np.uint8)
+        self.task = _build_skip_dialog_task(self.frame)
+        self.hit = mock.MagicMock()
+        self.hit.center.return_value = (1500, 890)
+        self.task._confirm_popup_button = mock.Mock(return_value=self.hit)
+        self.task._remember_checkbox = mock.Mock(return_value=None)
+        self.task.click = mock.Mock()
+        self.task.log_info = mock.Mock()
+        self.clock = {"t": 100.0}
+        patcher = mock.patch("src.tasks.trigger.skip_dialog_task.monotonic", side_effect=lambda: self.clock["t"])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_stops_after_five_clicks_within_window_and_notifies_once(self):
+        for _ in range(5):
+            self.assertTrue(self.task.handle_confirm_popup())
+            self.clock["t"] += 0.6
+        self.assertEqual(self.task.click.call_count, 5)
+
+        # 第 6 次：超限，不点击，发通知。
+        self.assertFalse(self.task.handle_confirm_popup())
+        self.assertEqual(self.task.click.call_count, 5)
+        self.assertTrue(self.task.log_info.called)
+        self.assertIn("暂停", self.task.log_info.call_args.args[0])
+
+        # 冷却期内继续检测到也不点。
+        self.clock["t"] += 1.0
+        self.assertFalse(self.task.handle_confirm_popup())
+        self.assertEqual(self.task.click.call_count, 5)
+
+    def test_resumes_after_cooldown(self):
+        for _ in range(5):
+            self.assertTrue(self.task.handle_confirm_popup())
+            self.clock["t"] += 0.6
+        self.assertFalse(self.task.handle_confirm_popup())
+        self.clock["t"] += 31.0
+        self.assertTrue(self.task.handle_confirm_popup())
+        self.assertEqual(self.task.click.call_count, 6)
+
+    def test_popup_disappearing_clears_click_history(self):
+        """弹窗真的关掉了，历史不累计到下一个弹窗头上。"""
+        for _ in range(4):
+            self.assertTrue(self.task.handle_confirm_popup())
+            self.clock["t"] += 0.6
+        self.task._confirm_popup_button.return_value = None
+        self.assertFalse(self.task.handle_confirm_popup())
+        self.assertEqual(self.task._confirm_click_times, [])
+        self.task._confirm_popup_button.return_value = self.hit
+        for _ in range(5):
+            self.assertTrue(self.task.handle_confirm_popup())
+            self.clock["t"] += 0.6
+        self.assertFalse(self.task.handle_confirm_popup())
+        self.assertEqual(self.task.click.call_count, 9)
+
+    def test_normal_popup_sequences_are_not_blocked(self):
+        """真实场景：两次弹窗间隔几秒，各点一两次，不应触发限流。"""
+        for _ in range(3):
+            self.assertTrue(self.task.handle_confirm_popup())
+            self.clock["t"] += 5.0  # 弹窗消失几秒后再来下一个
+            self.task._confirm_popup_button.return_value = None
+            self.assertFalse(self.task.handle_confirm_popup())
+            self.task._confirm_popup_button.return_value = self.hit
+        self.assertFalse(self.task.log_info.called)
+
+
 if __name__ == "__main__":
     unittest.main()
