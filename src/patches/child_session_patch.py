@@ -26,6 +26,8 @@ from src.interaction import child_session_agent
 from src.interaction.child_session import (
     ChildSessionLogonGuard,
     GameChildSessionInteraction,
+    child_session_game_autolaunch_blocked,
+    child_session_game_autolaunch_lock,
     child_session_launch_arguments,
     is_child_session_window,
     recover_stale_logon_guard,
@@ -116,6 +118,9 @@ def install_child_session_patch() -> None:
             return path if path and os.path.exists(path) else None
 
         def _launch_game_in_child_session(tab, session_id: int) -> None:
+            if child_session_game_autolaunch_blocked():
+                logger.info(f"child session {session_id}: local game auto-launch is blocked by the cloud session")
+                return
             path = _resolve_game_exe_path(tab)
             if not path:
                 logger.info(
@@ -127,12 +132,18 @@ def install_child_session_patch() -> None:
             client = tab.device_manager.child_session_client()
 
             def _worker() -> None:
-                try:
-                    client.try_call("configure", window=window_spec)
-                    logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
-                    client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
-                except Exception as exc:
-                    logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
+                # Re-check under the shared lock: a cloud session may have taken the
+                # child session over while this worker was queued.
+                with child_session_game_autolaunch_lock():
+                    if child_session_game_autolaunch_blocked():
+                        logger.info(f"child session {session_id}: local game auto-launch was blocked before it ran")
+                        return
+                    try:
+                        client.try_call("configure", window=window_spec)
+                        logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
+                        client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
+                    except Exception as exc:
+                        logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
 
             threading.Thread(
                 target=_worker,
@@ -268,11 +279,21 @@ def install_child_session_patch() -> None:
         original_report_window(self, pc_device)
         if self._active_capture() != device_manager_module.CHILD_SESSION:
             return
+        # The cloud device runs an Edge window in the child session; its path must not
+        # overwrite the local game path.
+        try:
+            preferred = self.get_preferred_device() or {}
+        except Exception:
+            preferred = {}
+        if preferred.get("imei") == "browser_child":
+            return
         capture = self.capture_method
         if not isinstance(capture, ChildSessionCaptureMethod):
             return
         info = capture.hwnd_window.info()
         full_path = info.get("full_path") if isinstance(info, dict) else None
+        if full_path and full_path.lower().endswith("msedge.exe"):
+            return
         if full_path:
             capture.hwnd_window.exe_full_path = full_path
             pc_device["full_path"] = full_path

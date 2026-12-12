@@ -550,6 +550,31 @@ def install_agent_enhancements() -> None:
                 self.log(f"launch skipped: game process already running in session {self.session}")
                 return {"ok": True, "already_running": True}, None
             return original_handle(self, cmd, req)
+        if cmd == "process_list":
+            # Names of the processes in this session, so the host can confirm that a
+            # killed browser (or game) really exited, including windowless children.
+            # ``complete`` is False when some entries could not be inspected, so the
+            # host never reads an incomplete list as "everything exited".
+            import psutil
+            from ok.child_session import win_api
+
+            names: list[str] = []
+            complete = True
+            for proc in psutil.process_iter(["pid", "name"]):
+                try:
+                    if win_api.process_session_id(proc.info["pid"]) == self.session:
+                        name = proc.info["name"]
+                        if name is None:
+                            # psutil can substitute None for an unreadable attribute.
+                            complete = False
+                            continue
+                        names.append(name.lower())
+                except psutil.NoSuchProcess:
+                    continue
+                except Exception:
+                    complete = False
+                    continue
+            return {"ok": True, "processes": names, "complete": complete}, None
         if cmd == "frame":
             hwnd = self.window.hwnd
             if not hwnd:

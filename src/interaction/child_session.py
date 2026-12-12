@@ -43,6 +43,30 @@ _SINGLE_RPC_KEY_MAX_DOWN_TIME = 0.25
 
 BASE_WINDOWS_LAUNCH_ARGUMENTS = "-start=azurpromilia_launcher"
 
+# While the cloud game owns the child session, the auto-launch patch must not bring the
+# local game back: the two cannot run together on a low-end PC. The flag and the
+# configure/launch sequence share one lock so a queued auto-launch worker cannot resume
+# after the cloud side has switched the agent target.
+_GAME_AUTOLAUNCH_LOCK = RLock()
+_GAME_AUTOLAUNCH_BLOCKED = False
+
+
+def child_session_game_autolaunch_lock() -> RLock:
+    """Lock covering the blocked flag together with any configure/launch of the agent."""
+    return _GAME_AUTOLAUNCH_LOCK
+
+
+def block_child_session_game_autolaunch(blocked: bool) -> None:
+    global _GAME_AUTOLAUNCH_BLOCKED
+    with _GAME_AUTOLAUNCH_LOCK:
+        _GAME_AUTOLAUNCH_BLOCKED = bool(blocked)
+
+
+def child_session_game_autolaunch_blocked() -> bool:
+    # Read without the lock: Qt status callbacks must never wait for the cloud
+    # lifecycle (which may hold the lock while the agent restarts Edge).
+    return _GAME_AUTOLAUNCH_BLOCKED
+
 
 def child_session_launch_arguments(app_config: Mapping[str, Any] | None = None, *, include_dx11: bool = False) -> str:
     """Build Unity borderless-fullscreen launch arguments matching the child-session resolution."""
