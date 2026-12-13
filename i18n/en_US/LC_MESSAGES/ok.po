@@ -1722,3 +1722,119 @@ msgstr "Automatically presses the parry key when a yellow flash cue is detected.
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Official Cloud Game"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "花会缘结之约"
+msgstr "Bonds Sworn in Blossom"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "从活动首页或修行中途开始。遇到无法识别的页面会停止，不进行商店兑换。"
+msgstr "Start from the event home screen or resume training. The task stops at unrecognized screens and skips shop exchanges."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行方向"
+msgstr "Training focus"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "法力"
+msgstr "Mana"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "勇气"
+msgstr "Courage"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "结缘"
+msgstr "Bonds"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "洞察"
+msgstr "Insight"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先完成奇遇"
+msgstr "Prioritize encounters"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "游历时优先选择目标属性，其次选择情谊和其他奇遇。关闭后直接结束游历。"
+msgstr "Prioritize encounters for the target attribute, then friendship and other encounters. Turn this off to end travel immediately."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取活动奖励"
+msgstr "Claim event rewards"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "允许本机前台操作"
+msgstr "Allow foreground input on this PC"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "开启后会使用本机键鼠。关闭时仅在子会话或云游戏中操作，普通窗口只识别画面。"
+msgstr "When enabled, the task uses your keyboard and mouse. When disabled, it only controls child sessions or cloud games and reads the screen in regular windows."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "当前仅识别画面。请使用子会话或允许本机前台操作。"
+msgstr "Screen recognition only. Use a child session or allow foreground input on this PC."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动点击失败，已停止。"
+msgstr "The click failed. Event automation stopped."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动页面未按预期变化，请检查当前画面。"
+msgstr "The event screen did not change as expected. Check the current screen."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动进度"
+msgstr "Event progress"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已到达考核，请查看当前画面。"
+msgstr "You have reached the exam. Check the current screen."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已完成本轮修行。"
+msgstr "This round of training is complete."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已领取活动奖励。"
+msgstr "Event rewards claimed."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "未发现可领取的活动奖励。"
+msgstr "No event rewards are available to claim."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行轮数"
+msgstr "Training rounds"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "完成指定轮数后停止。每轮结束后请核对奖励进度。"
+msgstr "Stop after the specified number of rounds. Check your reward progress after each round."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先解锁新结局"
+msgstr "Prioritize new endings"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "上一轮结束后按未完成的结局选择修行方向。"
+msgstr "After each round, choose a training focus based on the endings you still need to unlock."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "高分修行"
+msgstr "Train for a high score"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "选择六人开局，比较四项修行收益，优先游历情谊奇遇。开启后可重玩已有结局。"
+msgstr "Start with six characters, compare the gains from all four training options, and prioritize friendship encounters during travel. Enable this option to replay endings you’ve already unlocked."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已达成全部修行结局。"
+msgstr "All training endings unlocked."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "考核战斗"
+msgstr "Exam battle"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取奖励后停止"
+msgstr "Stop after claiming rewards"

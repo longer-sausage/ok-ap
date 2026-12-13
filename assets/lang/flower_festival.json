@@ -1,0 +1,482 @@
+{
+  "title": {
+    "zh_CN": {
+      "string": "花会缘结之约"
+    },
+    "zh_TW": {
+      "string": "花會緣結之約"
+    },
+    "en_US": {
+      "string": "Bonds Sworn in Blossom"
+    },
+    "ja_JP": {
+      "string": "花逢ひの縁契りて"
+    },
+    "ko_KR": {
+      "string": "꽃으로 맺은 인연"
+    },
+    "es_ES": {
+      "string": "Lazos entre flores"
+    }
+  },
+  "rest": {
+    "zh_CN": {
+      "string": "休息"
+    },
+    "zh_TW": {
+      "string": "休息"
+    },
+    "en_US": {
+      "string": "Rest"
+    },
+    "ja_JP": {
+      "string": "休憩"
+    },
+    "ko_KR": {
+      "string": "휴식"
+    },
+    "es_ES": {
+      "string": "Descanso"
+    }
+  },
+  "mana": {
+    "zh_CN": {
+      "string": "法力"
+    },
+    "zh_TW": {
+      "string": "法力"
+    },
+    "en_US": {
+      "string": "Mana"
+    },
+    "ja_JP": {
+      "string": "法力"
+    },
+    "ko_KR": {
+      "string": "법력"
+    },
+    "es_ES": {
+      "string": "Maná"
+    }
+  },
+  "courage": {
+    "zh_CN": {
+      "string": "勇气"
+    },
+    "zh_TW": {
+      "string": "勇氣"
+    },
+    "en_US": {
+      "string": "Courage"
+    },
+    "ja_JP": {
+      "string": "勇気"
+    },
+    "ko_KR": {
+      "string": "용기"
+    },
+    "es_ES": {
+      "string": "Valentía"
+    }
+  },
+  "bonds": {
+    "zh_CN": {
+      "string": "结缘"
+    },
+    "zh_TW": {
+      "string": "結緣"
+    },
+    "en_US": {
+      "string": "Bonds"
+    },
+    "ja_JP": {
+      "string": "縁結"
+    },
+    "ko_KR": {
+      "string": "인연"
+    },
+    "es_ES": {
+      "string": "Vínculos"
+    }
+  },
+  "insight": {
+    "zh_CN": {
+      "string": "洞察"
+    },
+    "zh_TW": {
+      "string": "洞察"
+    },
+    "en_US": {
+      "string": "Insight"
+    },
+    "ja_JP": {
+      "string": "洞察"
+    },
+    "ko_KR": {
+      "string": "통찰"
+    },
+    "es_ES": {
+      "string": "Perspicacia"
+    }
+  },
+  "leave_travel": {
+    "zh_CN": {
+      "pattern": "行动力尚未用尽.*无法继续游历"
+    },
+    "zh_TW": {
+      "pattern": "行動力尚未用盡.*無法繼續遊歷"
+    },
+    "en_US": {
+      "pattern": "[Aa]ction [Pp]oints.*[Tt]ravel"
+    },
+    "ja_JP": {
+      "pattern": "行動力.*旅"
+    },
+    "ko_KR": {
+      "pattern": "행동력.*여행"
+    },
+    "es_ES": {
+      "pattern": "[Pp]untos de acción.*viaje"
+    }
+  },
+  "confirm": {
+    "zh_CN": {
+      "string": "确认"
+    },
+    "zh_TW": {
+      "string": "確認"
+    },
+    "en_US": {
+      "string": "Confirm"
+    },
+    "ja_JP": {
+      "string": "確認"
+    },
+    "ko_KR": {
+      "string": "확인"
+    },
+    "es_ES": {
+      "string": "Confirmar"
+    }
+  },
+  "rewards": {
+    "zh_CN": {
+      "string": "修行任务"
+    },
+    "zh_TW": {
+      "string": "修行任務"
+    },
+    "en_US": {
+      "string": "Training Missions"
+    },
+    "ja_JP": {
+      "string": "修行任務"
+    },
+    "ko_KR": {
+      "string": "수행 임무"
+    },
+    "es_ES": {
+      "string": "Misiones de entrenamiento"
+    }
+  },
+  "enter_exam": {
+    "zh_CN": {
+      "string": "进入试炼"
+    },
+    "zh_TW": {
+      "string": "進入試煉"
+    },
+    "en_US": {
+      "string": "Enter Trial"
+    },
+    "ja_JP": {
+      "string": "試練開始"
+    },
+    "ko_KR": {
+      "string": "시련 입장"
+    },
+    "es_ES": {
+      "string": "Entrar a la prueba"
+    }
+  },
+  "seen_story": {
+    "zh_CN": {
+      "pattern": "已观看过.*剧情.*直接跳过"
+    },
+    "zh_TW": {
+      "pattern": "已觀看過.*劇情.*直接跳過"
+    },
+    "en_US": {
+      "pattern": "(?i)(?:viewed|watched).*skip"
+    },
+    "ja_JP": {
+      "pattern": "(?:既読|閲覧済み).*スキップ"
+    },
+    "ko_KR": {
+      "pattern": "(?:이미|시청).*건너뛰"
+    },
+    "es_ES": {
+      "pattern": "(?i)(?:visto|vista).*omitir"
+    }
+  },
+  "exit": {
+    "zh_CN": {
+      "string": "退出"
+    },
+    "zh_TW": {
+      "string": "退出"
+    },
+    "en_US": {
+      "string": "Exit"
+    },
+    "ja_JP": {
+      "string": "退出"
+    },
+    "ko_KR": {
+      "string": "나가기"
+    },
+    "es_ES": {
+      "string": "Salir"
+    }
+  },
+  "friendship": {
+    "zh_CN": {
+      "string": "情谊"
+    },
+    "zh_TW": {
+      "string": "情誼"
+    },
+    "en_US": {
+      "string": "Friendship"
+    },
+    "ja_JP": {
+      "string": "絆"
+    },
+    "ko_KR": {
+      "string": "우정"
+    },
+    "es_ES": {
+      "string": "Amistad"
+    }
+  },
+  "core": {
+    "zh_CN": {
+      "string": "核心"
+    },
+    "zh_TW": {
+      "string": "核心"
+    },
+    "en_US": {
+      "string": "Core"
+    },
+    "ja_JP": {
+      "string": "核心"
+    },
+    "ko_KR": {
+      "string": "핵심"
+    },
+    "es_ES": {
+      "string": "Núcleo"
+    }
+  },
+  "random": {
+    "zh_CN": {
+      "string": "随机"
+    },
+    "zh_TW": {
+      "string": "隨機"
+    },
+    "en_US": {
+      "string": "Random"
+    },
+    "ja_JP": {
+      "string": "ランダム"
+    },
+    "ko_KR": {
+      "string": "무작위"
+    },
+    "es_ES": {
+      "string": "Aleatorio"
+    }
+  },
+  "claim": {
+    "zh_CN": {
+      "string": "领取"
+    },
+    "zh_TW": {
+      "string": "領取"
+    },
+    "en_US": {
+      "string": "Claim"
+    },
+    "ja_JP": {
+      "string": "受取"
+    },
+    "ko_KR": {
+      "string": "받기"
+    },
+    "es_ES": {
+      "string": "Recibir"
+    }
+  },
+  "back": {
+    "zh_CN": {
+      "string": "返回"
+    },
+    "zh_TW": {
+      "string": "返回"
+    },
+    "en_US": {
+      "string": "Back"
+    },
+    "ja_JP": {
+      "string": "戻る"
+    },
+    "ko_KR": {
+      "string": "돌아가기"
+    },
+    "es_ES": {
+      "string": "Volver"
+    }
+  },
+  "recall": {
+    "zh_CN": {
+      "string": "追忆"
+    },
+    "zh_TW": {
+      "string": "追憶"
+    },
+    "en_US": {
+      "string": "Memories"
+    },
+    "ja_JP": {
+      "string": "追憶"
+    },
+    "ko_KR": {
+      "string": "추억"
+    },
+    "es_ES": {
+      "string": "Recuerdos"
+    }
+  },
+  "got": {
+    "zh_CN": {
+      "string": "获得"
+    },
+    "zh_TW": {
+      "string": "獲得"
+    },
+    "en_US": {
+      "string": "Obtained"
+    },
+    "ja_JP": {
+      "string": "獲得"
+    },
+    "ko_KR": {
+      "string": "획득"
+    },
+    "es_ES": {
+      "string": "Obtenido"
+    }
+  },
+  "dismiss": {
+    "zh_CN": {
+      "string": "点击下方空白处关闭"
+    },
+    "zh_TW": {
+      "string": "點擊下方空白處關閉"
+    },
+    "en_US": {
+      "string": "Tap the blank area below to close"
+    },
+    "ja_JP": {
+      "string": "下の空白をタップして閉じる"
+    },
+    "ko_KR": {
+      "string": "아래 빈 곳을 눌러 닫기"
+    },
+    "es_ES": {
+      "string": "Toca abajo para cerrar"
+    }
+  },
+  "essence": {
+    "zh_CN": {
+      "string": "今日风平浪静"
+    },
+    "zh_TW": {
+      "string": "今日風平浪靜"
+    },
+    "en_US": {
+      "string": "A Calm Day"
+    },
+    "ja_JP": {
+      "string": "凪いだ一日"
+    },
+    "ko_KR": {
+      "string": "오늘은 평온한 날"
+    },
+    "es_ES": {
+      "string": "Un día tranquilo"
+    }
+  },
+  "unlock_skip": {
+    "zh_CN": {
+      "string": "已解锁·战斗跳过"
+    },
+    "zh_TW": {
+      "string": "已解鎖·戰鬥跳過"
+    },
+    "en_US": {
+      "string": "Battle Skip Unlocked"
+    },
+    "ja_JP": {
+      "string": "戦闘スキップ解放"
+    },
+    "ko_KR": {
+      "string": "전투 건너뛰기 해금"
+    },
+    "es_ES": {
+      "string": "Salto de batalla desbloqueado"
+    }
+  },
+  "all_endings": {
+    "zh_CN": {
+      "string": "5/5"
+    },
+    "zh_TW": {
+      "string": "5/5"
+    },
+    "en_US": {
+      "string": "5/5"
+    },
+    "ja_JP": {
+      "string": "5/5"
+    },
+    "ko_KR": {
+      "string": "5/5"
+    },
+    "es_ES": {
+      "string": "5/5"
+    }
+  },
+  "leave_trial": {
+    "zh_CN": {
+      "string": "离开"
+    },
+    "zh_TW": {
+      "string": "離開"
+    },
+    "en_US": {
+      "string": "Leave"
+    },
+    "ja_JP": {
+      "string": "退出"
+    },
+    "ko_KR": {
+      "string": "나가기"
+    },
+    "es_ES": {
+      "string": "Salir"
+    }
+  }
+}

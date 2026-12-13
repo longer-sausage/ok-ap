@@ -109,6 +109,82 @@ class ExampleModule(_LangModuleBaseT):
     """取消"""
 
 
+class FlowerFestivalModule(_LangModuleBaseT):
+    """flower_festival — OCR 语言节点（值取自 zh_CN）"""
+
+    title: str
+    """花会缘结之约"""
+
+    rest: str
+    """休息"""
+
+    mana: str
+    """法力"""
+
+    courage: str
+    """勇气"""
+
+    bonds: str
+    """结缘"""
+
+    insight: str
+    """洞察"""
+
+    leave_travel: re.Pattern[str]
+    """行动力尚未用尽.*无法继续游历"""
+
+    confirm: str
+    """确认"""
+
+    rewards: str
+    """修行任务"""
+
+    enter_exam: str
+    """进入试炼"""
+
+    seen_story: re.Pattern[str]
+    """已观看过.*剧情.*直接跳过"""
+
+    exit: str
+    """退出"""
+
+    friendship: str
+    """情谊"""
+
+    core: str
+    """核心"""
+
+    random: str
+    """随机"""
+
+    claim: str
+    """领取"""
+
+    back: str
+    """返回"""
+
+    recall: str
+    """追忆"""
+
+    got: str
+    """获得"""
+
+    dismiss: str
+    """点击下方空白处关闭"""
+
+    essence: str
+    """今日风平浪静"""
+
+    unlock_skip: str
+    """已解锁·战斗跳过"""
+
+    all_endings: str
+    """5/5"""
+
+    leave_trial: str
+    """离开"""
+
+
 class HomeModule(_LangModuleBaseT):
     """home — OCR 语言节点（值取自 zh_CN）"""
 
@@ -399,6 +475,7 @@ class _LangAccessorTyped:
     cloud_route: CloudRouteModule
     commission: CommissionModule
     example: ExampleModule
+    flower_festival: FlowerFestivalModule
     home: HomeModule
     home_mill: HomeMillModule
     home_order: HomeOrderModule

@@ -182,6 +182,15 @@ class BossState:
     present: bool = False
 
 
+def shield_prompt_visible(frame):
+    """活动精英的血条会跟着目标移动。没有固定首领血条时，额外确认盾徽。"""
+    if not valid_frame(frame) or not _shield_prompt(frame):
+        return False
+    # 伤害数字叠上 CRITICAL 也可能近似键帽。盾徽左右两侧和爪印下端应同时有白色碎片。
+    white = hud_crop(frame, 1033, 420, 1093, 480).min(axis=2) > 180
+    return bool(min(white[15:41, 7:15].mean(), white[15:41, 45:53].mean(), white[40:48, 22:38].mean()) >= 0.28)
+
+
 def _shield_prompt(frame):
     # 金色盾徽下有一个圆形键帽。F 的两条横笔和竖笔须同时比键帽底色亮。
     icon = hud_crop(frame, 1033, 420, 1093, 480)
