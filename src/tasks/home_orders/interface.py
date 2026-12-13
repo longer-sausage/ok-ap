@@ -7,17 +7,15 @@ from typing import TYPE_CHECKING
 
 import cv2
 import numpy as np
-from opencc import OpenCC
 
 from src.data.feature_list import FeatureList
 from src.data.page import page_home_order
+from src.image.ocr_text import simplified
 
 if TYPE_CHECKING:
     from src.core.base_game_task import BaseGameTask
 else:
     BaseGameTask = object
-
-_SIMPLIFY = OpenCC("t2s")
 
 
 class OrderReadError(RuntimeError):
@@ -30,7 +28,7 @@ def clean(text):
 
 def item_name(text):
     # The OCR can alternate between simplified and traditional glyphs for the same label.
-    return _SIMPLIFY.convert(clean(text))
+    return simplified(clean(text))
 
 
 def ratio(text):
