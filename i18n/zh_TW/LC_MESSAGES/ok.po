@@ -125,6 +125,9 @@ msgstr "收菜並領取已孵化的奇波。可在「家園每日」中開啟自
 msgid "在「自动买种子」任务中勾选种子。每种买到当日上限，未勾选时跳过。"
 msgstr "在「自動買種子」任務中勾選種子。每種買到當日上限，未勾選時跳過。"
 
+msgid "未能确认孵化领取结果。"
+msgstr "無法確認是否已領取孵化的奇波。"
+
 msgid "未找到自动买种子任务"
 msgstr "找不到「自動買種子」任務"
 
@@ -960,6 +963,15 @@ msgstr "套件含 meta.py 和相關檔案，投稿前請核對檔案清單。每
 msgid "操作失败。{error}"
 msgstr "操作失敗。{error}"
 
+msgid "多次连接创意工坊超时。请检查网络或代理设置后重试。"
+msgstr "多次連線至創意工坊皆逾時。請檢查網路或代理伺服器設定後重試。"
+
+msgid "等待创意工坊响应超时。请先确认操作结果，避免重复提交。"
+msgstr "等候創意工坊回應逾時。請先確認操作結果，避免重複提交。"
+
+msgid "与创意工坊的连接异常。请检查网络或代理设置。"
+msgstr "與創意工坊的連線異常。請檢查網路或代理伺服器設定。"
+
 msgid "此作品会在本机执行 Python 代码。请检查源码，仅在信任作者和当前内容时授权。"
 msgstr "此作品會在本機執行 Python 程式碼。請檢查原始碼，僅在信任作者與目前內容時授權。"
 
@@ -1079,6 +1091,18 @@ msgstr "安裝完成。請在管理中檢視原始碼，確認可信後再執行
 
 msgid "取消信任"
 msgstr "取消信任"
+
+msgid "管理已安装"
+msgstr "管理已安裝"
+
+msgid "返回浏览"
+msgstr "返回瀏覽"
+
+msgid "正在检查更新…"
+msgstr "正在檢查更新…"
+
+msgid "{count} 项可更新"
+msgstr "{count} 項可更新"
 
 msgid "未能同步更新和撤销状态。{error}"
 msgstr "無法同步更新和撤銷狀態。{error}"
@@ -1245,6 +1269,14 @@ msgstr "新增巡遊"
 #: src/gui/patrol_tab.py src/tasks/onetime/run_patrol_task.py
 msgid "运行巡游"
 msgstr "執行巡遊"
+
+#: src/gui/patrol_tab.py
+msgid "继续巡游"
+msgstr "繼續巡遊"
+
+#: src/gui/patrol_tab.py
+msgid "从头开始"
+msgstr "從頭開始"
 
 #: src/gui/patrol_tab.py
 msgid "停止巡游"

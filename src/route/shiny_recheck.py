@@ -38,7 +38,7 @@ class RecheckShinyScheduler(ShinyScheduler):
             return
         if not self._watching_action or not self.task.running_route_key:
             return super().on_frame(frame)
-        if badges := tuple(special_kibo_badges(frame)):
+        if badges := self._shiny_confirmation.scan(frame, self.task.executor.method):
             raise _Suspect(frame, badges)
 
     def go_to_start(self, subroute=0):
@@ -88,10 +88,13 @@ class RecheckShinyScheduler(ShinyScheduler):
         map_gap = False
         for frame in self.task.loop(time_out=5, raise_if_time_out=False):
             now = self.task.active_time()
-            if now > start + 5:
-                break
             if frame is None or not frame.size or now > last + 1:
                 raise RuntimeError("capture stalled")
+            # A capture started in time can finish late. Retain evidence without extending the window.
+            if now > start + 5:
+                if frame is not previous and (badges := tuple(special_kibo_badges(frame))):
+                    self._evidence = frame.copy(), badges
+                break
             if frame is previous:
                 continue
             previous = frame

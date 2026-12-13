@@ -4,10 +4,10 @@ from unittest.mock import Mock, call, patch
 import numpy as np
 from ok.task.exceptions import TaskDisabledException
 
+from src.image.shiny_detector import ShinyBadge
 from src.route.base_scheduler import RoutePause
 from src.route.default_scheduler import PointResult
 from src.route.shiny_recheck import RecheckShinyScheduler
-from src.yolo.shiny_detector import ShinyBadge
 
 FIELD = ShinyBadge(10, 12, 20, 24, 0.8, False)
 MAP = ShinyBadge(20, 15, 24, 28, 0.8, True)
@@ -25,6 +25,7 @@ class TestShinyRecheck(unittest.TestCase):
         self.task.next_frame.return_value = self.frame
         self.task.active_time.return_value = 0
         self.detect = self.enterContext(patch("src.route.shiny_recheck.special_kibo_badges"))
+        self.initial = self.enterContext(patch("src.image.kibo_hunt.special_kibo_badges", return_value=(MAP,)))
         self.hud = self.enterContext(patch("src.route.shiny_recheck.party_and_minimap_visible", return_value=True))
 
     def trigger(self):
@@ -49,7 +50,7 @@ class TestShinyRecheck(unittest.TestCase):
         self.configure([(MAP, FIELD), (), (FIELD,), (MAP,)])
         with self.assertRaisesRegex(RoutePause, "发现闪光"):
             self.scheduler.go_to_point(0)
-        self.assertEqual(self.detect.call_count, 5)
+        self.assertEqual(self.detect.call_count, 4)
         self.task.next_frame.assert_not_called()
         self.task.rejoin_segment.assert_not_called()
 
@@ -158,11 +159,40 @@ class TestShinyRecheck(unittest.TestCase):
                     self.assertEqual(mount.call_count, len(changes))
         self.task.rejoin_segment.assert_not_called()
 
-    def test_preview_keeps_immediate_pause(self):
+    def test_field_needs_official_confirmation_before_review(self):
+        self.initial.return_value = (FIELD,)
+        self.detect.return_value = (FIELD,)
+        self.task.executor.method.frame_timestamp = 1.0
+        self.task.replay_segment.side_effect = lambda *_: self.trigger()
+        self.scheduler.go_to_point(0)
+        self.task.loop.assert_not_called()
+        self.task.executor.method.frame_timestamp = 1.2
+        self.frame = self.frame.copy()
+        self.configure([(FIELD,)] * 3)
+        with self.assertRaisesRegex(RoutePause, "发现闪光"):
+            self.scheduler.go_to_point(0)
+
+    def test_stall_across_deadline_prevents_resume(self):
+        self.configure(CLEAR, CLEAR)
+        self.detect.return_value = ()
+        self.task.active_time.side_effect = [0, 0.5, 1.5, 2.5, 3.5, 4.5, 6.0]
+        self.task.loop.side_effect = [[self.frame.copy() for _ in range(6)]]
+        with self.assertRaisesRegex(RoutePause, "无法排除"):
+            self.scheduler.go_to_point(0)
+        self.task.next_frame.assert_not_called()
+        self.task.rejoin_segment.assert_not_called()
+
+    def test_late_badge_is_evidence_but_does_not_extend_window(self):
+        self.task.active_time.side_effect = [0, 0.5, 1.5, 2.5, 3.5, 4.5, 5.1]
+        self.task.loop.return_value = [self.frame.copy() for _ in range(6)]
+        self.detect.side_effect = [(), (), (), (FIELD,), (FIELD,), (MAP,)]
+        self.assertFalse(self.scheduler._observe(None))
+        evidence = self.scheduler._evidence
+        assert evidence is not None
+        self.assertEqual(evidence[1], (MAP,))
+
+    def test_preview_uses_default_confirmation(self):
         self.task.running_route_key = None
-        with (
-            patch("src.route.shiny_scheduler.special_kibo_badges", return_value=[FIELD]),
-            self.assertRaises(RoutePause),
-        ):
+        with self.assertRaises(RoutePause):
             self.trigger()
         self.task.loop.assert_not_called()
