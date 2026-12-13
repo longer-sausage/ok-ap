@@ -1980,3 +1980,12 @@ msgstr "No se pueden confirmar las existencias. Revisa la receta y la cantidad."
 
 msgid "库存检查完成"
 msgstr "Revisión de existencias completada"
+
+msgid "已记录配方"
+msgstr "Recetas registradas"
+
+msgid "请检查设施缓存和排产记录"
+msgstr "Comprueba la caché de instalaciones y los registros de producción."
+
+msgid "补料数量超过上限，请减少成品数量。"
+msgstr "La cantidad de materiales supera el límite. Reduce la cantidad de productos finales."

@@ -1,12 +1,13 @@
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from PySide6.QtWidgets import QApplication
 
 from src.gui.home_tab import HomeTab
-from src.tasks.home_orders import locations, production, recipe_book
+from src.tasks.home_orders import locations, plan_file, production, recipe_book, supplies
 from src.tasks.home_orders.locations import CENTERS
 from src.tasks.onetime.home_hub_task import HomeHubTask
 from src.tasks.onetime.home_recipe_task import HomeRecipeTask
@@ -152,6 +153,7 @@ class HomeTabTests(unittest.TestCase):
         self.assertFalse(production.progress_path().exists())
         self.assertTrue(tab.run.isEnabled())
         tab.run.click()
+        task.request = None  # Worker accepted the request.
         data = production.read(production.progress_path())
         rows = {r["order"]: r for r in data["orders"]}
         self.assertEqual(rows["flour"]["day_goals"][:2], [0, 10])
@@ -201,6 +203,7 @@ class HomeTabTests(unittest.TestCase):
         self.start.assert_not_called()
 
     def test_daily_template_sets_mode_and_does_not_run_ahead(self):
+        self.enterContext(patch.object(production, "_today", return_value=date(2026, 1, 1)))
         tab = self.tab
         file = self.path_for_template()
         file.write_text("设施,产物,每日数量,已执行数量\n料理铺,料理000,30,\n", encoding="utf8")
@@ -275,6 +278,108 @@ class HomeTabTests(unittest.TestCase):
         self.assertEqual(tab.quantities, {key: 5})
         self.assertFalse(tab.run.isEnabled())
         self.start.assert_not_called()
+
+    def test_rescan_keeps_valid_draft_and_invalidates_save(self):
+        tab = self.tab
+        key = next(iter(self.book))
+        tab.quantities = {key: 3, "charcoal": 2}
+        tab.refresh()
+        tab.save.click()
+        recipe_book.save(recipe_book.book_path(), {})
+        tab.refresh()
+        self.assertEqual(tab.quantities, {"charcoal": 2})
+        self.assertTrue(tab.save.isEnabled())
+
+    def test_completed_recipe_can_export_without_rescan(self):
+        key = next(iter(self.book))
+        data = production.plan({key: 8, "charcoal": 4}, self.book)
+        path = production.progress_path()
+        production.persist(path, data)
+
+        def submit(item, order, n, reserve, confirm):
+            reserve(n)
+            confirm(n)
+
+        production.dispatch(path, data["batch_id"], self.items, submit)
+        recipe_book.save(recipe_book.book_path(), {})
+        self.tab.refresh()
+        for suffix in (".csv", ".json"):
+            file = self.path_for_template().with_suffix(suffix)
+            with patch("src.gui.home_tab.QFileDialog.getSaveFileName", return_value=(str(file), "")):
+                self.tab.export_plan.click()
+            self.assertIn("料理000", file.read_text(encoding="utf-8-sig"))
+
+    def test_bad_daily_header_retains_daily_quantity(self):
+        p = self.path_for_template()
+        p.write_text("设施,产物,每日数量,已执行数量,未知", encoding="utf8")
+        with self.assertRaisesRegex(ValueError, "每日数量.*单队列上限"):
+            plan_file.load_schedule(p, {})
+
+    def test_supply_limit_identifies_excess(self):
+        supply = supplies.Supplies({"轻羽冠": 2500}, {"青铜锭": "bronze"})
+        with self.assertRaisesRegex(supplies.SupplyLimitError, "青铜锭.*10000"):
+            supply.build({}, {}, 0, {"bronze": 0}, daily=False)
+
+    def prepare_stock(self):
+        self.add_recipe("料理铺", "南瓜杰克蛋糕")
+        recipe_book.save(recipe_book.book_path(), self.book)
+        self.items.append({"number": 2, "name": "磨坊", "page": 0, "x": CENTERS[1], "y": 310})
+        locations.save(locations.location_path(), self.items)
+        tab = self.tab
+        key = recipe_book.recipe_key("料理铺", "南瓜杰克蛋糕")
+        tab.quantities = {key: 1}
+        tab.refresh()
+        tab.daily.click()
+        tab.auto_supply.click()
+        tab.save.click()
+        self.assertTrue(tab.preview.isEnabled())
+        self.assertFalse(tab.run.isEnabled())
+        task = self.tasks[HomeHubTask]
+        self.start.side_effect = lambda t, _: setattr(t, "enabled", True)
+        tab.calculate.click()
+        task.stock_result = (task.request[3], {"flour": 0, "corn": 0})
+        return task
+
+    def test_cancel_discards_stock_token(self):
+        task = self.prepare_stock()
+        with patch("src.gui.home_tab.stop_task"), patch.object(self.tab, "popup") as popup:
+            self.tab.halt()
+            task.enabled = False
+            self.tab.refresh()
+            popup.assert_not_called()
+        self.assertFalse(self.tab.run.isEnabled())
+
+    def test_supply_launch_failure_preserves_recalculation(self):
+        task = self.prepare_stock()
+        tab = self.tab
+        task.enabled = False
+        with patch.object(tab, "popup"):
+            tab.refresh()
+        original = tab.quantities.copy()
+        tab.run.click()
+        self.assertTrue(production.progress_path().exists())
+        task.enabled = False
+        tab.refresh()
+        self.assertFalse(production.progress_path().exists())
+        self.assertEqual(tab.quantities, original)
+        self.assertTrue(tab.calculate.isEnabled())
+        self.assertFalse(tab.run.isEnabled())
+
+    def test_supply_midnight_during_connection(self):
+        with patch.object(production, "_today", return_value=date(2026, 1, 1)) as today:
+            task = self.prepare_stock()
+            task.enabled = False
+            with patch.object(self.tab, "popup"):
+                self.tab.refresh()
+
+            def midnight():
+                today.return_value = date(2026, 1, 2)
+                return True
+
+            with patch.object(self.tab, "connected", side_effect=midnight):
+                self.tab.run.click()
+            self.assertFalse(production.progress_path().exists())
+            self.assertFalse(self.tab.run.isEnabled())
 
     def test_missing_recipe_disables_resume_but_preserves_plan(self):
         key = next(iter(self.book))

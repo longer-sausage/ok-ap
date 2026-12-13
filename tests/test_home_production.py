@@ -121,6 +121,13 @@ class HubTests(unittest.TestCase):
         self.dispatch(send)
         self.assertEqual(calls, [(1, 501), (2, 1)])
 
+    def test_recover_unstarted_plan_only(self):
+        with self.assertRaises(ValueError):
+            prod.archive(self.path, "old", unstarted=True)
+        result = prod.archive(self.path, self.batch, unstarted=True)
+        self.assertEqual(prod.read(result)["batch_id"], self.batch)
+        self.assertFalse(self.path.exists())
+
     def test_missing_receipt_blocks_restart(self):
         def uncertain(item, key, n, reserve, confirm):
             reserve(500)
@@ -130,6 +137,8 @@ class HubTests(unittest.TestCase):
             self.dispatch(uncertain)
         with self.assertRaises(ValueError):
             self.dispatch(uncertain)
+        with self.assertRaises(ValueError):
+            prod.archive(self.path, self.batch, unstarted=True)
         self.assertEqual(prod.read(self.path)["totals"]["pending_confirmation"], 500)
 
     def test_confirmed_before_interruption(self):
@@ -140,10 +149,18 @@ class HubTests(unittest.TestCase):
 
         with self.assertRaises(TimeoutError):
             self.dispatch(interrupted)
+        with self.assertRaises(ValueError):
+            prod.archive(self.path, self.batch, unstarted=True)
         idle = Mock(return_value=0)
         result = self.dispatch(idle)
         self.assertEqual(result["totals"]["remaining"], 1)
         self.assertEqual(idle.call_args_list[0].args[:3], (self.items[1], "charcoal", 1))
+
+    def test_reject_non_object_progress(self):
+        for raw in ("null", "[]", '"text"', "1"):
+            self.path.write_text(raw, encoding="utf8")
+            with self.assertRaises(ValueError):
+                prod.read(self.path)
 
     def test_reject_stale_or_invalid(self):
         with self.assertRaises(ValueError):

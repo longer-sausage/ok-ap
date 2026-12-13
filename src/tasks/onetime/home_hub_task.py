@@ -11,11 +11,11 @@ from src.core.detector.ocr_detector import restore_ocr_slash
 from src.data.feature_list import FeatureList
 from src.data.page import page_home_building
 from src.icons import Icons
-from src.tasks.home_orders import locations, production, recipe_book, recipe_grid
+from src.tasks.home_orders import locations, production, recipe_book, recipe_grid, supplies
 from src.tasks.home_orders.catalog import MILL_KEYS
 from src.tasks.home_orders.interface import OrderInterface, OrderReadError, is_workshop, item_name, ratio
 from src.tasks.home_orders.priority import batch_limit, requires_intermediate
-from src.tasks.home_orders.queue_reader import read_queue
+from src.tasks.home_orders.queue_reader import confirmed_idle, read_queue
 from src.tasks.onetime.home_scan_task import BuildingList
 
 
@@ -151,9 +151,15 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         if not keys:
             raise OrderReadError(self.tr("请重新扫描配方"))
         groups = {}
+        related = set()
         for key in dict.fromkeys(keys):
-            facility, _ = self._product(key)
+            facility, title = self._product(key)
             groups.setdefault(facility, []).append(key)
+            related.update(supplies._BUILDINGS.get(title.removeprefix("普通"), ()))
+        # Even a station with no scanned recipe card may hold unclaimed shared stock.
+        for item in items:
+            if item["name"] in related:
+                groups.setdefault(item["name"], [])
         counts = {}
         for facility, recipes in groups.items():
             stations = [s for s in items if s["name"] == facility]
@@ -163,11 +169,12 @@ class HomeHubTask(OrderInterface, BaseGameTask):
             for station in stations:
                 prefix = f"{facility} #{station['number']}"
                 self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
-                ui = self._enter_cached(station, recipes[0])
+                first = recipes[0] if recipes else None
+                ui = self._enter_cached(station, first)
                 # Stock is shared. Check every station for pending products, but select
                 # each recipe only once. Never infer the queued item from the open card.
                 pending = [key for key in recipes if key not in counts]
-                for key in pending or [recipes[0]]:
+                for key in pending or [first]:
                     if pending:
                         self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
                         self._pick(key)
@@ -176,7 +183,10 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                         frame = self.next_frame()
                         if frame is None or frame.shape[:2] != (1080, 1920):
                             raise OrderReadError(self.tr("请检查游戏页面"))
-                        self._verified(frame, key, bool(pending))
+                        if key is None:
+                            self._verify_facility(frame, facility)
+                        else:
+                            self._verified(frame, key, bool(pending))
                         self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
                         if self._queue(frame):
                             self.preview_status = f"{prefix} · {self.tr('存在在产或待领取的队列，请清空后重试')}"
@@ -250,12 +260,16 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         selected = item_name(self._text(frame, (0.652, 0.185, 0.79, 0.225)))
         return selected == title or (key not in production.PRODUCTS and selected == "普通" + title)
 
-    def _verified(self, frame, key, recipe=True):
-        facility, _ = self._product(key)
-        if not is_workshop(frame):
+    def _verify_facility(self, frame, facility):
+        if frame is None or not is_workshop(frame):
             raise OrderReadError("Expected workshop")
         name, _ = self._workshop_names(frame)
-        if name != facility or (recipe and not self._selected(frame, key)):
+        if name != facility:
+            raise OrderReadError(self.tr("请打开生产建筑列表并重新扫描设施"))
+
+    def _verified(self, frame, key, recipe=True):
+        self._verify_facility(frame, self._product(key)[0])
+        if recipe and not self._selected(frame, key):
             raise OrderReadError(self.tr("请打开生产建筑列表并重新扫描设施"))
 
     def _pick(self, key):
@@ -289,12 +303,18 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         return True
 
     def _free(self, frame):
+        if frame is None:
+            raise OrderReadError("Missing queue frame")
         words = self._words(frame, (0.149, 0.50, 0.237, 0.88))
-        return {
-            i
-            for i in range(4)
-            if any(abs(y - (0.554 + i * 0.092)) < 0.03 and self._matches("queue_idle", t) for t, _, y in words)
-        }
+        free = set()
+        for i in range(4):
+            center = 0.554 + i * 0.092
+            labels = [t for t, _, y in words if abs(y - center) < 0.04]
+            if any(abs(y - center) < 0.03 and self._matches("queue_idle", t) for t, _, y in words) or (
+                not labels and confirmed_idle(self, frame, i)
+            ):
+                free.add(i)
+        return free
 
     def _material_ratio(self, frame, cost):
         raw = self._text(frame, (0.644, 0.354, 0.71, 0.391))
@@ -340,13 +360,14 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                 stock, cost = read
                 if re.fullmatch(r"[1-9]\d*(?:\.\d)?万", stock) and cost <= 500:
                     stock = "500"
-            if stock.isdecimal() and cost and int(stock) < cost:
-                raise _Shortage(f"{self.tr('原料不足或无法确认')} · {stock}/{cost}")
-            if not stock.isdecimal() or not cost or cost % quantity or int(stock) < cost:
+            if not stock.isdecimal() or not cost or cost % quantity:
                 raise OrderReadError(self.tr("请确认普通品质和原料数量"))
             result.append((int(stock), cost // quantity))
         if not 1 <= len(result) <= 4:
             raise OrderReadError("Unexpected ingredient count")
+        for owned, unit in result:
+            if owned < unit * quantity:
+                raise _Shortage(f"{self.tr('原料不足或无法确认')} · {owned}/{unit * quantity}")
         return tuple(result)
 
     def _ready(self, key, frame, quantity, free):
@@ -360,15 +381,10 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         if key not in production.PRODUCTS:
             return self._dynamic_materials(frame, quantity)
         amount = self._material_ratio(frame, production.PRODUCTS[key][2] * quantity)
-        if amount and amount[0].isdecimal() and int(amount[0]) < amount[1]:
-            raise _Shortage(self.tr("原料不足或无法确认"))
-        if (
-            not amount
-            or not amount[0].isdecimal()
-            or amount[1] != production.PRODUCTS[key][2] * quantity
-            or int(amount[0]) < amount[1]
-        ):
+        if not amount or not amount[0].isdecimal() or amount[1] != production.PRODUCTS[key][2] * quantity:
             raise OrderReadError(self.tr("原料不足或无法确认"))
+        if int(amount[0]) < amount[1]:
+            raise _Shortage(self.tr("原料不足或无法确认"))
         return ((int(amount[0]), production.PRODUCTS[key][2]),)
 
     def _bar_y(self, key):
@@ -441,7 +457,10 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         self._recipe_page = None
         ui = self._list_ui
         frame = ui.open_item(item)
-        self._verified(frame, key, False)
+        if key is None:
+            self._verify_facility(frame, item["name"])
+        else:
+            self._verified(frame, key, False)
         return ui
 
     def _finish_station(self):

@@ -139,6 +139,16 @@ class LocationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             locations.save(self.path, [dict(self.mill, x=0)])
 
+    def test_other_resolutions_use_normal_building_search(self):
+        locations.save(self.path, [self.mill])
+        for feature in (FeatureList.home_building_mill, FeatureList.home_hatch_station):
+            task = Mock(current_account_id="", building_feature=feature)
+            task.next_frame.return_value = np.zeros((720, 1280, 3), dtype=np.uint8)
+            with patch.object(locations, "locate") as locate:
+                self.assertFalse(HomeBuildingTask._use_locations(task))
+                locate.assert_not_called()
+            task.click.assert_not_called()
+
     def test_wrong_detail_blocks_processing(self):
         task = Mock(
             current_account_id="",
@@ -147,6 +157,7 @@ class LocationTests(unittest.TestCase):
             building_feature=FeatureList.home_building_mill,
             tr=str,
         )
+        task.next_frame.return_value = grid()
         self.assertFalse(HomeBuildingTask._use_locations(task))
         locations.save(self.path, [self.mill])
         with patch.object(locations, "locate", return_value=(310, 310)):

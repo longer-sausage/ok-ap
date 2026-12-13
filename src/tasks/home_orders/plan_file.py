@@ -80,7 +80,7 @@ def _load_csv(path, book):
         daily = header[:4] == _DAILY_HEADER
         base = _DAILY_HEADER if daily else _HEADER
         if header not in (base, [*base, _LIMIT]):
-            raise ValueError("Expected CSV columns: " + ", ".join(_HEADER))
+            raise ValueError("Expected CSV columns: " + ", ".join([*base, _LIMIT] if len(header) == 5 else base))
         orders = []
         counts = []
         limits = set()

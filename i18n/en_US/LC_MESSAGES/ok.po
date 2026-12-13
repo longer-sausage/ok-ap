@@ -1980,3 +1980,12 @@ msgstr "Cannot confirm stock. Check the recipe and quantity."
 
 msgid "库存检查完成"
 msgstr "Stock check complete"
+
+msgid "已记录配方"
+msgstr "Recipes recorded"
+
+msgid "请检查设施缓存和排产记录"
+msgstr "Check the facility cache and production records."
+
+msgid "补料数量超过上限，请减少成品数量。"
+msgstr "The required materials exceed the limit. Reduce the number of finished goods."

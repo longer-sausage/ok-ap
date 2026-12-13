@@ -12,9 +12,25 @@ from src.tasks.onetime import home_scan_task as scan
 class NavigationTests(unittest.TestCase):
     def setUp(self):
         self.task = Mock(tr=str, current_account_id="")
+        device = self.task.executor.device_manager
+        device.capture_method = Mock(spec=scan.WindowsGraphicsCaptureMethod)
+        device.capture_method.hwnd_window = device.hwnd_window
+        device.uses_child_session.return_value = False
         self.ui = scan.BuildingList(self.task)
         self.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         self.item = {"name": "磨坊", "page": 0, "x": 310, "y": 310, "number": 1}
+
+    def test_standalone_scan_rejects_child_and_non_wgc_before_navigation(self):
+        device = self.task.executor.device_manager
+        device.uses_child_session.return_value = True
+        with self.assertRaisesRegex(RuntimeError, "WGC"):
+            scan.HomeScanTask.run(self.task)
+        device.uses_child_session.return_value = False
+        device.capture_method = object()
+        with self.assertRaisesRegex(RuntimeError, "WGC"):
+            scan.HomeScanTask.run(self.task)
+        self.task.loop.assert_not_called()
+        self.task._ui_execute_action.assert_not_called()
 
     def test_main_menu_home_list_use_native_actions(self):
         route = [page_main, page_menu, page_home, page_home_building]

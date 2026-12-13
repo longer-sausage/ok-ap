@@ -130,6 +130,10 @@ class HomeBuildingTask(BaseGameTask):
         )
         if not key or not path.exists():
             return False
+        # Only the cached coordinates require a fixed frame size.
+        frame = self.next_frame()
+        if frame is None or frame.shape[:2] != (1080, 1920):
+            return False
         message = self.tr("请打开生产建筑列表并重新扫描设施")
         ui = BuildingList(self)
         matchers = self.lang.home.matchers_for_all_locales(key)

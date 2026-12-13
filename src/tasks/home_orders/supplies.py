@@ -46,6 +46,10 @@ _BUILDINGS = {
 }
 
 
+class SupplyLimitError(ValueError):
+    """A single intermediate target exceeds the per-day plan limit."""
+
+
 @dataclass(frozen=True)
 class Supplies:
     targets: dict[str, int]
@@ -76,6 +80,9 @@ class Supplies:
         quantities = {
             key: max(b - a for a, b in pairwise((0, *values))) for key, values in curves.items() if values[-1]
         }
+        for name, key in self.producers.items():
+            if quantities.get(key, 0) > 9999:
+                raise SupplyLimitError(f"{name}   {quantities[key]} > 9999")
         if quantities.keys() & base.keys():
             raise ValueError("Mixed intermediate and finished targets")
         goals = {key: curves[key] for key in quantities} if daily else {}

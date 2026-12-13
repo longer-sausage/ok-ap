@@ -158,6 +158,8 @@ def _validate_row(row, daily):
 
 
 def validate(data):
+    if not isinstance(data, dict):
+        raise ValueError("Malformed plan")
     try:
         limit = data.get("queue_limit", 0)
         if type(limit) is not int or not 0 <= limit <= 9999:
@@ -230,10 +232,12 @@ def persist(path, data):
         _write(path, data)
 
 
-def archive(path, batch_id):
+def archive(path, batch_id, *, unstarted=False):
     """Explicitly retire a plan without changing any game queue."""
     with _exclusive(path):
-        _current(path, batch_id)
+        data = _current(path, batch_id)
+        if unstarted and any(row["executed"] for row in data["orders"]):
+            raise ValueError("Plan already started")
         target = _destination(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         return path.rename(target)

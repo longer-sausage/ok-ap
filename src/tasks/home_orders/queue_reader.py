@@ -68,6 +68,16 @@ def _slot(task, frame, y):
     return QueueSlot(y / 1080, done, total)
 
 
+def confirmed_idle(task, frame, index):
+    """Only a positive dual-crop idle reading can fill a gap in the wide OCR."""
+    if frame.shape[:2] != (1080, 1920):
+        return False
+    try:
+        return _slot(task, frame, 583 + 99 * index) is None
+    except OrderReadError:
+        return False
+
+
 def read_queue(task, frame):
     try:
         return OrderInterface._queue(task, frame)

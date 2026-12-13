@@ -57,10 +57,12 @@ class BuildingList:
         # Device refresh at task startup can temporarily detach the WGC frame pool.
         device = self.task.executor.device_manager
         method = device.capture_method
-        if not isinstance(method, WindowsGraphicsCaptureMethod):
-            return
-        if device.uses_child_session() or method.hwnd_window is not device.hwnd_window:
-            raise ValueError("Unexpected session")
+        if (
+            not isinstance(method, WindowsGraphicsCaptureMethod)
+            or device.uses_child_session()
+            or method.hwnd_window is not device.hwnd_window
+        ):
+            raise RuntimeError(self.task.tr("请先连接国服 PC 游戏窗口，使用 WGC 和 1920×1080 分辨率。"))
         if not method.connected() and method.get_capture_hwnd():
             try:
                 method.start_or_stop()

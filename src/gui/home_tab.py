@@ -43,6 +43,7 @@ class HomeTab(CustomTab):
     def __init__(self):
         super().__init__()
         self.stock_request = None
+        self.pending_supply = None
         self.stock_preview = None
         self.editing = False
         self.saved_config = None
@@ -294,7 +295,13 @@ class HomeTab(CustomTab):
                     values = {k: v for k, v in values.items() if k not in self.saved["generated"]}
                     if credits:
                         credits = {k: credits[k] for k in values}
-                plan_file.save(path, values, limit, self.book, executed=credits, daily=self.daily.isChecked())
+                book = self.book.copy()
+                if action == "export" and self.saved and not self.editing:
+                    for row in self.saved["orders"]:
+                        key = row["order"]
+                        if key in values and key not in production.PRODUCTS and not row["remaining"]:
+                            book.setdefault(key, {"facility": row["facility"], "name": row["recipe"]})
+                plan_file.save(path, values, limit, book, executed=credits, daily=self.daily.isChecked())
                 if action == "save":
                     self.saved_config = (self.quantities.copy(), limit, self.daily.isChecked())
                     self.file_notice = ""
@@ -424,6 +431,7 @@ class HomeTab(CustomTab):
         return task and (task.enabled or start_pending(task) or (self.executor and self.executor.current_task is task))
 
     def halt(self):
+        self.stock_request = self.stock_preview = None
         for task in self.tasks():
             if task and (task.enabled or start_pending(task)):
                 if isinstance(task, HomeHubTask):
@@ -441,6 +449,7 @@ class HomeTab(CustomTab):
             self.saved_config = None
             self.file_notice = ""
             self.pending_scan = None
+            self.pending_supply = None
             self.daily.blockSignals(True)
             self.daily.setChecked(False)
             self.daily.blockSignals(False)
@@ -457,6 +466,18 @@ class HomeTab(CustomTab):
         path = locations.location_path(account)
         busy = bool(self.active(scan) or self.active(task) or self.active(recipe_task))
         if task and not self.active(task):
+            if self.pending_supply:
+                request, draft = self.pending_supply
+                if task.request is request:
+                    # The worker clears request on entry. An untouched request means startup failed.
+                    try:
+                        production.archive(self.path, request[0], unstarted=True)
+                    except (OSError, ValueError):
+                        self.status.setText(self.tr("请检查设施缓存和排产记录"))
+                    else:
+                        self.quantities = draft
+                        self.editing = True
+                self.pending_supply = None
             task.request = None
         locked = busy or bool(
             self.executor
@@ -521,7 +542,8 @@ class HomeTab(CustomTab):
             products = {k: (row["facility"], row["recipe"]) for k, row in rows.items()}
         else:
             if self.quantities.keys() - products.keys():
-                self.quantities.clear()
+                self.quantities = {k: v for k, v in self.quantities.items() if k in products}
+                self.saved_config = None
                 self.preview_result.clear()
                 if task:
                     task.preview_status = self.tr("请重新扫描配方")
@@ -567,11 +589,11 @@ class HomeTab(CustomTab):
         auto = editable and self.auto_supply.isChecked()
         self.calculate.setVisible(auto)
         self.stock_summary.setVisible(auto)
+        self.preview.setEnabled(self.run.isEnabled())
         self.calculate.setEnabled(auto and self.run.isEnabled() and not missing)
         if auto:
             self.refresh_supply(task, busy)
             self.run.setEnabled(self.run.isEnabled() and self.stock_preview is not None and not missing)
-        self.preview.setEnabled(self.run.isEnabled())
         self.preview.setVisible(bool(editable or total > done) and not blocked and not busy)
         self.resolve.setVisible(blocked and not busy)
         self.resolve.setEnabled(blocked and not locked)
@@ -660,6 +682,8 @@ class HomeTab(CustomTab):
                         title + "  +" + str(sum(generated.values())),
                     )
                     self.popup(title, "\n".join(details))
+                except supplies.SupplyLimitError as exc:
+                    self.popup(self.tr("补料数量超过上限，请减少成品数量。"), str(exc))
                 except (TypeError, ValueError, KeyError) as exc:
                     self.popup(self.tr("计划文件无效或配方未收录，请检查文件并扫描配方。"), str(exc))
         self.stock_summary.setText(
@@ -779,7 +803,9 @@ class HomeTab(CustomTab):
             if self.editing or not self.saved:
                 try:
                     if self.auto_supply.isChecked():
+                        self.refresh_supply(task, False)
                         if not self.stock_preview:
+                            self.refresh()
                             return
                         data = self.stock_preview[2]
                     else:
@@ -797,7 +823,13 @@ class HomeTab(CustomTab):
                 self.stock_preview = None
                 self.editing = False
             task.request = (self.saved["batch_id"], self.items, self.delay.value())
-            start_task(task, self)
+            if self.auto_supply.isChecked() and "generated" in self.saved and self.saved["batch_id"] != batch:
+                self.pending_supply = (task.request, quantities)
+            try:
+                start_task(task, self)
+            finally:
+                self.refresh()
+            return
         self.refresh()
 
     def matches_saved_config(self, scope):

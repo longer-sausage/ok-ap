@@ -1,6 +1,44 @@
 {
-    "cached_mill": {"zh_CN": {"pattern": "^磨坊$"}},
-    "cached_hatch": {"zh_CN": {"pattern": "^孵化桩$"}},
+    "cached_mill": {
+      "zh_CN": {
+        "pattern": "^磨坊$"
+      },
+      "zh_TW": {
+        "pattern": "^磨坊$"
+      },
+      "en_US": {
+        "pattern": "^磨坊$"
+      },
+      "ja_JP": {
+        "pattern": "^磨坊$"
+      },
+      "ko_KR": {
+        "pattern": "^磨坊$"
+      },
+      "es_ES": {
+        "pattern": "^磨坊$"
+      }
+    },
+    "cached_hatch": {
+      "zh_CN": {
+        "pattern": "^孵化桩$"
+      },
+      "zh_TW": {
+        "pattern": "^孵化桩$"
+      },
+      "en_US": {
+        "pattern": "^孵化桩$"
+      },
+      "ja_JP": {
+        "pattern": "^孵化桩$"
+      },
+      "ko_KR": {
+        "pattern": "^孵化桩$"
+      },
+      "es_ES": {
+        "pattern": "^孵化桩$"
+      }
+    },
     "little_bobo": {
         "zh_CN": {"pattern": "小份波波饼$"}
     }
