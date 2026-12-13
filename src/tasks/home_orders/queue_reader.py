@@ -79,6 +79,8 @@ def confirmed_idle(task, frame, index):
 
 
 def read_queue(task, frame):
+    if frame is None:
+        raise OrderReadError("Missing queue frame")
     try:
         return OrderInterface._queue(task, frame)
     except OrderReadError:

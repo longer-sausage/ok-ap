@@ -337,6 +337,8 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         return expected
 
     def _quantity(self, frame):
+        if frame is None:
+            raise OrderReadError("Missing quantity frame")
         text = self._text(frame, (0.731, 0.732, 0.797, 0.79))
         return int(text) if text.isdecimal() else None
 
@@ -427,6 +429,9 @@ class HomeHubTask(OrderInterface, BaseGameTask):
             reserve(n)
             reserved = True
             _submit_and_wait(self, key, free, n, stock)
+            # The receipt is final even if the cooldown or quantity reset is interrupted.
+            confirm(n)
+            self.sleep(0.35)
         except _Shortage as exc:
             # Only skip before writing an intent, and only if the reset below succeeds.
             if reserved:
@@ -440,7 +445,6 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                 except Exception:
                     self.preview_status = self.tr("数量未确认恢复为 1，请检查后继续")
                     raise
-        confirm(n)
 
     def _receipt(self, frame, key, free, n):
         self._verified(frame, key)
@@ -570,7 +574,6 @@ def _submit_and_wait(task, key, free, n, stock):
     if not manual:
         elapsed = time.monotonic() - started
         task._auto_delay = min(4.0, max(1.4, automatic + 0.4 if elapsed > automatic + 0.8 else automatic - 0.1))
-    task.sleep(0.35)
 
 
 def _read_fraction(task, frame, x, y):

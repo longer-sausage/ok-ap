@@ -118,6 +118,7 @@ class HomeTabTests(unittest.TestCase):
         self.assertTrue(tab.calculate.isHidden())
 
     def test_supply_preview_is_read_only_and_requires_an_exact_snapshot(self):
+        self.enterContext(patch.object(production, "_today", return_value=date(2026, 1, 1)))
         self.add_recipe("料理铺", "南瓜杰克蛋糕")
         recipe_book.save(recipe_book.book_path(), self.book)
         self.items.append({"number": 2, "name": "磨坊", "page": 0, "x": CENTERS[1], "y": 310})
@@ -320,7 +321,9 @@ class HomeTabTests(unittest.TestCase):
         with self.assertRaisesRegex(supplies.SupplyLimitError, "青铜锭.*10000"):
             supply.build({}, {}, 0, {"bronze": 0}, daily=False)
 
-    def prepare_stock(self):
+    def prepare_stock(self, *, fixed_day=True):
+        if fixed_day:
+            self.enterContext(patch.object(production, "_today", return_value=date(2026, 1, 1)))
         self.add_recipe("料理铺", "南瓜杰克蛋糕")
         recipe_book.save(recipe_book.book_path(), self.book)
         self.items.append({"number": 2, "name": "磨坊", "page": 0, "x": CENTERS[1], "y": 310})
@@ -339,6 +342,60 @@ class HomeTabTests(unittest.TestCase):
         tab.calculate.click()
         task.stock_result = (task.request[3], {"flour": 0, "corn": 0})
         return task
+
+    def test_hidden_tab_does_not_extend_stock_deadline(self):
+        with patch("src.gui.home_tab.time.monotonic", return_value=100) as clock:
+            task = self.prepare_stock()
+            task.enabled = False
+            clock.return_value = 401
+            with patch.object(self.tab, "popup") as popup:
+                self.tab.refresh()
+            popup.assert_not_called()
+            self.assertFalse(self.tab.run.isEnabled())
+            self.assertTrue(self.tab.calculate.isEnabled())
+            self.assertIsNone(self.tab.stock_preview)
+
+    def test_no_intermediates_uses_local_preview(self):
+        tab = self.tab
+        for title in ("红萝排骨汤", "浮浮云朵糖"):
+            self.add_recipe("料理铺", title)
+        recipe_book.save(recipe_book.book_path(), self.book)
+        goals = {recipe_book.recipe_key("料理铺", title): 2 for title in ("红萝排骨汤", "浮浮云朵糖")}
+        tab.quantities = goals.copy()
+        tab.refresh()
+        tab.auto_supply.click()
+        tab.save.click()
+        with patch.object(tab, "popup"):
+            tab.calculate.click()
+        self.start.assert_not_called()
+        self.assertTrue(tab.run.isEnabled())
+        assert tab.stock_preview is not None
+        data = tab.stock_preview[2]
+        self.assertEqual(data["generated"], [])
+        self.assertEqual({r["order"]: r["target"] for r in data["orders"]}, goals)
+        self.assertFalse(production.progress_path().exists())
+
+    def test_archive_retries_after_lock_release(self):
+        task = self.prepare_stock()
+        tab = self.tab
+        task.enabled = False
+        with patch.object(tab, "popup"):
+            tab.refresh()
+        draft = tab.quantities.copy()
+        tab.run.click()
+        task.enabled = False
+        request = task.request
+        with production._exclusive(production.progress_path()):
+            tab.refresh()
+            self.assertIs(task.request, request)
+            self.assertIsNotNone(tab.pending_supply)
+            self.assertFalse(tab.run.isEnabled())
+            self.assertEqual(tab.status.text(), tab.tr("请检查设施缓存和排产记录"))
+        tab.refresh()
+        self.assertIsNone(tab.pending_supply)
+        self.assertEqual(tab.quantities, draft)
+        self.assertTrue(tab.calculate.isEnabled())
+        self.assertFalse(production.progress_path().exists())
 
     def test_cancel_discards_stock_token(self):
         task = self.prepare_stock()
@@ -405,7 +462,7 @@ class HomeTabTests(unittest.TestCase):
 
     def test_supply_midnight_during_connection(self):
         with patch.object(production, "_today", return_value=date(2026, 1, 1)) as today:
-            task = self.prepare_stock()
+            task = self.prepare_stock(fixed_day=False)
             task.enabled = False
             with patch.object(self.tab, "popup"):
                 self.tab.refresh()

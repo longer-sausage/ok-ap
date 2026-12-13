@@ -466,6 +466,7 @@ class HomeTab(CustomTab):
             self.page = 0
         self.path = production.progress_path(account)
         path = locations.location_path(account)
+        retry_archive = False
         busy = bool(self.active(scan) or self.active(task) or self.active(recipe_task))
         if task and not self.active(task):
             if self.pending_supply:
@@ -474,13 +475,19 @@ class HomeTab(CustomTab):
                     # The worker clears request on entry. An untouched request means startup failed.
                     try:
                         production.archive(self.path, request[0], unstarted=True)
-                    except (OSError, ValueError):
-                        self.status.setText(self.tr("请检查设施缓存和排产记录"))
+                    except OSError:
+                        # Preserve identity for the next idle refresh after a transient file lock.
+                        retry_archive = True
+                    except ValueError:
+                        # The batch changed or already has a receipt. Reload it below.
+                        pass
                     else:
                         self.quantities = draft
                         self.editing = True
-                self.pending_supply = None
-            task.request = None
+                if not retry_archive:
+                    self.pending_supply = None
+            if not retry_archive:
+                task.request = None
         locked = busy or bool(
             self.executor
             and (
@@ -503,6 +510,11 @@ class HomeTab(CustomTab):
         self.resolve.setEnabled(False)
         self.archive.setEnabled(False)
         self.cancel.setVisible(self.editing and not busy)
+        if retry_archive:
+            self.scan.setEnabled(False)
+            self.stop.setEnabled(False)
+            self.status.setText(self.tr("请检查设施缓存和排产记录"))
+            return
         try:
             self.items = locations.load(path) if path.exists() else []
             self.saved = production.read(self.path)
@@ -662,11 +674,14 @@ class HomeTab(CustomTab):
             ):
                 self.stock_preview = None
         if self.stock_request and not busy:
-            token, snapshot, supply = self.stock_request
+            token, snapshot, supply, deadline = self.stock_request
             self.stock_request = None
             response = getattr(task, "stock_result", None)
             if snapshot == context and isinstance(response, tuple) and len(response) == 2 and response[0] == token:
                 task.stock_result = None
+                if time.monotonic() >= deadline:
+                    self.stock_summary.setText(self.tr("仅填成品，保存后核算。按每次产一件估算，5 分钟内有效。"))
+                    return
                 try:
                     stock = response[1]
                     data = supply.build(
@@ -679,11 +694,11 @@ class HomeTab(CustomTab):
                     title = self.tr("库存 → 本期补排")
                     self.stock_preview = (
                         snapshot,
-                        time.monotonic() + 300,
+                        deadline,
                         data,
                         title + "  +" + str(sum(generated.values())),
                     )
-                    self.popup(title, "\n".join(details))
+                    self.popup(title, "\n".join(details) or self.stock_preview[3])
                 except supplies.SupplyLimitError as exc:
                     self.popup(self.tr("补料数量超过上限，请减少成品数量。"), str(exc))
                 except (TypeError, ValueError, KeyError) as exc:
@@ -790,11 +805,15 @@ class HomeTab(CustomTab):
                 self.refresh()
                 return
             token = uuid4().hex
-            self.stock_request = (token, self.supply_context(), supply)
+            # Bound freshness from before the first read, even if the tab stays hidden.
+            self.stock_request = (token, self.supply_context(), supply, time.monotonic() + 300)
             task.stock_result = None
             task.preview_status = ""
-            task.request = (None, self.items, list(supply.producers.values()), token)
-            start_task(task, self)
+            if supply.producers:
+                task.request = (None, self.items, list(supply.producers.values()), token)
+                start_task(task, self)
+            else:
+                task.stock_result = (token, {})
         elif preview:
             task.preview_status = ""
             keys = list(self.remaining_keys)

@@ -114,8 +114,6 @@ def resolve(base, book, items):
             raise ValueError(name)
         targets[name] += row["target"]
         visit(name)
-    if not needed:
-        raise ValueError("No intermediate inputs")
     producers = {}
     for name in sorted(needed, key=lambda n: (stage("", n), n)):
         for facility in _BUILDINGS[name]:

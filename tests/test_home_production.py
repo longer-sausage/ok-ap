@@ -196,7 +196,31 @@ class HubTests(unittest.TestCase):
         with self.assertRaises(OrderReadError):
             task.run()
 
-    def test_failed_restore_cannot_acknowledge(self):
+    def test_missing_frame_stops_before_queue_or_quantity_ocr(self):
+        task = Mock()
+        for reader in (HomeHubTask._queue, HomeHubTask._quantity):
+            with self.assertRaises(OrderReadError):
+                reader(task, None)
+        task._words.assert_not_called()
+        task._text.assert_not_called()
+
+    def test_confirmed_quantity_survives_interrupted_cooldown(self):
+        task = Mock(_manual_delay=0, _auto_delay=1.6)
+        task._ready.return_value = ((500, 1),)
+        task._quantity.return_value = 1
+        task.sleep.side_effect = InterruptedError
+
+        def produce(item, key, remaining, reserve, confirm):
+            HomeHubTask._send(task, key, 1, {0}, reserve, confirm)
+
+        with self.assertRaises(InterruptedError):
+            self.dispatch(produce)
+        task.sleep.assert_called_once_with(0.35)
+        state = prod.read(self.path)
+        self.assertFalse(state["blocked"])
+        self.assertEqual(state["totals"]["executed"], 1)
+
+    def test_failed_restore_stops_after_acknowledging_receipt(self):
         task = Mock(_manual_delay=0, _auto_delay=1.6)
         task.tr = str
         task._ready.return_value = ((500, 1),)
@@ -206,7 +230,7 @@ class HubTests(unittest.TestCase):
         with self.assertRaises(OrderReadError):
             HomeHubTask._send(task, "charcoal", 30, {0}, reserve, confirm)
         reserve.assert_called_once_with(30)
-        confirm.assert_not_called()
+        confirm.assert_called_once_with(30)
         self.assertIn("1", task.preview_status)
 
     def test_batch_uses_available_ingredients_even_if_total_target_is_larger(self):
