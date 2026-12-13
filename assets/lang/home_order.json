@@ -1,4 +1,204 @@
 {
+  "hub_collect_all": {
+    "zh_CN": {
+      "pattern": "^一键(?:收取|领取)$"
+    },
+    "zh_TW": {
+      "pattern": "^一键(?:收取|领取)$"
+    },
+    "en_US": {
+      "pattern": "^一键(?:收取|领取)$"
+    },
+    "ja_JP": {
+      "pattern": "^一键(?:收取|领取)$"
+    },
+    "ko_KR": {
+      "pattern": "^一键(?:收取|领取)$"
+    },
+    "es_ES": {
+      "pattern": "^一键(?:收取|领取)$"
+    }
+  },
+  "hub_collected": {
+    "zh_CN": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    },
+    "zh_TW": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    },
+    "en_US": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    },
+    "ja_JP": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    },
+    "ko_KR": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    },
+    "es_ES": {
+      "pattern": "^[~～]?收获物品[~～]?$"
+    }
+  },
+  "hub_stock_label": {
+    "zh_CN": {
+      "pattern": "^拥有数量$"
+    },
+    "zh_TW": {
+      "pattern": "^拥有数量$"
+    },
+    "en_US": {
+      "pattern": "^拥有数量$"
+    },
+    "ja_JP": {
+      "pattern": "^所持数$"
+    },
+    "ko_KR": {
+      "pattern": "^拥有数量$"
+    },
+    "es_ES": {
+      "pattern": "^拥有数量$"
+    }
+  },
+  "hub_all": {
+    "zh_CN": {
+      "pattern": "^全部$"
+    },
+    "zh_TW": {
+      "pattern": "^全部$"
+    },
+    "en_US": {
+      "pattern": "^全部$"
+    },
+    "ja_JP": {
+      "pattern": "^全部$"
+    },
+    "ko_KR": {
+      "pattern": "^全部$"
+    },
+    "es_ES": {
+      "pattern": "^全部$"
+    }
+  },
+  "hub_start": {
+    "zh_CN": {
+      "pattern": "^开始生产$"
+    },
+    "zh_TW": {
+      "pattern": "^开始生产$"
+    },
+    "en_US": {
+      "pattern": "^开始生产$"
+    },
+    "ja_JP": {
+      "pattern": "^开始生产$"
+    },
+    "ko_KR": {
+      "pattern": "^开始生产$"
+    },
+    "es_ES": {
+      "pattern": "^开始生产$"
+    }
+  },
+  "hub_goods": {
+    "zh_CN": {
+      "pattern": "^商品$"
+    },
+    "zh_TW": {
+      "pattern": "^商品$"
+    },
+    "en_US": {
+      "pattern": "^商品$"
+    },
+    "ja_JP": {
+      "pattern": "^商品$"
+    },
+    "ko_KR": {
+      "pattern": "^商品$"
+    },
+    "es_ES": {
+      "pattern": "^商品$"
+    }
+  },
+  "hub_wood": {
+    "zh_CN": {
+      "pattern": "^苗鸡木雕$"
+    },
+    "zh_TW": {
+      "pattern": "^苗鸡木雕$"
+    },
+    "en_US": {
+      "pattern": "^苗鸡木雕$"
+    },
+    "ja_JP": {
+      "pattern": "^苗鸡木雕$"
+    },
+    "ko_KR": {
+      "pattern": "^苗鸡木雕$"
+    },
+    "es_ES": {
+      "pattern": "^苗鸡木雕$"
+    }
+  },
+  "hub_flour": {
+    "zh_CN": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    },
+    "zh_TW": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    },
+    "en_US": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    },
+    "ja_JP": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    },
+    "ko_KR": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    },
+    "es_ES": {
+      "pattern": "^(?:普通)?金麦面粉$"
+    }
+  },
+  "hub_leather": {
+    "zh_CN": {
+      "pattern": "^粗糙皮革$"
+    },
+    "zh_TW": {
+      "pattern": "^粗糙皮革$"
+    },
+    "en_US": {
+      "pattern": "^粗糙皮革$"
+    },
+    "ja_JP": {
+      "pattern": "^粗糙皮革$"
+    },
+    "ko_KR": {
+      "pattern": "^粗糙皮革$"
+    },
+    "es_ES": {
+      "pattern": "^粗糙皮革$"
+    }
+  },
+  "hub_charcoal": {
+    "zh_CN": {
+      "pattern": "^木炭$"
+    },
+    "zh_TW": {
+      "pattern": "^木炭$"
+    },
+    "en_US": {
+      "pattern": "^木炭$"
+    },
+    "ja_JP": {
+      "pattern": "^木炭$"
+    },
+    "ko_KR": {
+      "pattern": "^木炭$"
+    },
+    "es_ES": {
+      "pattern": "^木炭$"
+    }
+  },
   "normal": {
     "zh_CN": {
       "pattern": "(?i)^(?:普通)$"

@@ -82,6 +82,7 @@ class HomeHatchTaskTest(unittest.TestCase):
 
     def test_stops_mid_batch_at_building_limit(self):
         task = MagicMock()
+        task._use_locations.return_value = False
         task.MAX_SCROLLS = 5
         task.MAX_BUILDINGS = 3
         task.ROW_COUNT = 2
@@ -98,6 +99,7 @@ class HomeHatchTaskTest(unittest.TestCase):
 
     def test_does_not_rescan_when_scroll_stops(self):
         task = MagicMock()
+        task._use_locations.return_value = False
         task.MAX_SCROLLS = 5
         task.MAX_BUILDINGS = 3
         task.ROW_COUNT = 2

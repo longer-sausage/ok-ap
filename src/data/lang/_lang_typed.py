@@ -112,6 +112,12 @@ class ExampleModule(_LangModuleBaseT):
 class HomeModule(_LangModuleBaseT):
     """home — OCR 语言节点（值取自 zh_CN）"""
 
+    cached_mill: re.Pattern[str]
+    """^磨坊$"""
+
+    cached_hatch: re.Pattern[str]
+    """^孵化桩$"""
+
     little_bobo: re.Pattern[str]
     """小份波波饼$"""
 
@@ -152,6 +158,36 @@ class HomeMillModule(_LangModuleBaseT):
 
 class HomeOrderModule(_LangModuleBaseT):
     """home_order — OCR 语言节点（值取自 zh_CN）"""
+
+    hub_collect_all: re.Pattern[str]
+    """^一键(?:收取|领取)$"""
+
+    hub_collected: re.Pattern[str]
+    """^[~～]?收获物品[~～]?$"""
+
+    hub_stock_label: re.Pattern[str]
+    """^拥有数量$"""
+
+    hub_all: re.Pattern[str]
+    """^全部$"""
+
+    hub_start: re.Pattern[str]
+    """^开始生产$"""
+
+    hub_goods: re.Pattern[str]
+    """^商品$"""
+
+    hub_wood: re.Pattern[str]
+    """^苗鸡木雕$"""
+
+    hub_flour: re.Pattern[str]
+    """^(?:普通)?金麦面粉$"""
+
+    hub_leather: re.Pattern[str]
+    """^粗糙皮革$"""
+
+    hub_charcoal: re.Pattern[str]
+    """^木炭$"""
 
     normal: re.Pattern[str]
     """(?i)^(?:普通)$"""

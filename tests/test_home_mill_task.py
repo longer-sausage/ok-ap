@@ -1,7 +1,8 @@
 import logging
+import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
@@ -62,6 +63,9 @@ class MillScreenTests(unittest.TestCase):
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
     def setUp(self):
+        self.enterContext(
+            patch("src.tasks.home_orders.locations.USER_DATA", Path(self.enterContext(tempfile.TemporaryDirectory())))
+        )
         self.task = task_for_test()
         self.task.executor.ocr_lib.return_value = self.ocr
         self.task.executor.feature_set = self.templates
@@ -246,6 +250,9 @@ class MillScreenTests(unittest.TestCase):
 
 class MillProductionTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(
+            patch("src.tasks.home_orders.locations.USER_DATA", Path(self.enterContext(tempfile.TemporaryDirectory())))
+        )
         self.task = task_for_test()
         self.frame = np.full((1080, 1920, 3), 230, np.uint8)
         self.task.next_frame = Mock(return_value=self.frame)
