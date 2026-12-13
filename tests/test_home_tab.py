@@ -365,6 +365,44 @@ class HomeTabTests(unittest.TestCase):
         self.assertTrue(tab.calculate.isEnabled())
         self.assertFalse(tab.run.isEnabled())
 
+    def cancel_supply(self, *, consumed):
+        task = self.prepare_stock()
+        task.__class__ = HomeHubTask
+        tab = self.tab
+        task.enabled = False
+        with patch.object(tab, "popup"):
+            tab.refresh()
+        original = tab.quantities.copy()
+        tab.run.click()
+        self.assertEqual(tab.pending_supply, (task.request, original))
+        if consumed:
+            task.request = None
+        task.enabled = consumed
+        with (
+            patch("src.gui.home_tab.start_pending", side_effect=lambda t: t is task and not consumed),
+            patch("src.gui.home_tab.stop_task") as stop,
+        ):
+            tab.halt()
+            stop.assert_called_once_with(task)
+        task.enabled = False
+        tab.refresh()
+        self.assertIsNone(task.request)
+        self.assertIsNone(tab.pending_supply)
+        self.assertIsNone(tab.stock_preview)
+        return original
+
+    def test_cancel_before_supply_start_recovers_draft(self):
+        original = self.cancel_supply(consumed=False)
+        self.assertFalse(production.progress_path().exists())
+        self.assertEqual(self.tab.quantities, original)
+        self.assertTrue(self.tab.calculate.isEnabled())
+        self.assertFalse(self.tab.run.isEnabled())
+
+    def test_cancel_after_supply_start_keeps_plan(self):
+        self.cancel_supply(consumed=True)
+        self.assertTrue(production.progress_path().exists())
+        self.assertFalse(self.tab.editing)
+
     def test_supply_midnight_during_connection(self):
         with patch.object(production, "_today", return_value=date(2026, 1, 1)) as today:
             task = self.prepare_stock()

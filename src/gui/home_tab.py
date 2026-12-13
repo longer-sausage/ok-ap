@@ -434,7 +434,9 @@ class HomeTab(CustomTab):
         self.stock_request = self.stock_preview = None
         for task in self.tasks():
             if task and (task.enabled or start_pending(task)):
-                if isinstance(task, HomeHubTask):
+                # Keep an unconsumed supply request until refresh sees the worker idle.
+                # Only the worker may clear it before then, signalling it started.
+                if isinstance(task, HomeHubTask) and self.pending_supply is None:
                     task.request = None
                 stop_task(task)
 
