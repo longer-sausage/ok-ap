@@ -1,6 +1,7 @@
 import hashlib
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -17,6 +18,224 @@ class PlanStateTests(unittest.TestCase):
 
     def dispatch(self, fn):
         return prod.dispatch(self.path, self.batch, self.items, fn)
+
+    def start_week(self, quantities, limit=0, goals=None):
+        self.today = self.enterContext(patch.object(prod, "_today", return_value=date(2026, 12, 30)))
+        prod.archive(self.path, self.batch)
+        data = prod.plan(quantities, queue_limit=limit, daily=True, goals=goals)
+        prod.persist(self.path, data)
+        self.batch = data["batch_id"]
+        return data
+
+    def test_daily_caps_and_carry_over_without_replaying(self):
+        data = self.start_week({"charcoal": 10})
+        self.assertEqual(data["start_date"], "2026-12-30")
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append(n)
+            reserve(n)
+            confirm(n)
+            return 4
+
+        self.assertEqual(self.dispatch(send)["totals"]["remaining"], 60)
+        self.dispatch(send)
+        self.today.return_value = date(2027, 1, 1)
+        self.assertEqual(prod.day_index(data), 3)
+        self.assertEqual(self.dispatch(send)["totals"]["remaining"], 40)
+        self.today.return_value = date(2027, 2, 1)
+        self.assertEqual(prod.day_index(data), 7)
+        result = self.dispatch(send)
+        self.assertEqual(prod.due(result, result["orders"][0]), 0)
+        self.assertEqual(calls, [10, 20, 40])
+
+    def test_non_linear_goals_round_trip_and_carry_on_plateau(self):
+        goals = (0, 3, 3, 5, 5, 5, 9)
+        self.start_week({"charcoal": 4, "wood": 1}, goals={"charcoal": goals})
+        saved = prod.read(self.path)
+        row, linear = saved["orders"]
+        self.assertEqual(row["day_goals"], list(goals))
+        self.assertEqual((row["daily_target"], row["target"], row["remaining"]), (4, 9, 9))
+        self.assertNotIn("day_goals", linear)
+        self.assertEqual(prod.due(saved, row), 0)
+        self.assertEqual(prod.due(saved, linear), 1)
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append(n)
+            reserve(n)
+            confirm(n)
+            return 4
+
+        self.dispatch(send)
+        self.assertFalse(calls)
+        self.today.return_value = date(2027, 1, 1)
+        self.assertEqual(prod.due(saved, row), 3)
+        self.dispatch(send)
+        self.dispatch(send)
+        self.today.return_value = date(2027, 1, 4)
+        self.dispatch(send)
+        self.today.return_value = date(2027, 1, 12)
+        result = self.dispatch(send)
+        self.assertEqual(calls, [3, 2, 4])
+        self.assertEqual(result["orders"][0]["remaining"], 0)
+
+    def test_balance_by_current_goal_not_peak(self):
+        self.items = [{"number": 1, "name": "磨坊"}]
+        self.start_week({"salt": 10, "corn": 4}, 1, {"salt": (2, 12, 12, 12, 12, 12, 12)})
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append(key)
+            reserve(1)
+            confirm(1)
+            return 4
+
+        with patch.object(prod, "stage", return_value=2):
+            self.dispatch(send)
+        self.assertEqual(calls, ["salt", "corn", "corn", "salt"])
+
+    def test_invalid_daily_goals(self):
+        valid = (0, 0, 0, 2, 2, 2, 2)
+        with self.assertRaises(ValueError):
+            prod.plan({"salt": 2}, goals={"salt": valid})
+        for goals in [
+            False,
+            [],
+            {"corn": valid},
+            {"salt": list(valid)},
+            {"salt": valid[:-1]},
+            {"salt": (0, 0, 1, 1, 1, 2, 2)},
+            {"salt": (0, 0, 1, 0, 2, 2, 2)},
+            {"salt": (-1, 0, 0, 2, 2, 2, 2)},
+            {"salt": (0, False, 0, 2, 2, 2, 2)},
+            {"salt": (0, 0, 0, 0, 0, 0, 3)},
+            {"salt": (0, 0, 0, 2, 2, 2, 2.0)},
+        ]:
+            with self.subTest(goals=goals), self.assertRaises(ValueError):
+                prod.plan({"salt": 2}, daily=True, goals=goals)
+        with self.assertRaises(ValueError):
+            prod.plan({"salt": 0, "corn": 1}, daily=True, goals={"salt": valid})
+        for data in [prod.plan({"salt": 2}), prod.plan({"salt": 2}, daily=True)]:
+            data["orders"][0]["day_goals"] = list(valid)
+            with self.assertRaises(ValueError):
+                prod.validate(data)
+
+    def test_daily_stages_and_proportional_rebalance(self):
+        self.items = [{"number": 1, "name": "磨坊"}, {"number": 2, "name": "磨坊"}]
+        self.start_week({"salt": 2, "corn": 4, "flour": 1, "pepper": 1}, 1)
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append((item["number"], key))
+            reserve(n)
+            confirm(n)
+            return 4
+
+        def stage(facility, title):
+            return {"普通金麦面粉": 0, "普通狼椒粉": 1}.get(title, 2)
+
+        with patch.object(prod, "stage", stage):
+            data = self.dispatch(send)
+        self.assertEqual(
+            calls,
+            [(1, "flour"), (1, "pepper"), (1, "salt"), (1, "corn"), (2, "corn"), (2, "salt"), (2, "corn"), (2, "corn")],
+        )
+        self.assertEqual(data["totals"]["executed"], 8)
+
+    def test_basic_material_cannot_monopolize_same_furnace(self):
+        prod.archive(self.path, self.batch)
+        with patch.dict(prod.PRODUCTS, {"ingot": ("熔炉", "青铜锭", 1)}):
+            data = prod.plan({"ingot": 10, "charcoal": 10}, queue_limit=1, daily=True)
+            self.batch = data["batch_id"]
+            prod.persist(self.path, data)
+            calls = []
+
+            def send(item, key, n, reserve, confirm):
+                calls.append(key)
+                reserve(n)
+                confirm(n)
+                return 4
+
+            self.dispatch(send)
+            self.assertEqual(calls, ["charcoal", "ingot"] * 4)
+
+    def test_daily_earlier_stage_precedes_distinct_facility(self):
+        self.start_week({"wood": 2, "charcoal": 2}, 1)
+        self.items.append({"number": 5, "name": "工作室"})
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append(key)
+            reserve(n)
+            confirm(n)
+            return 4
+
+        self.dispatch(send)
+        self.assertEqual(calls, ["charcoal", "charcoal", "wood", "wood"])
+
+    def test_daily_skip_shortage_and_recover(self):
+        self.items = [{"number": 1, "name": "磨坊"}]
+        self.start_week({"salt": 2, "corn": 4})
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append((key, n))
+            if key == "salt" and len(calls) == 1:
+                return 4
+            reserve(n)
+            confirm(n)
+            return 4
+
+        with patch.object(prod, "stage", return_value=2):
+            self.dispatch(send)
+            self.today.return_value = date(2026, 12, 31)
+            self.dispatch(send)
+        self.assertEqual(calls, [("salt", 2), ("corn", 4), ("salt", 4), ("corn", 4)])
+
+    def test_daily_max_and_invalid_data(self):
+        data = self.start_week({"charcoal": 9999})
+        row = data["orders"][0]
+        self.assertEqual(row["target"], 69993)
+        self.assertEqual(prod.due(data, row), 9999)
+        for invalid in [None, "20261230", "garbage", "2026-02-30"]:
+            with self.assertRaises(ValueError):
+                prod.validate(dict(data, start_date=invalid))
+        with self.assertRaises(ValueError):
+            prod.validate({k: v for k, v in data.items() if k != "start_date"})
+        for invalid in (True, 0, 9998):
+            with self.assertRaises(ValueError):
+                prod.validate(dict(data, orders=[dict(row, daily_target=invalid)]))
+        self.today.return_value = date(2027, 1, 30)
+        calls = []
+
+        def send(item, key, n, reserve, confirm):
+            calls.append(n)
+            reserve(n)
+            confirm(n)
+            return 4
+
+        self.assertEqual(self.dispatch(send)["totals"]["remaining"], 0)
+        self.assertEqual(calls, [9999] * 7)
+
+    def test_daily_uncertain_click_blocks_tomorrow(self):
+        self.start_week({"charcoal": 501})
+        self.pending()
+        self.today.return_value = date(2026, 12, 31)
+        with self.assertRaises(ValueError):
+            self.dispatch(Mock())
+        data = prod.reconcile(self.path, self.batch, True)
+        self.assertEqual(prod.due(data, data["orders"][0]), 502)
+
+    def test_legacy_targets_unchanged(self):
+        data = prod.read(self.path)
+        self.assertEqual(prod.day_index(data), 1)
+        self.assertEqual(prod.due(data, data["orders"][0]), 501)
+        self.assertNotIn("start_date", data)
+        with self.assertRaises(ValueError):
+            prod.plan({"charcoal": 10000})
+        with self.assertRaises(ValueError):
+            prod.plan({"charcoal": 10}, daily="1")
 
     def test_dynamic_catalog_persists_only_identity(self):
         prod.archive(self.path, self.batch)

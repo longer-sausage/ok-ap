@@ -159,6 +159,15 @@ class HomeMillModule(_LangModuleBaseT):
 class HomeOrderModule(_LangModuleBaseT):
     """home_order — OCR 语言节点（值取自 zh_CN）"""
 
+    hub_collect_all: re.Pattern[str]
+    """^一键(?:收取|领取)$"""
+
+    hub_collected: re.Pattern[str]
+    """^[~～]?收获物品[~～]?$"""
+
+    hub_stock_label: re.Pattern[str]
+    """^拥有数量$"""
+
     hub_all: re.Pattern[str]
     """^全部$"""
 

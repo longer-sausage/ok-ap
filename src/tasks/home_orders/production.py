@@ -3,11 +3,13 @@
 import json
 import os
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import date, datetime
+from heapq import heappop, heappush
 from uuid import uuid4
 
 from src.tasks.home_orders import locations
 from src.tasks.home_orders.catalog import PRODUCTS
+from src.tasks.home_orders.priority import stage
 from src.tasks.home_orders.recipe_book import recipe_key
 
 _FIELDS = ("target", "executed", "remaining", "pending_confirmation")
@@ -18,10 +20,39 @@ def progress_path(account=""):
     return p.with_name(p.name.replace("locations-", "progress-"))
 
 
-def plan(quantities, catalog=None, queue_limit=0):
+def _today():
+    return date.today()
+
+
+def day_index(data):
+    """Day one is the local calendar date of starting the plan. No eighth-day reset."""
+    if "start_date" not in data:
+        return 1
+    return min(7, max(1, (_today() - date.fromisoformat(data["start_date"])).days + 1))
+
+
+def _goal(row, day):
+    if "day_goals" in row:
+        return row["day_goals"][day - 1]
+    return row["daily_target"] * day if "daily_target" in row else row["target"]
+
+
+def due(data, row):
+    if "start_date" not in data:
+        return row["remaining"]
+    return max(0, _goal(row, day_index(data)) - row["executed"])
+
+
+def plan(quantities, catalog=None, queue_limit=0, *, daily=False, goals=None):
     """Only store recipe identity. Positions belong to the latest inventory."""
-    if any(type(n) is not int or not 0 <= n <= 9999 for n in quantities.values()):
+    if type(daily) is not bool or any(type(n) is not int or not 0 <= n <= 9999 for n in quantities.values()):
         raise ValueError("Invalid quantities")
+    if goals is None:
+        goals = {}
+    if not isinstance(goals, dict) or any(
+        not daily or not quantities.get(k) or not isinstance(v, tuple) or len(v) != 7 for k, v in goals.items()
+    ):
+        raise ValueError("Invalid weekly goals")
     rows = []
     for key, count in quantities.items():
         if key in PRODUCTS:
@@ -47,7 +78,15 @@ def plan(quantities, catalog=None, queue_limit=0):
             )
     if not rows:
         raise ValueError("Empty plan")
-    return validate({"batch_id": uuid4().hex, "orders": rows, "blocked": False, "queue_limit": queue_limit})
+    data = {"batch_id": uuid4().hex, "orders": rows, "blocked": False, "queue_limit": queue_limit}
+    if daily:
+        data["start_date"] = _today().isoformat()
+        for row in rows:
+            row["daily_target"] = row["target"]
+            if row["order"] in goals:
+                row["day_goals"] = list(goals[row["order"]])
+            row["target"] = row["remaining"] = _goal(row, 7)
+    return validate(data)
 
 
 def _totals(data):
@@ -61,7 +100,22 @@ def _check_dynamic_recipe(key, facility, title):
         raise ValueError("Unexpected recipe")
 
 
-def _validate_row(row):
+def _validate_daily(row):
+    peak = row["daily_target"]
+    if type(peak) is not int or not 1 <= peak <= 9999:
+        raise ValueError("Invalid daily target")
+    if "day_goals" in row:
+        values = row["day_goals"]
+        if not isinstance(values, list) or len(values) != 7 or any(type(v) is not int for v in values):
+            raise ValueError("Invalid cumulative targets")
+        increments = [value - previous for previous, value in zip([0, *values[:-1]], values, strict=True)]
+        if min(increments) < 0 or max(increments) != peak:
+            raise ValueError("Invalid daily increments")
+    if row["target"] != _goal(row, 7):
+        raise ValueError("Invalid weekly target")
+
+
+def _validate_row(row, daily):
     key = row["order"]
     if key in PRODUCTS:
         if (row["facility"], row["recipe"]) != PRODUCTS[key][:2]:
@@ -69,9 +123,13 @@ def _validate_row(row):
     else:
         _check_dynamic_recipe(key, row["facility"], row["recipe"])
     target, done, left, uncertain = (row[k] for k in _FIELDS)
+    if daily:
+        _validate_daily(row)
+    elif "daily_target" in row or "day_goals" in row:
+        raise ValueError("Missing start date")
     if (
         any(type(n) is not int or n < 0 for n in (target, done, left, uncertain))
-        or not 0 < target <= 9999
+        or not 0 < target <= (69993 if daily else 9999)
         or done + left != target
         or uncertain > left
     ):
@@ -109,8 +167,11 @@ def validate(data):
         rows = data["orders"]
         if not isinstance(rows, list) or not rows or len({r["order"] for r in rows}) != len(rows):
             raise ValueError("Invalid order list")
+        daily = "start_date" in data
+        if daily and date.fromisoformat(data["start_date"]).isoformat() != data["start_date"]:
+            raise ValueError("Invalid start date")
         for row in rows:
-            _validate_row(row)
+            _validate_row(row, daily)
         pending = sum(bool(r["pending_confirmation"]) for r in rows)
         if pending > 1 or data["blocked"] is not bool(pending) or data.get("totals", _totals(data)) != _totals(data):
             raise ValueError("Inconsistent plan")
@@ -212,10 +273,9 @@ def reconcile(path, batch_id, accepted: bool, *, snapshot=None):
         return data
 
 
-def _attempt(path, data, row, item, produce):
+def _attempt(path, data, row, item, produce, amount):
     reserved = False
     active = True
-    amount = min(row["remaining"], data.get("queue_limit") or row["remaining"])
 
     def reserve(count):
         nonlocal reserved
@@ -243,31 +303,55 @@ def _attempt(path, data, row, item, produce):
 
 
 def dispatch(path, batch_id, items, produce):
-    """Fill the same station first, bounded by its first observed capacity per run."""
+    """Freeze today's budget on entry. Rebalance after every confirmed queue slot."""
     with _exclusive(path):
         data = _current(path, batch_id)
-        capacities = {}
-        for row in data["orders"]:
-            matching = {i["number"]: i for i in items if i["name"] == row["facility"]}
+        stations = {i["number"]: i for i in items}
+        capacities = dict.fromkeys(stations, 4)
+        pending = {}
+        day = day_index(data)
+        for index, row in enumerate(data["orders"]):
+            daily = row.get("daily_target")
+            goal = _goal(row, day)
+            if goal <= row["executed"]:
+                continue
             used = {entry["station"] for entry in row["facilities"]}
-            # Finish visiting distinct stations before reusing any on a later explicit resume.
-            for number in sorted(matching, key=used.__contains__):
-                if not row["remaining"]:
-                    break
-                for _ in range(capacities.get(number, 4)):
-                    before = row["remaining"]
-                    free = _attempt(path, data, row, matching[number], produce)
-                    # Older adapters cannot report capacity. Never infer another free slot.
-                    if free is None:
-                        break
-                    if type(free) is not int or not 0 <= free <= 4:
-                        raise ValueError("Invalid free slot count")
-                    capacities[number] = min(capacities.get(number, 4), free)
-                    if before == row["remaining"]:
-                        break
-                    if not capacities[number]:
-                        raise ValueError("Confirmed without a free slot")
-                    capacities[number] -= 1
-                    if not row["remaining"] or not capacities[number]:
-                        break
+            matching = [n for n, i in stations.items() if i["name"] == row["facility"]]
+            # Pop from the end. Prefer previously unused stations after resuming.
+            choices = sorted(matching, key=used.__contains__)[::-1]
+            priority = stage(row["facility"], row["recipe"]) if daily else 0
+            ratio = row["executed"] / goal if daily else 0
+            heappush(pending.setdefault(row["facility"], []), (ratio, priority, index, goal, choices))
+
+        # Within a shared facility, let underfilled recipes go first. Between
+        # facilities, run the earlier production stage first. Ties keep plan order.
+        def rank(facility):
+            ratio, priority, index, _, _ = pending[facility][0]
+            return priority, ratio, index
+
+        while pending:
+            facility = min(pending, key=rank)
+            _, priority, index, goal, choices = heappop(pending[facility])
+            if not pending[facility]:
+                del pending[facility]
+            row = data["orders"][index]
+            while choices and not capacities[choices[-1]]:
+                choices.pop()
+            if not choices:
+                continue
+            number = choices[-1]
+            before = row["executed"]
+            amount = min(goal - before, data.get("queue_limit") or 9999)
+            free = _attempt(path, data, row, stations[number], produce, amount)
+            progressed = row["executed"] > before
+            if free is not None:
+                if type(free) is not int or not 0 <= free <= 4 or (progressed and free == 0):
+                    raise ValueError("Invalid free slot count")
+                capacities[number] = min(capacities[number], free) - int(progressed)
+            # Every step spends a slot or retires this recipe/station pair for the pass.
+            if free is None or not progressed:
+                choices.pop()
+            if choices and row["executed"] < goal:
+                ratio = row["executed"] / goal if "daily_target" in row else 0
+                heappush(pending.setdefault(facility, []), (ratio, priority, index, goal, choices))
         return data

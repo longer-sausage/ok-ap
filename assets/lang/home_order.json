@@ -1,4 +1,7 @@
 {
+  "hub_collect_all": {"zh_CN": {"pattern": "^一键(?:收取|领取)$"}},
+  "hub_collected": {"zh_CN": {"pattern": "^[~～]?收获物品[~～]?$"}},
+  "hub_stock_label": {"zh_CN": {"pattern": "^拥有数量$"}, "ja_JP": {"pattern": "^所持数$"}},
   "hub_all": {"zh_CN": {"pattern": "^全部$"}},
   "hub_start": {"zh_CN": {"pattern": "^开始生产$"}},
   "hub_goods": {"zh_CN": {"pattern": "^商品$"}},

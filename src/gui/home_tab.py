@@ -1,7 +1,9 @@
 """Native production dashboard. The UI never controls the game directly."""
 
+import time
 from pathlib import Path
 from typing import cast
+from uuid import uuid4
 
 from ok import Icon
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
@@ -26,7 +28,8 @@ from PySide6.QtWidgets import (
 )
 
 from src.core.game_window import ManualCaptureError, capture_manual_frame
-from src.tasks.home_orders import locations, plan_file, production, recipe_book
+from src.tasks.home_orders import locations, plan_file, production, recipe_book, supplies
+from src.tasks.home_orders.priority import stage
 from src.tasks.onetime.home_hub_task import HomeHubTask
 from src.tasks.onetime.home_recipe_task import HomeRecipeTask
 from src.tasks.onetime.home_scan_task import HomeScanTask
@@ -39,6 +42,8 @@ class HomeTab(CustomTab):
 
     def __init__(self):
         super().__init__()
+        self.stock_request = None
+        self.stock_preview = None
         self.editing = False
         self.saved_config = None
         self.pending_scan = None
@@ -78,6 +83,16 @@ class HomeTab(CustomTab):
             files.addWidget(button)
         files.addWidget(self.file_state, 1)
         self.addLayout(files)
+        materials = QHBoxLayout()
+        self.auto_supply = QCheckBox(self.tr("自动补半成品（实验功能）"))
+        self.calculate = Button(self.tr("核算库存"))
+        self.stock_summary = Label("", "secondary", word_wrap=True)
+        materials.addWidget(self.auto_supply)
+        materials.addWidget(self.calculate)
+        materials.addWidget(self.stock_summary, 1)
+        self.addLayout(materials)
+        self.auto_supply.toggled.connect(self.changed)
+        self.calculate.clicked.connect(lambda: self.launch(False, stock=True))
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(8)
@@ -171,6 +186,9 @@ class HomeTab(CustomTab):
         self.selection_count = Label("", "secondary")
         pages.addWidget(self.selection_count)
         pages.addStretch()
+        self.daily = QCheckBox(self.tr("每日数量 × 7 天"))
+        self.daily.setToolTip(self.tr("首次排产当天开始，欠量随下次执行补排。导出仅含每日目标。"))
+        pages.addWidget(self.daily)
         self.queue_limit = QSpinBox()
         self.queue_limit.setRange(0, 9999)
         require_focus_for_wheel(self.queue_limit)
@@ -185,6 +203,7 @@ class HomeTab(CustomTab):
         self.load.clicked.connect(lambda: self.transfer("load"))
         self.import_plan.clicked.connect(lambda: self.transfer("import"))
         self.export_plan.clicked.connect(lambda: self.transfer("export"))
+        self.daily.toggled.connect(self.limit_changed)
         self.queue_limit.valueChanged.connect(self.limit_changed)
         self.cancel.clicked.connect(lambda: self.edit(False))
         self.scan.clicked.connect(lambda: self.launch(True))
@@ -215,7 +234,9 @@ class HomeTab(CustomTab):
 
     def edit(self, enabled):
         self.editing = enabled
+        self.auto_supply.setChecked(False)
         self.saved_config = None
+        self.daily.setChecked(False)
         self.queue_limit.setValue(0)
         self.preview_result.clear()
         self.page = 0
@@ -248,13 +269,14 @@ class HomeTab(CustomTab):
             return
         try:
             if action in ("load", "import"):
-                values, limit = plan_file.load(path, self.book)
+                values, limit, daily = plan_file.load_schedule(path, self.book)
                 self.edit(True)
                 self.quantities = values
+                self.daily.setChecked(daily)
                 self.queue_limit.setValue(limit)
                 self.selected.setChecked(True)
                 if action == "load":
-                    self.saved_config = (values.copy(), limit)
+                    self.saved_config = (values.copy(), limit, daily)
                 else:
                     self.file_notice = self.tr("导入后请先保存")
             else:
@@ -265,11 +287,16 @@ class HomeTab(CustomTab):
                     raise ValueError("Protected home storage")
                 limit = self.queue_limit.value()
                 credits = None
-                if action == "export" and self.saved and not self.editing:
+                if action == "export" and self.saved and not self.editing and not self.daily.isChecked():
                     credits = {row["order"]: row["executed"] for row in self.saved["orders"]}
-                plan_file.save(path, self.quantities, limit, self.book, executed=credits)
+                values = self.quantities
+                if self.saved and not self.editing and self.saved.get("generated"):
+                    values = {k: v for k, v in values.items() if k not in self.saved["generated"]}
+                    if credits:
+                        credits = {k: credits[k] for k in values}
+                plan_file.save(path, values, limit, self.book, executed=credits, daily=self.daily.isChecked())
                 if action == "save":
-                    self.saved_config = (self.quantities.copy(), limit)
+                    self.saved_config = (self.quantities.copy(), limit, self.daily.isChecked())
                     self.file_notice = ""
                 else:
                     self.file_notice = self.tr("已导出")
@@ -362,13 +389,17 @@ class HomeTab(CustomTab):
                 count.setValue(amount)
                 count.blockSignals(False)
             target.setVisible(not editable)
+            amount = row.get("target", amount)
             target.setText(str(amount))
             executed = row.get("executed", 0)
             done.setText(str(executed))
             left.setText(str(amount - executed))
-            allocation.setText(
-                "    ".join(f"#{e['station']} × {e.get('executed', '?')}" for e in row.get("facilities", [])) or "—"
+            left.setToolTip(
+                self.tr("今日待排（含补排）") + f" {production.due(self.saved, row)}" if "daily_target" in row else ""
             )
+            receipts = row.get("facilities", [])
+            recent = "    ".join(f"#{e['station']} × {e.get('executed', '?')}" for e in receipts[-3:])
+            allocation.setText(("…    " if len(receipts) > 3 else "") + (recent or "—"))
             self.inputs[key] = count
             self.targets[key] = target
             self.cells[key] = [done, left]
@@ -376,6 +407,7 @@ class HomeTab(CustomTab):
 
     def changed(self):
         self.file_notice = ""
+        self.stock_request = self.stock_preview = None
         _, task, _ = self.tasks()
         if task:
             task.preview_status = ""
@@ -402,9 +434,16 @@ class HomeTab(CustomTab):
         scan, task, recipe_task = self.tasks()
         account = getattr(task, "current_account_id", "")
         if self.inputs_scope != account:
+            self.stock_request = self.stock_preview = None
+            self.auto_supply.blockSignals(True)
+            self.auto_supply.setChecked(False)
+            self.auto_supply.blockSignals(False)
             self.saved_config = None
             self.file_notice = ""
             self.pending_scan = None
+            self.daily.blockSignals(True)
+            self.daily.setChecked(False)
+            self.daily.blockSignals(False)
             self.queue_limit.blockSignals(True)
             self.queue_limit.setValue(0)
             self.queue_limit.blockSignals(False)
@@ -431,6 +470,7 @@ class HomeTab(CustomTab):
         self.stop.setEnabled(busy)
         self.scan_recipes.setEnabled(False)
         self.run.setEnabled(False)
+        self.calculate.setEnabled(False)
         self.preview.setEnabled(False)
         self.resolve.setVisible(False)
         self.archive.setVisible(False)
@@ -460,9 +500,11 @@ class HomeTab(CustomTab):
         self.summary.setToolTip("\n".join(f"{s['number']:02}   {s['name']}" for s in self.items))
         blocked = bool(self.saved and self.saved["blocked"])
         editable = (self.editing or not self.saved) and not blocked
+        self.daily.setEnabled(editable and not locked)
         self.queue_limit.setEnabled(editable and not locked)
         self.delay.setEnabled(not locked)
         if not editable:
+            self.daily.setChecked("start_date" in self.saved)
             self.queue_limit.setValue(self.saved.get("queue_limit", 0))
         rows = {r["order"]: r for r in self.saved["orders"]} if self.saved and not editable else {}
         products = {k: (f, r) for k, (f, r, _) in production.PRODUCTS.items()}
@@ -474,7 +516,7 @@ class HomeTab(CustomTab):
                 known.add(identity)
         missing_recipe = False
         if not editable:
-            self.quantities = {k: row["target"] for k, row in rows.items()}
+            self.quantities = {k: row.get("daily_target", row["target"]) for k, row in rows.items()}
             missing_recipe = any(k not in products and row["remaining"] for k, row in rows.items())
             products = {k: (row["facility"], row["recipe"]) for k, row in rows.items()}
         else:
@@ -484,13 +526,16 @@ class HomeTab(CustomTab):
                 if task:
                     task.preview_status = self.tr("请重新扫描配方")
         priority = {"料理铺": 0, "工作室": 1}
-        products = dict(sorted(products.items(), key=lambda pair: priority.get(pair[1][0], 2)))
+        if self.daily.isChecked():
+            products = dict(sorted(products.items(), key=lambda pair: stage(*pair[1])))
+        else:
+            products = dict(sorted(products.items(), key=lambda pair: priority.get(pair[1][0], 2)))
         self.render_rows(products, rows, editable, locked)
         self.remaining_keys = sorted(
-            [key for key, n in self.quantities.items() if n > rows.get(key, {}).get("executed", 0)],
-            key=lambda k: priority.get(products[k][0], 2),
+            [key for key, n in self.quantities.items() if (production.due(self.saved, rows[key]) if rows else n)],
+            key=lambda k: stage(*products[k]),
         )
-        total = sum(self.quantities.values())
+        total = sum(row["target"] for row in rows.values()) if rows else sum(self.quantities.values())
         done = sum(row["executed"] for row in rows.values())
         available = {item["name"] for item in self.items}
         missing = any(products[k][0] not in available for k in self.remaining_keys)
@@ -498,7 +543,7 @@ class HomeTab(CustomTab):
         self.progress.setValue(done)
         self.new.setEnabled(bool(self.saved and not locked and not blocked and not editable and done == total))
         can_edit = not locked and not blocked and (editable or done == total)
-        clean = self.saved_config == (self.quantities, self.queue_limit.value())
+        clean = self.saved_config == (self.quantities, self.queue_limit.value(), self.daily.isChecked())
         self.load.setEnabled(can_edit and plan_file.path_for(account).exists())
         self.import_plan.setEnabled(can_edit)
         self.export_plan.setEnabled(bool(total and not locked and not blocked and not missing_recipe))
@@ -513,10 +558,19 @@ class HomeTab(CustomTab):
                 and not locked
                 and not blocked
                 and not missing_recipe
-                and total > done
+                and self.remaining_keys
                 and (not editable or clean)
             )
         )
+        self.auto_supply.setVisible(editable)
+        self.auto_supply.setEnabled(editable and not locked)
+        auto = editable and self.auto_supply.isChecked()
+        self.calculate.setVisible(auto)
+        self.stock_summary.setVisible(auto)
+        self.calculate.setEnabled(auto and self.run.isEnabled() and not missing)
+        if auto:
+            self.refresh_supply(task, busy)
+            self.run.setEnabled(self.run.isEnabled() and self.stock_preview is not None and not missing)
         self.preview.setEnabled(self.run.isEnabled())
         self.preview.setVisible(bool(editable or total > done) and not blocked and not busy)
         self.resolve.setVisible(blocked and not busy)
@@ -532,6 +586,17 @@ class HomeTab(CustomTab):
         self.stop.setVisible(busy)
         self.new.setVisible(bool(not editable and done == total))
         text = f"{self.tr('已排产')}  {done} / {total}     ·     {self.tr('待排产')}  {total - done}"
+        if self.daily.isChecked():
+            if rows:
+                outstanding = sum(production.due(self.saved, row) for row in rows.values())
+                text = (
+                    f"{production.day_index(self.saved)} / 7  ·  "
+                    + self.tr("今日待排（含补排）")
+                    + f" {outstanding}  ·  "
+                    + text
+                )
+            else:
+                text = self.tr("每日数量 × 7 天") + f"   {total} × 7 = {total * 7}"
         if blocked and not busy:
             text = self.tr("存在未确认的提交，请核对游戏队列，禁止重复排产。")
         elif missing_recipe:
@@ -551,6 +616,57 @@ class HomeTab(CustomTab):
                 self.popup(self.tr("扫描完成"), f"{label}   {count}")
             else:
                 self.popup(self.tr("扫描未完成，原记录已保留"), self.tr("请检查游戏页面"))
+
+    def supply_context(self):
+        return (
+            self.inputs_scope,
+            self.items,
+            self.book,
+            self.quantities.copy(),
+            self.daily.isChecked(),
+            self.queue_limit.value(),
+        )
+
+    def refresh_supply(self, task, busy):
+        context = self.supply_context()
+        if self.stock_preview:
+            previous, deadline, data, _ = self.stock_preview
+            if (
+                context != previous
+                or time.monotonic() >= deadline
+                or ("start_date" in data and data["start_date"] != production._today().isoformat())
+            ):
+                self.stock_preview = None
+        if self.stock_request and not busy:
+            token, snapshot, supply = self.stock_request
+            self.stock_request = None
+            response = getattr(task, "stock_result", None)
+            if snapshot == context and isinstance(response, tuple) and len(response) == 2 and response[0] == token:
+                task.stock_result = None
+                try:
+                    stock = response[1]
+                    data = supply.build(
+                        self.quantities, self.book, self.queue_limit.value(), stock, daily=self.daily.isChecked()
+                    )
+                    generated = {r["order"]: r["target"] for r in data["orders"] if r["order"] in data["generated"]}
+                    details = [
+                        f"{name}   {stock[key]} → +{generated.get(key, 0)}" for name, key in supply.producers.items()
+                    ]
+                    title = self.tr("库存 → 本期补排")
+                    self.stock_preview = (
+                        snapshot,
+                        time.monotonic() + 300,
+                        data,
+                        title + "  +" + str(sum(generated.values())),
+                    )
+                    self.popup(title, "\n".join(details))
+                except (TypeError, ValueError, KeyError) as exc:
+                    self.popup(self.tr("计划文件无效或配方未收录，请检查文件并扫描配方。"), str(exc))
+        self.stock_summary.setText(
+            self.stock_preview[3]
+            if self.stock_preview
+            else self.tr("仅填成品，保存后核算。按每次产一件估算，5 分钟内有效。")
+        )
 
     def review(self, pending):
         self.refresh()
@@ -604,19 +720,23 @@ class HomeTab(CustomTab):
             return False
         return frame.shape[:2] == (1080, 1920) and method.connected()
 
-    def launch(self, scan_only, preview=False, recipes=False):
+    def launch(self, scan_only, preview=False, recipes=False, stock=False):
         scope = self.inputs_scope
+        daily = self.daily.isChecked()
         quantities = self.quantities.copy()
         batch = self.saved["batch_id"] if self.saved else None
         self.refresh()
         if not scan_only and (
             scope != self.inputs_scope
+            or daily != self.daily.isChecked()
             or quantities != self.quantities
             or batch != (self.saved["batch_id"] if self.saved else None)
         ):
             return
         scan, task, recipe_task = self.tasks()
         button = self.scan_recipes if recipes else self.scan if scan_only else self.preview if preview else self.run
+        if stock:
+            button = self.calculate
         if not button.isEnabled():
             return
         if not self.connected():
@@ -625,6 +745,7 @@ class HomeTab(CustomTab):
             self.refresh()
             return
         if scan_only:
+            self.stock_preview = self.stock_request = None
             if task:
                 task.preview_status = ""
             selected_task = recipe_task if recipes else scan
@@ -634,6 +755,20 @@ class HomeTab(CustomTab):
         elif (self.editing or not self.saved) and not self.matches_saved_config(scope):
             self.saved_config = None
             self.refresh()
+        elif stock:
+            self.stock_preview = self.stock_request = None
+            try:
+                supply = supplies.resolve(self.quantities, self.book, self.items)
+            except ValueError as exc:
+                self.popup(self.tr("请只选择支持的成品，并扫描对应设施和配方。"), str(exc))
+                self.refresh()
+                return
+            token = uuid4().hex
+            self.stock_request = (token, self.supply_context(), supply)
+            task.stock_result = None
+            task.preview_status = ""
+            task.request = (None, self.items, list(supply.producers.values()), token)
+            start_task(task, self)
         elif preview:
             task.preview_status = ""
             keys = list(self.remaining_keys)
@@ -643,14 +778,23 @@ class HomeTab(CustomTab):
             task.preview_status = ""
             if self.editing or not self.saved:
                 try:
-                    data = production.plan(
-                        {key: self.quantities[key] for key in self.remaining_keys}, self.book, self.queue_limit.value()
-                    )
+                    if self.auto_supply.isChecked():
+                        if not self.stock_preview:
+                            return
+                        data = self.stock_preview[2]
+                    else:
+                        data = production.plan(
+                            {key: self.quantities[key] for key in self.remaining_keys},
+                            self.book,
+                            self.queue_limit.value(),
+                            daily=daily,
+                        )
                     production.persist(self.path, data)
                 except (OSError, ValueError):
                     self.status.setText(self.tr("请检查设施缓存和排产记录"))
                     return
                 self.saved = data
+                self.stock_preview = None
                 self.editing = False
             task.request = (self.saved["batch_id"], self.items, self.delay.value())
             start_task(task, self)
@@ -658,6 +802,10 @@ class HomeTab(CustomTab):
 
     def matches_saved_config(self, scope):
         try:
-            return plan_file.load(plan_file.path_for(scope), self.book) == (self.quantities, self.queue_limit.value())
+            return plan_file.load_schedule(plan_file.path_for(scope), self.book) == (
+                self.quantities,
+                self.queue_limit.value(),
+                self.daily.isChecked(),
+            )
         except (ValueError, OSError):
             return False

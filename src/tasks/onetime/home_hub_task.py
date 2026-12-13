@@ -8,18 +8,25 @@ from ok import TaskDisabledException
 
 from src.core.base_game_task import BaseGameTask
 from src.core.detector.ocr_detector import restore_ocr_slash
+from src.data.feature_list import FeatureList
 from src.data.page import page_home_building
 from src.icons import Icons
 from src.tasks.home_orders import locations, production, recipe_book, recipe_grid
 from src.tasks.home_orders.catalog import MILL_KEYS
 from src.tasks.home_orders.interface import OrderInterface, OrderReadError, is_workshop, item_name, ratio
+from src.tasks.home_orders.priority import batch_limit, requires_intermediate
 from src.tasks.home_orders.queue_reader import read_queue
 from src.tasks.onetime.home_scan_task import BuildingList
+
+
+class _Shortage(OrderReadError):
+    """Stock is insufficient before any quantity edit or reservation."""
 
 
 class HomeHubTask(OrderInterface, BaseGameTask):
     ensure_main_on_start = False
     request = None
+    stock_result = None
     preview_status = ""
 
     def __init__(self, *args, **kwargs):
@@ -50,6 +57,7 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         return super().scroll(*args, **kwargs)
 
     def run(self):
+        self.stock_result = None
         request, self.request = self.request, None
         if not request:
             raise OrderReadError("Start from HomeTab")
@@ -61,25 +69,132 @@ class HomeHubTask(OrderInterface, BaseGameTask):
             raise OrderReadError(self.tr("请打开生产建筑列表并重新扫描设施"))
         self.preview_status = self.tr("请检查游戏页面")
         self._list_ui = BuildingList(self)
-        self._list_ui.ensure_list()
         if request[0] is None:
+            self._list_ui.ensure_list()
             self.preview_status = self.tr("预检未完成")
+            if len(request) == 4:
+                counts = self._read_stocks(items, request[2])
+                self._guard_input()
+                self.preview_status = self.tr("库存检查完成")
+                self.stock_result = (request[3], counts)
+                return
             self._preview(items, request[2])
             return
         self.preview_status = ""
         self._manual_delay = request[2] if len(request) > 2 else 0
         self._auto_delay = 1.6
         self._station = None
+        prepared = False
+
+        def produce(item, key, remaining, reserve, confirm):
+            nonlocal prepared
+            # Only dispatch knows whether any order is due under the locked plan.
+            if not prepared:
+                self._list_ui.ensure_list()
+                self._collect_all()
+                prepared = True
+            return self._produce(item, key, remaining, reserve, confirm)
+
         try:
-            result = production.dispatch(path, request[0], items, self._produce)
+            result = production.dispatch(path, request[0], items, produce)
             self._finish_station()
         finally:
             # Never send a recovery click from an unverified or interrupted screen.
             self._station = None
         self.info_set(self.tr("已排产"), result["totals"]["executed"])
 
+    def _collect_all(self):
+        """One list-level claim per run. Facility-level collection handles any leftovers."""
+        for _ in range(2):
+            frame = self._list_ui.check_list()
+            if not _active_chest(frame):
+                return
+            labels = self.ocr(0.022, 0.724, 0.084, 0.77, frame=frame, threshold=0.94)
+            if len(labels) != 1 or not self._matches("hub_collect_all", labels[0].name):
+                return
+        if self.click(94, 893, down_time=0.06, after_sleep=1.5) is False:
+            return
+        previous = False
+        for frame in self.loop(6, raise_if_time_out=False):
+            confirmed = False
+            if frame is not None and frame.shape[:2] == (1080, 1920):
+                labels = self.ocr(0.444, 0.297, 0.556, 0.352, frame=frame, threshold=0.90)
+                confirmed = bool(self.find_one(FeatureList.home_claim_cross, frame=frame, threshold=0.93)) or (
+                    len(labels) == 1 and self._matches("hub_collected", labels[0].name)
+                )
+            if previous and confirmed:
+                self.send_key("esc", after_sleep=0.65)
+                self._list_ui.check_list()
+                return
+            previous = confirmed
+            self.sleep(0.15)
+        raise OrderReadError(self.tr("请检查游戏页面"))
+
     def _queue(self, frame):
         return read_queue(self, frame)
+
+    def _exact_stock(self, frame):
+        # _workshop_stock alone accepts any numeric suffix (including a denominator).
+        # Require a full labelled counter and corroborate it with the native narrower crop.
+        labels = self.ocr(0.651, 0.220, 0.774, 0.257, frame=frame, threshold=0.93)
+        if len(labels) == 1:
+            match = re.fullmatch(
+                r"([^:：]+)[:：]\s*(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+)", labels[0].name.strip()
+            )
+            if match and self._matches("hub_stock_label", match[1].strip()):
+                n = int(match[2].replace(",", ""))
+                if self._workshop_stock(frame) == n:
+                    return n
+        raise OrderReadError(self.tr("无法确认成品库存，请检查配方和数量"))
+
+    def _read_stocks(self, items, keys):
+        if not keys:
+            raise OrderReadError(self.tr("请重新扫描配方"))
+        groups = {}
+        for key in dict.fromkeys(keys):
+            facility, _ = self._product(key)
+            groups.setdefault(facility, []).append(key)
+        counts = {}
+        for facility, recipes in groups.items():
+            stations = [s for s in items if s["name"] == facility]
+            if not stations:
+                self.preview_status = f"{facility} · {self.tr('未找到设施')}"
+                raise OrderReadError(self.preview_status)
+            for station in stations:
+                prefix = f"{facility} #{station['number']}"
+                self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
+                ui = self._enter_cached(station, recipes[0])
+                # Stock is shared. Check every station for pending products, but select
+                # each recipe only once. Never infer the queued item from the open card.
+                pending = [key for key in recipes if key not in counts]
+                for key in pending or [recipes[0]]:
+                    if pending:
+                        self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
+                        self._pick(key)
+                    value = None
+                    for _ in range(2):
+                        frame = self.next_frame()
+                        if frame is None or frame.shape[:2] != (1080, 1920):
+                            raise OrderReadError(self.tr("请检查游戏页面"))
+                        self._verified(frame, key, bool(pending))
+                        self.preview_status = f"{prefix} · {self.tr('请检查游戏页面')}"
+                        if self._queue(frame):
+                            self.preview_status = f"{prefix} · {self.tr('存在在产或待领取的队列，请清空后重试')}"
+                            raise OrderReadError(self.preview_status)
+                        if self._free(frame) != set(range(4)):
+                            raise OrderReadError(self.preview_status)
+                        if pending:
+                            self.preview_status = (
+                                f"{prefix} · {self._product(key)[1]} · {self.tr('无法确认成品库存，请检查配方和数量')}"
+                            )
+                            current = self._exact_stock(frame)
+                            if value is not None and value != current:
+                                raise OrderReadError(self.preview_status)
+                            value = current
+                    if value is not None:
+                        counts[key] = value
+                self._leave_cached(ui)
+        return counts
 
     def _preview(self, items, keys):
         groups = {}
@@ -226,7 +341,7 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                 if re.fullmatch(r"[1-9]\d*(?:\.\d)?万", stock) and cost <= 500:
                     stock = "500"
             if stock.isdecimal() and cost and int(stock) < cost:
-                raise OrderReadError(f"{self.tr('原料不足或无法确认')} · {stock}/{cost}")
+                raise _Shortage(f"{self.tr('原料不足或无法确认')} · {stock}/{cost}")
             if not stock.isdecimal() or not cost or cost % quantity or int(stock) < cost:
                 raise OrderReadError(self.tr("请确认普通品质和原料数量"))
             result.append((int(stock), cost // quantity))
@@ -245,6 +360,8 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         if key not in production.PRODUCTS:
             return self._dynamic_materials(frame, quantity)
         amount = self._material_ratio(frame, production.PRODUCTS[key][2] * quantity)
+        if amount and amount[0].isdecimal() and int(amount[0]) < amount[1]:
+            raise _Shortage(self.tr("原料不足或无法确认"))
         if (
             not amount
             or not amount[0].isdecimal()
@@ -270,9 +387,13 @@ class HomeHubTask(OrderInterface, BaseGameTask):
 
     def _send(self, key, target, free, reserve, confirm):
         self._restore(key)
-        stock = self._ready(key, self.next_frame(), 1, free)
+        try:
+            stock = self._ready(key, self.next_frame(), 1, free)
+        except _Shortage as exc:
+            return str(exc)
         if any(owned < target * cost for owned, cost in stock):
-            raise OrderReadError("Insufficient materials")
+            return self.tr("原料不足或无法确认")
+        reserved = False
         try:
             if target > 1:
                 self.click(0.765, self._bar_y(key), after_sleep=0.2)
@@ -288,7 +409,13 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                     raise OrderReadError("Stock changed")
             self._guard_input()
             reserve(n)
+            reserved = True
             _submit_and_wait(self, key, free, n, stock)
+        except _Shortage as exc:
+            # Only skip before writing an intent, and only if the reset below succeeds.
+            if reserved:
+                raise
+            return str(exc)
         finally:
             if target > 1:
                 try:
@@ -339,8 +466,8 @@ class HomeHubTask(OrderInterface, BaseGameTask):
             self._verified(frame, key, False)
         free = self._free(frame)
         if free:
-            if item["name"] == "熔炉":
-                remaining = min(remaining, 500)
+            recipe = self._product(key)[1]
+            remaining = min(remaining, batch_limit(item["name"], recipe))
             try:
                 self._pick(key)
             except OrderReadError as exc:
@@ -352,7 +479,10 @@ class HomeHubTask(OrderInterface, BaseGameTask):
             try:
                 stock = self._ready(key, self.next_frame(), 1, free)
                 # Bound this batch by verified supplies, not the whole outstanding order.
-                remaining = min(remaining, min(owned // cost for owned, cost in stock))
+                available = min(owned // cost for owned, cost in stock)
+                if available < remaining and requires_intermediate(recipe):
+                    raise _Shortage(self.tr("原料不足或无法确认"))
+                remaining = min(remaining, available)
                 if remaining < 1:
                     raise OrderReadError(self.tr("原料不足或无法确认"))
             except OrderReadError as exc:
@@ -360,7 +490,10 @@ class HomeHubTask(OrderInterface, BaseGameTask):
                 self._skip(item, key, str(exc))
             else:
                 # Once quantity editing starts, errors are never automatically retried.
-                self._send(key, remaining, free, reserve, confirm)
+                skipped = self._send(key, remaining, free, reserve, confirm)
+                if isinstance(skipped, str):
+                    self._verified(self.next_frame(), key, False)
+                    self._skip(item, key, skipped)
         else:
             self._skip(item, key, self.tr("没有空闲队列"))
         return len(free)
@@ -374,6 +507,16 @@ class HomeHubTask(OrderInterface, BaseGameTask):
         self.send_key("esc", after_sleep=0.25)
         self._wait_view(lambda f: self._ui_page_appear_in_frame(page_home_building, f), "production list", timeout=6)
         ui.check_list()
+
+
+def _active_chest(frame):
+    """Disabled chests can retain the OCR label. Require the gold caption and a colored chest."""
+    if frame is None or frame.shape[:2] != (1080, 1920):
+        return False
+    h, s, v = cv2.split(cv2.cvtColor(frame[788:825, 51:151, :3], cv2.COLOR_BGR2HSV))
+    gold = (h >= 8) & (h <= 26) & (s >= 80) & (v >= 170)
+    chest = cv2.cvtColor(frame[857:937, 55:130, :3], cv2.COLOR_BGR2HSV)
+    return gold.sum() > 300 and (chest[:, :, 1] > 95).sum() > 1800
 
 
 def _submit_and_wait(task, key, free, n, stock):

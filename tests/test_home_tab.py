@@ -7,6 +7,7 @@ from PySide6.QtWidgets import QApplication
 
 from src.gui.home_tab import HomeTab
 from src.tasks.home_orders import locations, production, recipe_book
+from src.tasks.home_orders.locations import CENTERS
 from src.tasks.onetime.home_hub_task import HomeHubTask
 from src.tasks.onetime.home_recipe_task import HomeRecipeTask
 from src.tasks.onetime.home_scan_task import HomeScanTask
@@ -104,6 +105,66 @@ class HomeTabTests(unittest.TestCase):
         self.assertFalse(tab.preview.isEnabled())
         self.assertFalse(tab.run.isEnabled())
 
+    def test_experimental_supply_is_opt_in_for_each_new_plan(self):
+        tab = self.tab
+        self.assertEqual(tab.auto_supply.text(), tab.tr("自动补半成品（实验功能）"))
+        self.assertFalse(tab.auto_supply.isChecked())
+        self.assertTrue(tab.calculate.isHidden())
+        tab.auto_supply.click()
+        self.assertTrue(tab.auto_supply.isChecked())
+        tab.edit(True)
+        self.assertFalse(tab.auto_supply.isChecked())
+        self.assertTrue(tab.calculate.isHidden())
+
+    def test_supply_preview_is_read_only_and_requires_an_exact_snapshot(self):
+        self.add_recipe("料理铺", "南瓜杰克蛋糕")
+        recipe_book.save(recipe_book.book_path(), self.book)
+        self.items.append({"number": 2, "name": "磨坊", "page": 0, "x": CENTERS[1], "y": 310})
+        locations.save(locations.location_path(), self.items)
+        tab = self.tab
+        tab.search.setText("南瓜杰克蛋糕")
+        tab.refresh()
+        tab.inputs[tab.visible_keys[0]].setValue(10)
+        tab.daily.click()
+        tab.auto_supply.click()
+        tab.save.click()
+        self.assertFalse(tab.run.isEnabled())
+        self.assertTrue(tab.calculate.isEnabled())
+        task = self.tasks[HomeHubTask]
+
+        def start(t, _):
+            t.enabled = True
+
+        self.start.side_effect = start
+        tab.calculate.click()
+        self.assertEqual(task.request[:2], (None, self.items))
+        self.assertEqual(set(task.request[2]), {"flour", "corn"})
+        task.stock_result = ("wrong", {"flour": 3, "corn": 2})
+        task.enabled = False
+        tab.refresh()
+        self.assertFalse(tab.run.isEnabled())
+        tab.calculate.click()
+        task.stock_result = (task.request[3], {"flour": 30, "corn": 2})
+        task.enabled = False
+        with patch.object(tab, "popup") as popup:
+            tab.refresh()
+            popup.assert_called_once()
+        self.assertFalse(production.progress_path().exists())
+        self.assertTrue(tab.run.isEnabled())
+        tab.run.click()
+        data = production.read(production.progress_path())
+        rows = {r["order"]: r for r in data["orders"]}
+        self.assertEqual(rows["flour"]["day_goals"][:2], [0, 10])
+        self.assertEqual(rows["corn"]["target"], 138)
+        self.assertEqual(len(rows), 3)
+        task.enabled = False
+        tab.refresh()
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "export.csv"
+            with patch("src.gui.home_tab.QFileDialog.getSaveFileName", return_value=(str(file), "")):
+                tab.export_plan.click()
+            self.assertEqual(file.read_text(encoding="utf-8-sig").splitlines()[1:], ["料理铺,南瓜杰克蛋糕,10,"])
+
     def test_order_and_save_gate(self):
         tab = self.tab
         first = tab.visible_keys[0]
@@ -138,6 +199,42 @@ class HomeTabTests(unittest.TestCase):
         tab.save.click()
         self.assertTrue(tab.run.isEnabled())
         self.start.assert_not_called()
+
+    def test_daily_template_sets_mode_and_does_not_run_ahead(self):
+        tab = self.tab
+        file = self.path_for_template()
+        file.write_text("设施,产物,每日数量,已执行数量\n料理铺,料理000,30,\n", encoding="utf8")
+        with patch("src.gui.home_tab.QFileDialog.getOpenFileName", return_value=(str(file), "")):
+            tab.import_plan.click()
+        self.assertTrue(tab.daily.isChecked())
+        self.assertFalse(tab.run.isEnabled())
+        tab.save.click()
+        tab.daily.click()
+        self.assertFalse(tab.run.isEnabled())
+        tab.load.click()
+        self.assertTrue(tab.daily.isChecked())
+        tab.run.click()
+        data = production.read(production.progress_path())
+        self.assertEqual(data["orders"][0]["target"], 210)
+
+        def submit(item, key, n, reserve, confirm):
+            self.assertEqual(n, 30)
+            reserve(n)
+            confirm(n)
+            return 1
+
+        production.dispatch(production.progress_path(), data["batch_id"], self.items, submit)
+        tab.refresh()
+        self.assertFalse(tab.run.isEnabled())
+        self.assertFalse(tab.new.isEnabled())
+        self.assertEqual(tab.cells[next(iter(self.book))][1].text(), "180")
+        with patch("src.tasks.home_orders.production.day_index", return_value=2):
+            tab.refresh()
+            self.assertTrue(tab.run.isEnabled())
+        self.start.assert_called_once()
+
+    def path_for_template(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())) / "daily.csv"
 
     def test_scan_summary_only_once_after_completion(self):
         task = self.tasks[HomeScanTask]

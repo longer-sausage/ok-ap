@@ -61,6 +61,18 @@ class PlanFileTests(unittest.TestCase):
             path.read_text(encoding="utf-8-sig").splitlines(), ["设施,产物,数量,已执行数量", "磨坊,普通金麦面粉,2,"]
         )
 
+    def test_daily_template_round_trip_and_strict_separation(self):
+        for ext in (".csv", ".json"):
+            template = self.path.with_suffix(ext)
+            plan_file.save(template, self.counts, 40, self.book, daily=True)
+            self.assertEqual(plan_file.load_schedule(template, self.book), (self.counts, 40, True))
+            with self.assertRaises(ValueError):
+                plan_file.load(template, self.book)
+        template = self.path.with_suffix(".csv")
+        template.write_text("设施,产物,每日数量,已执行数量\n磨坊,盐,10,5\n", encoding="utf8")
+        with self.assertRaises(ValueError):
+            plan_file.load_schedule(template, self.book)
+
     def test_csv_invalid_progress_and_duplicates(self):
         path = self.path.with_suffix(".csv")
         for rows in (
