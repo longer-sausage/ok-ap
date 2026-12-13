@@ -215,6 +215,9 @@ config: AppConfig = {
         ["src.tasks.test.test_treasure_band_task", "TestTreasureBandTask"],
         ["src.tasks.test.test_ui_navigate_task", "TestUINavigateTask"],
         ["src.tasks.test.test_teleport_task", "TestTeleportTask"],
+        ["src.tasks.onetime.home_scan_task", "HomeScanTask"],
+        ["src.tasks.onetime.home_hub_task", "HomeHubTask"],
+        ["src.tasks.onetime.home_recipe_task", "HomeRecipeTask"],
     ],
     "custom_tabs": [
         ["src.gui.character_tab", "CharacterTab"],
@@ -222,6 +225,7 @@ config: AppConfig = {
         ["src.gui.route_tab", "RouteTab"],
         ["src.gui.patrol_tab", "PatrolTab"],
         ["src.gui.workshop_tab", "WorkshopTab"],
+        ["src.gui.home_tab", "HomeTab"],
         ["src.gui.account_config_tab", "AccountConfigTab"],
     ],
     "trigger_tasks": [  # 不断执行的触发式任务

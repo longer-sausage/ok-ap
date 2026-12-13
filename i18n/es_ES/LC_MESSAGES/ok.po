@@ -1734,3 +1734,216 @@ msgstr "Pulsa automáticamente la tecla de parry al detectar un destello amarill
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Juego en la nube oficial"
+
+msgid "扫描设施"
+msgstr "Escanear instalaciones"
+
+msgid "打开生产建筑列表后扫描并保存位置。调整设施后请重新扫描。"
+msgstr "Abre la lista de edificios de producción para guardar ubicaciones. Repite el escaneo después de cualquier cambio."
+
+msgid "请打开生产建筑列表并重新扫描设施"
+msgstr "Abre la lista de edificios de producción y vuelve a escanear"
+
+msgid "已记录设施"
+msgstr "Instalaciones guardadas"
+
+msgid "家园中枢"
+msgstr "Centro del hogar"
+
+msgid "家园排产"
+msgstr "Producción del hogar"
+
+msgid "生产计划"
+msgstr "Plan de producción"
+
+msgid "配方"
+msgstr "Receta"
+
+msgid "停止"
+msgstr "Detener"
+
+msgid "新建计划"
+msgstr "Nuevo plan"
+
+msgid "开始排产"
+msgstr "Iniciar producción"
+
+msgid "继续排产"
+msgstr "Continuar"
+
+msgid "设施"
+msgstr "Instalación"
+
+msgid "目标数量"
+msgstr "Objetivo"
+
+msgid "待排产"
+msgstr "Pendiente"
+
+msgid "队列分配"
+msgstr "Distribución"
+
+msgid "存在未确认的提交，请核对游戏队列，禁止重复排产。"
+msgstr "Hay un envío sin confirmar. Comprueba la cola del juego antes de volver a intentar."
+
+msgid "扫描配方"
+msgstr "Escanear recetas"
+
+msgid "搜索配方或设施"
+msgstr "Buscar recetas o instalaciones"
+
+msgid "全部设施"
+msgstr "Todas las instalaciones"
+
+msgid "仅看已选"
+msgstr "Solo seleccionadas"
+
+msgid "没有匹配的配方"
+msgstr "No hay recetas coincidentes"
+
+msgid "已选"
+msgstr "Seleccionadas"
+
+msgid "请重新扫描配方"
+msgstr "Vuelve a escanear las recetas"
+
+msgid "预检计划"
+msgstr "Revisar plan"
+
+msgid "只检查配方、原料和空位，不领取或排产。"
+msgstr "Comprueba las recetas, los materiales y los espacios libres sin recoger productos ni iniciar la producción."
+
+msgid "核对提交"
+msgstr "Verificar envío"
+
+msgid "结束计划"
+msgstr "Finalizar plan"
+
+msgid "请先在游戏内核对该队列。此操作只更新记录，不会提交生产。"
+msgstr "Comprueba primero la cola en el juego. Solo se actualizará el registro, sin iniciar la producción."
+
+msgid "已入队"
+msgstr "En cola"
+
+msgid "未入队"
+msgstr "Sin encolar"
+
+msgid "归档当前记录并放弃未排数量，游戏队列保持不变。"
+msgstr "Archiva el plan y descarta las cantidades pendientes. La cola del juego no cambiará."
+
+msgid "预检未完成"
+msgstr "Revisión incompleta"
+
+msgid "配方扫描未完成，请检查生产建筑列表"
+msgstr "Escaneo de recetas incompleto. Revisa la lista de edificios de producción."
+
+msgid "请确认普通品质和原料数量"
+msgstr "Confirma la calidad normal y la cantidad de materiales."
+
+msgid "当前没有可排产的空位"
+msgstr "No hay espacios de producción libres"
+
+msgid "请先连接国服 PC 游戏窗口，使用 WGC 和 1920×1080 分辨率。"
+msgstr "Conéctate al cliente de PC del servidor chino con WGC a 1920×1080."
+
+msgid "数量未确认恢复为 1，请检查后继续"
+msgstr "No se pudo confirmar que la cantidad volvió a 1. Compruébala antes de continuar."
+
+msgid "单份预检通过，空闲队列数"
+msgstr "Comprobación de una unidad superada. Espacios libres"
+
+msgid "先领取成品，再按游戏当前选料排产。请先确认材料和品质。"
+msgstr "Se recogen los productos terminados y se inicia la producción con los materiales seleccionados en el juego. Comprueba antes los materiales y su calidad."
+
+msgid "单队列上限（0 为自动）"
+msgstr "Límite por cola (0 = automático)"
+
+msgid "保存计划"
+msgstr "Guardar plan"
+
+msgid "导入计划"
+msgstr "Importar plan"
+
+msgid "导出计划"
+msgstr "Exportar plan"
+
+msgid "载入已保存计划"
+msgstr "Cargar plan guardado"
+
+msgid "检查可制作项（不消耗）"
+msgstr "Ver qué se puede fabricar (sin gastar)"
+
+msgid "领取并生产"
+msgstr "Recoger y producir"
+
+msgid "继续领取并生产"
+msgstr "Reanudar recogida y producción"
+
+msgid "自动前往家园。调整设施后请重新扫描，解锁新配方后请扫描配方。"
+msgstr "Se irá a casa automáticamente. Vuelve a escanear las instalaciones al modificarlas y las recetas al desbloquear otras nuevas."
+
+msgid "保存后可检查或生产。检查只读单份原料与空位；生产会领取成品并消耗当前所选材料。"
+msgstr "Guarda el plan para comprobarlo o producir. La comprobación solo lee los ingredientes de una unidad y los espacios libres. La producción recoge los productos terminados y consume los materiales seleccionados."
+
+msgid "修改未保存"
+msgstr "Cambios sin guardar"
+
+msgid "计划已保存"
+msgstr "Plan guardado"
+
+msgid "计划文件无效或配方未收录，请检查文件并扫描配方。"
+msgstr "El archivo del plan no es válido o falta una receta. Revisa el archivo y escanea las recetas."
+
+msgid "扫描完成"
+msgstr "Escaneo completado"
+
+msgid "扫描未完成，原记录已保留"
+msgstr "Escaneo incompleto. Se han conservado los registros anteriores."
+
+msgid "已跳过"
+msgstr "Omitido"
+
+msgid "没有空闲队列"
+msgstr "No hay espacios libres"
+
+msgid "未找到设施"
+msgstr "Instalación no encontrada"
+
+msgid "检查完成"
+msgstr "Comprobación finalizada"
+
+msgid "已导出"
+msgstr "Exportado"
+
+msgid "请先保存计划"
+msgstr "Guarda primero el plan"
+
+msgid "单份检查通过"
+msgstr "Comprobación de una unidad superada"
+
+msgid "请检查游戏页面"
+msgstr "Revisa la pantalla del juego"
+
+msgid "原料不足或无法确认"
+msgstr "Materiales insuficientes o sin verificar"
+
+msgid "确认"
+msgstr "Confirmar"
+
+msgid "导入后请先保存"
+msgstr "Guarda el plan importado antes de continuar"
+
+msgid "运行中"
+msgstr "En ejecución"
+
+msgid "执行记录"
+msgstr "Historial de ejecución"
+
+msgid "生产后等待（秒）"
+msgstr "Espera tras producir (s)"
+
+msgid "自动"
+msgstr "Automático"
+
+msgid "自动按队列回执调整等待时间，也可手动设置最短间隔。"
+msgstr "La espera se ajusta automáticamente según la confirmación de la cola. También puedes definir un intervalo mínimo."

@@ -8,6 +8,8 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.page import page_home, page_home_building, page_main
 from src.image.stability import hamming_distance, perceptual_hash
+from src.tasks.home_orders import locations
+from src.tasks.onetime.home_scan_task import BuildingList
 
 
 class HomeBuildingTask(BaseGameTask):
@@ -121,11 +123,48 @@ class HomeBuildingTask(BaseGameTask):
         after = perceptual_hash(area.crop_frame(self.next_frame()))
         return hamming_distance(before, after) <= 3
 
+    def _use_locations(self) -> bool:
+        path = locations.location_path(getattr(self, "current_account_id", ""))
+        key = {FeatureList.home_building_mill: "cached_mill", FeatureList.home_hatch_station: "cached_hatch"}.get(
+            self.building_feature
+        )
+        if not key or not path.exists():
+            return False
+        message = self.tr("请打开生产建筑列表并重新扫描设施")
+        ui = BuildingList(self)
+        matchers = self.lang.home.matchers_for_all_locales(key)
+        try:
+            targets = [
+                item
+                for item in locations.load(path)
+                if any(m == item["name"] if isinstance(m, str) else m.fullmatch(item["name"]) for m in matchers)
+            ]
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(message) from exc
+        if not targets:
+            if key == "cached_hatch":
+                return True
+            raise RuntimeError(message)
+        for item in reversed(targets[: self.MAX_BUILDINGS]):
+            try:
+                x, y = locations.locate(ui, item)
+                self.click(x, y, after_sleep=1.5)
+                self.wait_building_open()
+            except ValueError as exc:
+                raise RuntimeError(message) from exc
+            self.process_building()
+            self.send_key("esc", after_sleep=1)
+            self.ui_ensure(page_home_building)
+        return True
+
     def run(self) -> None:
         """遍历建筑列表，处理目标建筑并返回主界面。"""
         self.ui_ensure(page_home)
         self.wait_click_feature(FeatureList.home_building_manage, time_out=10, raise_if_not_found=True, after_sleep=1)
         self.ui_ensure(page_home_building)
+        if self._use_locations():
+            self.ui_ensure(page_main)
+            return
         matched = 0
         for scroll_index in range(self.MAX_SCROLLS):
             self.logger.info(f"建筑扫描：检查第 {scroll_index * self.ROW_COUNT + 1} 行起的两行")

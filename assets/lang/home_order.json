@@ -1,4 +1,11 @@
 {
+  "hub_all": {"zh_CN": {"pattern": "^全部$"}},
+  "hub_start": {"zh_CN": {"pattern": "^开始生产$"}},
+  "hub_goods": {"zh_CN": {"pattern": "^商品$"}},
+  "hub_wood": {"zh_CN": {"pattern": "^苗鸡木雕$"}},
+  "hub_flour": {"zh_CN": {"pattern": "^(?:普通)?金麦面粉$"}},
+  "hub_leather": {"zh_CN": {"pattern": "^粗糙皮革$"}},
+  "hub_charcoal": {"zh_CN": {"pattern": "^木炭$"}},
   "normal": {
     "zh_CN": {
       "pattern": "(?i)^(?:普通)$"
