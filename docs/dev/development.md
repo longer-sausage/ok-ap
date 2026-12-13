@@ -35,6 +35,8 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶） |
 | `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
+| `src/tasks/flower_festival/` | 花会的页面决策、轮次状态与操作限制。由一次性任务 `FlowerFestivalTask` 驱动 |
+| `src/image/flower_festival/` | 花会首页与奖励、编队、修行、游历、考核及试炼的画面识别 |
 | `src/tasks/home_orders/` | 家园订单看板、材料来源和制作队列的识别与导航，整单材料预留和多建筑排产 |
 | `src/route/` | 路线与运行方案存储、分段录制、导航回放、每条路线的配置加载与调度器（含刷闪） |
 | `src/patrol/` | 巡游计划存储、飞行调度、发现定位、进度快照和报告。复用路线的定位、转向、停稳和按键释放 |
@@ -55,6 +57,28 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `i18n/` | gettext 目录（**UI 文案**） |
 | `scripts/` `tools/` | 语言同步、PO 修复、lang 类型桩生成、大地图与传送点提取（`tools/extract_maps.py`）等工具 |
 | `tests/` | unittest 测试 |
+
+## 花会缘结之约
+
+[任务用法](../index.md#花会缘结之约)覆盖活动首页、修行中途和独立试炼三种入口。一次性任务
+`src/tasks/onetime/flower_festival_task.py` 负责配置、暂停感知循环、输入权限和分辨率换算。
+`src/tasks/flower_festival/planner.py` 根据当前帧、修行方向和上一步动作判断下一步。
+`flow.py` 负责连续两帧确认、重试上限、轮次和领奖状态，输入成功后才推进进度。
+试用队的战斗决策在 `src/combat/flower_trial.py`，由任务确认考核界面后调用。
+
+在仓库根目录运行花会测试，或用保存在本机的完整游戏截图检查单帧决策。
+
+```powershell
+uv run --locked python -m unittest discover -s tests -p "test_flower*.py"
+uv run --locked python -m tools.replay_flower_festival `
+    --last claim_mission screenshots/reward.png
+uv run --locked python -m tools.replay_flower_festival `
+    --direction 结缘 --high-score screenshots/training.png
+```
+
+回放只读取传入的图片，不连接游戏。每张图独立判断，上一步由 `--last` 指定，输出动作名及
+1920×1080 逻辑坐标。输出 `None` 表示当前帧不足以决定操作。检查多帧转场和多轮限制请用任务测试。
+回归样本放在 `tests/fixtures/flower_festival/`，只保留判定需要的局部，避开账号信息。
 
 ## 页面导航与加载
 

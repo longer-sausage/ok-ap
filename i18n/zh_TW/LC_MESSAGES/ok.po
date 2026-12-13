@@ -1722,3 +1722,119 @@ msgstr "偵測到黃光招式提示時自動按下彈反鍵。"
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方雲端遊戲"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "花会缘结之约"
+msgstr "花會緣結之約"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "从活动首页或修行中途开始。遇到无法识别的页面会停止，不进行商店兑换。"
+msgstr "從活動首頁或修行途中開始。遇到無法辨識的頁面時會停止，不在商店兌換物品。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行方向"
+msgstr "修行方向"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "法力"
+msgstr "法力"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "勇气"
+msgstr "勇氣"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "结缘"
+msgstr "結緣"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "洞察"
+msgstr "洞察"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先完成奇遇"
+msgstr "優先完成奇遇"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "游历时优先选择目标属性，其次选择情谊和其他奇遇。关闭后直接结束游历。"
+msgstr "遊歷時優先選擇目標屬性，其次選擇情誼和其他奇遇。關閉後直接結束遊歷。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取活动奖励"
+msgstr "領取活動獎勵"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "允许本机前台操作"
+msgstr "允許在本機前景操作"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "开启后会使用本机键鼠。关闭时仅在子会话或云游戏中操作，普通窗口只识别画面。"
+msgstr "開啟後會使用本機鍵盤和滑鼠。關閉時僅在子工作階段或雲端遊戲中操作，一般視窗只辨識畫面。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "当前仅识别画面。请使用子会话或允许本机前台操作。"
+msgstr "目前只辨識畫面。請使用子工作階段或允許在本機前景操作。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动点击失败，已停止。"
+msgstr "活動點擊失敗，已停止。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动页面未按预期变化，请检查当前画面。"
+msgstr "活動頁面未如預期變化，請檢查目前畫面。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动进度"
+msgstr "活動進度"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已到达考核，请查看当前画面。"
+msgstr "已到達考核，請查看目前畫面。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已完成本轮修行。"
+msgstr "已完成本輪修行。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已领取活动奖励。"
+msgstr "已領取活動獎勵。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "未发现可领取的活动奖励。"
+msgstr "沒有找到可領取的活動獎勵。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行轮数"
+msgstr "修行輪數"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "完成指定轮数后停止。每轮结束后请核对奖励进度。"
+msgstr "完成指定輪數後停止。每輪結束後請確認獎勵進度。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先解锁新结局"
+msgstr "優先解鎖新結局"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "上一轮结束后按未完成的结局选择修行方向。"
+msgstr "上一輪結束後，依照尚未達成的結局選擇修行方向。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "高分修行"
+msgstr "高分修行"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "选择六人开局，比较四项修行收益，优先游历情谊奇遇。开启后可重玩已有结局。"
+msgstr "選擇六人開局，比較四項修行的收益，遊歷時優先選擇情誼奇遇。開啟後可重玩已達成的結局。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已达成全部修行结局。"
+msgstr "已達成全部修行結局。"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "考核战斗"
+msgstr "考核戰鬥"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取奖励后停止"
+msgstr "領取獎勵後停止"

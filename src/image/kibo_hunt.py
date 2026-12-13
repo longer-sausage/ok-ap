@@ -35,7 +35,7 @@ def _has_star_rays(green):
     return rays >= 3
 
 
-def has_kibo_target_lock(frame):
+def has_kibo_target_lock(frame, *, exclude_timer=False):
     """The white lock-on star has a red glow even on a neutral Kibo with no health bar."""
     if frame is None:
         return False
@@ -45,6 +45,9 @@ def has_kibo_target_lock(frame):
     # Flying targets can reach the top edge. Exclude the flanking HUD icons there.
     white[:48, : 215 - 108] = 0
     white[:48, 605 - 108 :] = 0
+    if exclude_timer:
+        # 考核最后十秒的红色倒计时会让「余」字呈现白色星芒和红晕。
+        white[68:98, 420 - 108 : 540 - 108] = 0
     _, _, stats, centers = cv2.connectedComponentsWithStats(white)
     for (_, _, w, h, area), (cx, cy) in zip(stats[1:], centers[1:], strict=True):
         if not (3 <= w <= 10 and 3 <= h <= 10 and 7 <= area <= 42):

@@ -1722,3 +1722,119 @@ msgstr "Pulsa automáticamente la tecla de parry al detectar un destello amarill
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Juego en la nube oficial"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "花会缘结之约"
+msgstr "Lazos entre flores"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "从活动首页或修行中途开始。遇到无法识别的页面会停止，不进行商店兑换。"
+msgstr "Empieza en la pantalla principal del evento o retoma el entrenamiento. La tarea se detiene si no reconoce la pantalla y no realiza canjes en la tienda."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行方向"
+msgstr "Enfoque del entrenamiento"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "法力"
+msgstr "Maná"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "勇气"
+msgstr "Valentía"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "结缘"
+msgstr "Vínculos"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "洞察"
+msgstr "Perspicacia"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先完成奇遇"
+msgstr "Priorizar encuentros"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "游历时优先选择目标属性，其次选择情谊和其他奇遇。关闭后直接结束游历。"
+msgstr "Prioriza los encuentros del atributo elegido, después los de amistad y los demás. Desactiva esta opción para terminar el viaje de inmediato."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取活动奖励"
+msgstr "Recoger recompensas del evento"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "允许本机前台操作"
+msgstr "Permitir el control en primer plano en este equipo"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "开启后会使用本机键鼠。关闭时仅在子会话或云游戏中操作，普通窗口只识别画面。"
+msgstr "Si se activa, la tarea usa el teclado y el ratón de este equipo. Si se desactiva, solo controla sesiones secundarias o juegos en la nube. En las ventanas normales se limita a leer la pantalla."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "当前仅识别画面。请使用子会话或允许本机前台操作。"
+msgstr "Solo se está leyendo la pantalla. Usa una sesión secundaria o permite el control en primer plano en este equipo."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动点击失败，已停止。"
+msgstr "No se pudo hacer clic. Se ha detenido la automatización del evento."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动页面未按预期变化，请检查当前画面。"
+msgstr "La pantalla del evento no cambió como se esperaba. Comprueba la pantalla actual."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "活动进度"
+msgstr "Progreso del evento"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已到达考核，请查看当前画面。"
+msgstr "Has llegado al examen. Comprueba la pantalla actual."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已完成本轮修行。"
+msgstr "Se ha completado esta ronda de entrenamiento."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已领取活动奖励。"
+msgstr "Se han recogido las recompensas del evento."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "未发现可领取的活动奖励。"
+msgstr "No hay recompensas del evento para recoger."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "修行轮数"
+msgstr "Rondas de entrenamiento"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "完成指定轮数后停止。每轮结束后请核对奖励进度。"
+msgstr "La tarea se detiene tras completar el número de rondas indicado. Comprueba el progreso de las recompensas después de cada ronda."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "优先解锁新结局"
+msgstr "Priorizar finales nuevos"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "上一轮结束后按未完成的结局选择修行方向。"
+msgstr "Tras cada ronda, se elige el enfoque del entrenamiento según los finales que falten por desbloquear."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "高分修行"
+msgstr "Entrenar para obtener más puntos"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "选择六人开局，比较四项修行收益，优先游历情谊奇遇。开启后可重玩已有结局。"
+msgstr "Empieza con seis personajes, compara las mejoras de las cuatro opciones de entrenamiento y prioriza los encuentros de amistad durante el viaje. Activa esta opción para repetir finales ya desbloqueados."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "已达成全部修行结局。"
+msgstr "Has desbloqueado todos los finales del entrenamiento."
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "考核战斗"
+msgstr "Combate del examen"
+
+#: src/tasks/onetime/flower_festival_task.py
+msgid "领取奖励后停止"
+msgstr "Detener tras recoger las recompensas"
