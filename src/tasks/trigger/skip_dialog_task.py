@@ -1,3 +1,5 @@
+from time import monotonic
+
 from ok import Logger, TriggerTask
 
 from src.core.base_game_task import BaseGameTask
@@ -22,7 +24,16 @@ CONFIRM_BUTTON_BAND = (0.22, 0.518, 0.78, 0.65)
 # 「本次登录不再提示」复选框比按钮栏高一行，距面板底边更远；同样以面板为基准放宽。
 REMEMBER_CHECKBOX_BAND = (0.435, 0.482, 0.495, 0.545)
 CONFIRM_BUTTON_TEMPLATES = (FeatureList.confirm_button_2, FeatureList.confirm_button_3)
-CONFIRM_THRESHOLD = 0.8
+# 确认按钮模板是 23x20 的对勾图标，阈值过低会把游戏画面里形状相近的元素
+# 一起命中。实测（1920x1080 参考帧）：真按钮 0.89~0.91，59 张非弹窗截图
+# 最高仅 0.71，另有一批普通场景 ≤0.76；0.88 保持真按钮全过、场景全部挡掉。
+CONFIRM_THRESHOLD = 0.88
+
+# 限流保险：无论弹窗点不掉还是模板误报，短时间内连续多次确认点击都说明
+# 点击没有生效。掐断循环并通知，避免每 0.5 秒点一次点个不停。
+CONFIRM_RATE_WINDOW = 8.0
+CONFIRM_RATE_LIMIT = 5
+CONFIRM_COOLDOWN = 30.0
 
 TUTORIAL_CLOSE_BOX = (0.4120, 0.7741, 0.5854, 0.8231)
 TUTORIAL_CLOSE_BUTTON = ButtonThresholds.for_button(
@@ -45,6 +56,8 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         self.config_description["确认提示弹窗"] = (
             "识别到带「取消 / 确认」按钮的系统提示框时自动点击确认；弹窗上有「本次登录不再提示」时一并勾选。"
         )
+        self._confirm_click_times: list[float] = []
+        self._confirm_blocked_until = 0.0
 
     def _switch_on(self, key: str) -> bool:
         """读取布尔开关；config 尚未加载时回落到 default_config。"""
@@ -73,17 +86,35 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
 
         只认按钮外观，不读弹窗文字，因此孵化消耗、微粒溢出、邮件已领完等
         各种提示框都由同一段逻辑处理。
+        短时间内连续多次确认说明点击没生效（弹窗点不掉或模板误报），
+        此时暂停并通知，防止无限循环。
         """
         frame = self.frame
         if frame is None:
             return False
         confirm = self._confirm_popup_button(frame)
         if confirm is None:
+            # 弹窗消失了：本次窗口期内的点击历史不再累计到下一个弹窗头上。
+            self._confirm_click_times.clear()
+            self._confirm_blocked_until = 0.0
+            return False
+        now = monotonic()
+        if now < self._confirm_blocked_until:
+            return False
+        self._confirm_click_times = [t for t in self._confirm_click_times if now - t <= CONFIRM_RATE_WINDOW]
+        if len(self._confirm_click_times) >= CONFIRM_RATE_LIMIT:
+            self._confirm_blocked_until = now + CONFIRM_COOLDOWN
+            self._confirm_click_times.clear()
+            self.log_info(
+                "确认按钮短时间内连续点击多次仍未消失，已暂停自动确认 30 秒。",
+                notify=True,
+            )
             return False
         if checkbox := self._remember_checkbox(frame):
             self.click(checkbox, after_sleep=0.2)
         logger.info("检测到提示弹窗，点击确认")
         self.click(confirm)
+        self._confirm_click_times.append(now)
         return True
 
     def _find_tutorial_close(self, frame=None):
