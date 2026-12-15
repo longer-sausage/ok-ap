@@ -140,8 +140,10 @@ class WorkshopUiTest(unittest.TestCase):
         self.page.hide()
         self.page.show()
         self.wait(lambda: self.page.summary_dialog is not None)
-        self.assertIn("3", self.page.summary_dialog.text())
-        self.page.summary_dialog.accept()
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        self.assertIn("3", dialog.text())
+        dialog.accept()
         self.page.refresh_catalog()
         self.wait(lambda: self.page.cards.count() == 1)
         self.assertEqual(len(calls), 1)
@@ -149,11 +151,30 @@ class WorkshopUiTest(unittest.TestCase):
         publisher._submitted({"work_id": 13})
         publisher._submitted({"work_id": 14})
         self.wait(lambda: self.page.summary_dialog is not None and self.page.summary_messages)
-        self.page.summary_dialog.accept()
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        dialog.accept()
         self.assertIsNotNone(self.page.summary_dialog)
         self.assertEqual(len(calls), 3)
         self.page.set_user(None)
         self.assertIsNone(self.page.summary_dialog)
+
+    def test_account_switch_closes_previous_blocklist_manager(self):
+        manager = BlocklistDialog(self.page)
+        manager.open()
+        self.page.set_user({"id": 99, "login": "other"})
+        self.assertFalse(manager.isVisible())
+
+    def test_known_author_can_receive_summary_if_catalog_fails(self):
+        self.client.get.side_effect = None
+        self.client.get.return_value = {"eligible": True, "viewer_id": 1, "author_count": 0, "work_count": 0}
+        self.client.catalog.side_effect = RuntimeError("catalog unavailable")
+        self.page.hide()
+        self.page.show()
+        self.wait(lambda: self.page.summary_dialog is not None and "catalog unavailable" in self.page.notice.text())
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        self.assertIn("0", dialog.text())
 
     def test_private_counts_reject_wrong_viewer_and_ineligible_results(self):
         for viewer_id, eligible in ((2, True), (1, False)):
@@ -198,14 +219,20 @@ class WorkshopUiTest(unittest.TestCase):
         self.wait(lambda: not self.page.jobs.callbacks)
         self.client.post.assert_not_called()
 
+    def first_card_menu(self):
+        item = self.page.cards.itemAt(0)
+        assert item is not None
+        card = item.widget()
+        assert card is not None
+        return next(menu for control in card.findChildren(QPushButton) if (menu := control.menu()) is not None)
+
     def test_blocked_page_can_advance_and_unblock_author(self):
         def catalog(**params):
             work = self.work if params["page"] == 1 else {**self.work, "id": 14, "author_id": 2}
             return {"items": [work], "viewer": self.user, "total": 13}
 
         self.client.catalog.side_effect = catalog
-        card = self.page.cards.itemAt(0).widget()
-        menu = next(control.menu() for control in card.findChildren(QPushButton) if control.menu())
+        menu = self.first_card_menu()
         next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作者")).trigger()
         self.wait(lambda: self.page.cards.count() == 0 and self.page.next.isEnabled())
         self.page.next.click()
@@ -223,8 +250,7 @@ class WorkshopUiTest(unittest.TestCase):
 
     def test_block_work_preserves_installed_card(self):
         installer.install(*self.client.download.return_value)
-        card = self.page.cards.itemAt(0).widget()
-        menu = next(control.menu() for control in card.findChildren(QPushButton) if control.menu())
+        menu = self.first_card_menu()
         next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作品")).trigger()
         self.wait(
             lambda: (
@@ -521,9 +547,12 @@ class WorkshopUiTest(unittest.TestCase):
         self.page.manage_installed.click()
         self.wait(lambda: self.page.cards.count() == 1)
         self.page.resize(500, 700)
-        self.app.processEvents()
         viewport = self.page.viewport()
         assert viewport is not None
+        content = self.page.widget()
+        assert content is not None
+        # Qt queues the content resize after it wraps the header.
+        self.wait(lambda: content.width() <= viewport.width())
         item = self.page.cards.itemAt(0)
         assert item is not None
         card = item.widget()

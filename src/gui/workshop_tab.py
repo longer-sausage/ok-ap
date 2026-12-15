@@ -337,7 +337,7 @@ class WorkshopTab(CustomTab):
         if not self.client:
             return
         self.awaiting_open_summary = True
-        if self.managing_installed and self.user:
+        if self.user:
             self.author_summary()
         self._load()
         if self.last_sync is None or monotonic() - self.last_sync >= self.update_cache_seconds:
@@ -356,7 +356,8 @@ class WorkshopTab(CustomTab):
 
     def author_summary(self):
         self.awaiting_open_summary = False
-        if not self.user or not self.isVisible():
+        client = self.client
+        if client is None or not self.user or not self.isVisible():
             return
         epoch = self.summary_epoch
         actor = self.user["id"]
@@ -376,7 +377,7 @@ class WorkshopTab(CustomTab):
             )
             self._next_summary()
 
-        self.jobs.run(lambda: self.client.get("/me/blocklist-summary"), ready, lambda _: None)
+        self.jobs.run(lambda: client.get("/me/blocklist-summary"), ready, lambda _: None)
 
     def _next_summary(self):
         if self.summary_dialog is not None or not self.summary_messages:
@@ -439,12 +440,17 @@ class WorkshopTab(CustomTab):
         self.jobs.run(lambda: client.covers(urls), show, lambda _: None, cover=True)
 
     def set_user(self, user):
-        if self.user != user:
+        old_actor = self.user.get("id") if self.user else None
+        new_actor = user.get("id") if user else None
+        if old_actor != new_actor:
             self._dismiss_summary()
-            if user and user.get("id"):
+            for manager in self.findChildren(BlocklistDialog):
+                manager.close()
+            client = self.client
+            if client is not None and user and user.get("id"):
                 actor = user["id"]
                 self.jobs.run(
-                    lambda: store.pending_blocks(self.client.origin, actor), self._restore_pending, blocklist=True
+                    lambda: store.pending_blocks(client.origin, actor), self._restore_pending, blocklist=True
                 )
         self.user = user if user and user.get("login") else None
         self.login.setText(
@@ -714,6 +720,9 @@ class WorkshopTab(CustomTab):
         self._change_block(group, key, label)
 
     def _change_block(self, group, key, label, done=None, failed=None):
+        client = self.client
+        if client is None:
+            return
         actor = self.user["id"] if self.user else None
         kind = "work" if group == "works" else "author"
         identity = (actor, kind, int(key))
@@ -725,8 +734,8 @@ class WorkshopTab(CustomTab):
             self._show_sync_retry()
 
         def update():
-            should_sync = store.set_blocked(group, str(key), label, origin=self.client.origin, actor=actor)
-            return self._sync_block(identity, blocked) if should_sync else None
+            should_sync = store.set_blocked(group, str(key), label, origin=client.origin, actor=actor)
+            return self._sync_block(client, identity, blocked) if should_sync else None
 
         def changed(error):
             self._load()
@@ -738,11 +747,11 @@ class WorkshopTab(CustomTab):
 
         self.jobs.run(update, changed, failed, blocklist=True)
 
-    def _sync_block(self, identity, blocked):
+    def _sync_block(self, client, identity, blocked):
         actor, kind, key = identity
         try:
-            self.client.post("/me/blocklist", {"actor_id": actor, "kind": kind, "target_id": key, "blocked": blocked})
-            store.acknowledge_block(self.client.origin, identity, blocked)
+            client.post("/me/blocklist", {"actor_id": actor, "kind": kind, "target_id": key, "blocked": blocked})
+            store.acknowledge_block(client.origin, identity, blocked)
         except Exception as error:
             return str(error)
         return None
@@ -765,9 +774,12 @@ class WorkshopTab(CustomTab):
         self.retry_sync.setVisible(any(identity[0] == actor for identity in self.failed_blocks))
 
     def _retry_pending(self, identity, blocked):
-        pending = store.pending_blocks(self.client.origin, identity[0])
+        client = self.client
+        if client is None:
+            return None
+        pending = store.pending_blocks(client.origin, identity[0])
         if pending.get(identity) is blocked:
-            return self._sync_block(identity, blocked)
+            return self._sync_block(client, identity, blocked)
         return None
 
     def _retry_block_sync(self):
