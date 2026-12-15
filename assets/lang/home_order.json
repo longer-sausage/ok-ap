@@ -118,5 +118,25 @@
     "es_ES": {
       "pattern": "(?i)^(?:Inactiv[oa]|Libre)$"
     }
+  },
+  "refresh_count": {
+    "zh_CN": {
+      "pattern": "总刷新次数\\s*[：:]?\\s*(\\d+)"
+    },
+    "zh_TW": {
+      "pattern": "總刷新次數\\s*[：:]?\\s*(\\d+)"
+    },
+    "en_US": {
+      "pattern": "(?i)total\\s+refreshes\\s*[:：]?\\s*(\\d+)"
+    },
+    "ja_JP": {
+      "pattern": "(?i)(?:リフレッシュ|更新)(?:回数|総数)?\\s*[:：]?\\s*(\\d+)"
+    },
+    "ko_KR": {
+      "pattern": "(?i)(?:총\\s*)?새로고침\\s*(?:횟수)?\\s*[:：]?\\s*(\\d+)"
+    },
+    "es_ES": {
+      "pattern": "(?i)(?:total\\s+de\\s+)?(?:refrescos?|renovaciones?)\\s*[:：]?\\s*(\\d+)"
+    }
   }
 }
