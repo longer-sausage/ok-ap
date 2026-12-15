@@ -575,11 +575,16 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(host, "agent_script", host.agent_script))
         self.stack.enter_context(patch.object(host, "StartupAppsLogonGuard", host.StartupAppsLogonGuard))
         self.stack.enter_context(
+            patch.object(ChildSessionTab, "_start_agent_launcher", ChildSessionTab._start_agent_launcher)
+        )
+        self.stack.enter_context(patch.object(ChildSessionTab, "start_session", ChildSessionTab.start_session))
+        self.stack.enter_context(
             patch.object(ChildSessionTab, "_on_login_complete", ChildSessionTab._on_login_complete)
         )
         self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", ChildSessionTab._apply_status))
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
+        self.stack.enter_context(patch.object(AgentClient, "agent_info", AgentClient.agent_info))
         self.stack.enter_context(patch.object(AgentClient, "frame", AgentClient.frame))
         self.stack.enter_context(
             patch.object(ChildSessionCaptureMethod, "do_get_frame", ChildSessionCaptureMethod.do_get_frame)
@@ -704,6 +709,55 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.assertEqual(window.exe_full_path, r"D:\Game\AzurPromiliaJP.exe")
         self.assertEqual(dm.config["pc_full_path"], r"D:\Game\AzurPromiliaJP.exe")
 
+    def test_agent_file_must_belong_to_a_live_process_in_the_current_session(self):
+        info = {"session": 2, "pid": 42, "port": 51234}
+        self.stack.enter_context(patch.object(AgentClient, "agent_info", return_value=info))
+        self.stack.enter_context(patch.object(og, "device_manager", None))
+        child_session_patch.install_child_session_patch()
+        client = AgentClient("test")
+        with (
+            patch.object(win_api, "child_session_id", return_value=4),
+            patch.object(win_api, "process_session_id", return_value=None) as process_session,
+            patch.object(child_session_patch.psutil, "pid_exists", return_value=False) as pid_exists,
+            patch("ok.child_session.client.socket.create_connection") as connect,
+        ):
+            self.assertIsNone(client.try_call("ping"))
+            info["session"] = 4
+            self.assertIsNone(client.try_call("ping"))
+            connect.assert_not_called()
+            pid_exists.return_value = True  # Elevated process, session query denied.
+            self.assertEqual(client.agent_info(), info)
+            process_session.return_value = 2
+            self.assertIsNone(client.agent_info())
+            process_session.return_value = 4
+            self.assertEqual(client.agent_info(), info)
+
+    def test_restart_waits_for_logoff_and_stop_cancels_pending_start(self):
+        from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
+
+        start = self.stack.enter_context(patch.object(ChildSessionTab, "start_session"))
+        self.stack.enter_context(patch.object(og, "device_manager", None))
+        child_session_patch.install_child_session_patch()
+        tab = Mock(_disposed=False, _starting=False, _asking_password=False, _launch_generation=7)
+        tab.view.is_connected = False
+        tab._ap_signing_out = 2, time.monotonic() + 20
+        tab.start_session = lambda **kw: ChildSessionTab.start_session(tab, **kw)
+        with (
+            patch.object(win_api, "session_state", return_value="Disconnected") as state,
+            patch("PySide6.QtCore.QTimer.singleShot") as timer,
+        ):
+            tab.start_session(ask_password=True)
+            start.assert_not_called()
+            first = timer.call_args.args[-1]
+            tab._launch_generation += 1
+            tab._starting = False
+            tab.start_session()
+            first()
+            self.assertTrue(tab._starting)
+            state.return_value = None
+            timer.call_args.args[-1]()
+            start.assert_called_once_with(tab, ask_password=False)
+
     def test_child_session_tab_auto_launches_game_once_when_agent_ready(self):
         from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
 
@@ -717,6 +771,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
             tab._agent_ready = bool(info and info.get("elevated"))
 
         self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", fake_orig_apply_status))
+        active_session = self.stack.enter_context(patch.object(win_api, "child_session_id", return_value=6))
         child_session_patch.install_child_session_patch()
 
         client = _FakeChildClient()
@@ -745,6 +800,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
                 Any,
                 SimpleNamespace(
                     _disposed=False,
+                    _launch_generation=1,
                     _agent_ready=False,
                     view=SimpleNamespace(is_connected=True),
                     device_manager=dm,
@@ -752,7 +808,13 @@ class TestChildSessionHostPatch(unittest.TestCase):
                     windows_config={"exe": ["AzurPromiliaJP.exe"], "hwnd_class": "UnityWndClass"},
                 ),
             )
-            status = {"session": 6, "agent": {"elevated": True, "exists": False}}
+            status = {"session": 6, "agent": {"session": 6, "elevated": True, "exists": False}}
+            ChildSessionTab._apply_status(tab, {**status, "agent": {**status["agent"], "session": 5}})
+            self.assertFalse(tab._agent_ready)
+            active_session.return_value = 7
+            ChildSessionTab._apply_status(tab, status)
+            self.assertFalse(tab._agent_ready)
+            active_session.return_value = 6
             ChildSessionTab._apply_status(tab, status)
             self.assertTrue(launched.wait(timeout=3.0))
             launch_calls = [(cmd, kw) for cmd, kw in client.calls if cmd == "launch"]
@@ -766,6 +828,70 @@ class TestChildSessionHostPatch(unittest.TestCase):
             ChildSessionTab._apply_status(tab, status)
             time.sleep(0.05)
             self.assertEqual(len([c for c, _ in client.calls if c == "launch"]), 1)
+
+
+class TestChildSessionReconnect(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.api = stack.enter_context(patch.object(child_session_patch, "win_api"))
+        self.api.child_session_id.return_value = 4
+        self.api.session_state.return_value = "Active"
+        self.api.is_elevated.return_value = True
+        self.launch = stack.enter_context(
+            patch.object(child_session_patch.launcher, "launch_agent_in_session", return_value=(True, "scheduled"))
+        )
+        self.tab = Mock(_disposed=False, _logged_in=True, _launch_generation=1, project="test", settings={})
+        self.ping = self.tab.device_manager.child_session_client.return_value.try_call
+        self.ping.return_value = None
+        self.now = 0.0
+        clock = stack.enter_context(patch.object(child_session_patch, "time"))
+        clock.monotonic.side_effect = lambda: self.now
+        clock.sleep.side_effect = self.advance
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def test_repeated_events_start_once_per_generation(self):
+        with patch.object(child_session_patch.threading, "Thread") as thread:
+            child_session_patch._start_agent_launcher(self.tab)
+            child_session_patch._start_agent_launcher(self.tab)
+            self.tab._launch_generation += 1
+            child_session_patch._start_agent_launcher(self.tab)
+            self.assertEqual(thread.call_count, 2)
+
+    def test_session_changes_while_waiting_for_ping(self):
+        # OnConnected saw session 3. By the time the old socket times out, Windows has logged in to 4.
+        def ping(_cmd):
+            if self.api.child_session_id.return_value == 3:
+                self.api.child_session_id.return_value = 4
+                return None
+            return {"session": 4 if self.launch.called else 2}
+
+        self.api.child_session_id.return_value = 3
+        self.ping.side_effect = ping
+        child_session_patch._launch_agent_worker(self.tab, 1, True)
+        self.launch.assert_called_once_with(4, "test", elevate=True)
+        self.tab.agent_launch_failed.emit.assert_not_called()
+
+    def test_stop_during_ping_prevents_launch(self):
+        self.ping.side_effect = lambda _cmd: setattr(self.tab, "_launch_generation", 2)
+        child_session_patch._launch_agent_worker(self.tab, 1, True)
+        self.launch.assert_not_called()
+        self.tab.agent_launch_failed.emit.assert_not_called()
+
+    def test_scheduled_launch_waits_for_ping_and_retries_once(self):
+        self.ping.side_effect = lambda _cmd: {"session": 4} if self.launch.call_count == 2 else None
+        child_session_patch._launch_agent_worker(self.tab, 1, True)
+        self.assertEqual(self.launch.call_count, 2)
+        self.assertGreaterEqual(self.now, 12)
+        self.tab.agent_launch_failed.emit.assert_not_called()
+
+    def test_timeout_does_not_repeat_uac(self):
+        self.api.is_elevated.return_value = False
+        child_session_patch._launch_agent_worker(self.tab, 1, True)
+        self.launch.assert_called_once()
+        self.tab.agent_launch_failed.emit.assert_called_once()
 
 
 class TestChildSessionCoreAndTasks(unittest.TestCase):

@@ -3,6 +3,7 @@
 Wires OK-AzurPromilia's enhanced child-session interaction and agent wrapper
 into ok-script without modifying the locked framework package:
 - Redirects ``ok.child_session.host.agent_script`` to ``src/interaction/child_session_agent.py``
+- Waits for the current Windows session's agent across rapid Stop/Start cycles
 - Replaces ``DeviceManager``'s ``ChildSessionInteraction`` with ``GameChildSessionInteraction``
   (including migrating an already-initialized ``og.device_manager``)
 - Propagates child-session WGC QPC timestamps onto ``ChildSessionCaptureMethod.frame_timestamp``
@@ -12,15 +13,19 @@ into ok-script without modifying the locked framework package:
 
 from __future__ import annotations
 
+import ctypes
 import os
 import threading
+import time
 from collections.abc import Callable
 from functools import wraps
 from threading import local
 from typing import Protocol, cast
 
 import numpy as np
+import psutil
 from ok import Logger, og
+from ok.child_session import launcher, win_api
 
 from src.interaction import child_session_agent
 from src.interaction.child_session import (
@@ -46,6 +51,8 @@ class _PatchableHost(Protocol):
 
 
 class _PatchableChildSessionTab(Protocol):
+    _start_agent_launcher: Callable[..., object]
+    start_session: Callable[..., object]
     _on_login_complete: Callable[..., object]
     _apply_status: Callable[..., object]
     _on_disconnected: Callable[..., object]
@@ -53,6 +60,7 @@ class _PatchableChildSessionTab(Protocol):
 
 
 class _PatchableClient(Protocol):
+    agent_info: Callable[..., object]
     frame: Callable[..., object]
 
 
@@ -73,6 +81,68 @@ class _PatchableDeviceManagerModule(Protocol):
 class _PatchableDeviceManager(Protocol):
     stop_hwnd: Callable[..., object]
     _report_child_session_window: Callable[..., object]
+
+
+def _start_agent_launcher(tab) -> None:
+    # Both OnConnected and OnLoginComplete call this on the GUI thread.
+    # A worker still waiting on the previous desktop must not block a new one.
+    generation = tab._launch_generation
+    if tab._disposed or getattr(tab, "_ap_launch_generation", None) == generation:
+        return
+    tab._ap_launch_generation = generation
+    threading.Thread(
+        target=_launch_agent_worker,
+        args=(tab, generation, bool(tab.settings.get("elevate", True))),
+        daemon=True,
+        name="ChildSessionAgentLaunch",
+    ).start()
+
+
+def _launch_agent_worker(tab, generation: int, elevate: bool) -> None:
+    def current() -> bool:
+        return not tab._disposed and generation == tab._launch_generation
+
+    started = time.monotonic()
+    attempts: dict[int, tuple[int, float]] = {}
+    error = ctypes.FormatError(1460).strip()  # ERROR_TIMEOUT in the system language
+    try:
+        client = tab.device_manager.child_session_client()
+        while current() and time.monotonic() - started < 30:
+            time.sleep(0.4)
+            if not current():
+                return
+            # Reconnects can skip OnLoginComplete. Give Windows time to retire
+            # the previous ID before falling back to the active WTS session.
+            if not tab._logged_in and time.monotonic() - started < 3:
+                continue
+            session = win_api.child_session_id()
+            if session is None or win_api.session_state(session) != "Active":
+                continue
+            reply = client.try_call("ping")
+            if not current() or win_api.child_session_id() != session:
+                continue
+            if reply and reply.get("session") == session:
+                logger.info(f"child session {session} agent ready")
+                return
+            count, retry_at = attempts.get(session, (0, 0.0))
+            if time.monotonic() < retry_at or count >= 2 or (count and not win_api.is_elevated()):
+                continue
+            ok, detail = launcher.launch_agent_in_session(session, tab.project, elevate=elevate)
+            if not current() or win_api.child_session_id() != session:
+                continue
+            if not ok:
+                error = detail
+                break
+            # Task scheduling can succeed even if the agent never starts.
+            # Allow one retry after the helper's 12s timeout, never repeat UAC.
+            attempts[session] = count + 1, time.monotonic() + 12
+            logger.info(f"child session agent launch: {detail}")
+    except Exception as exc:
+        error = str(exc)
+    if current():
+        logger.warning(f"child session agent launch failed: {error}")
+        tab._ap_launch_error = generation, error
+        tab.agent_launch_failed.emit(error)
 
 
 def install_child_session_patch() -> None:
@@ -98,6 +168,9 @@ def install_child_session_patch() -> None:
     except Exception:
         ChildSessionTab = None
     if ChildSessionTab is not None:
+        from PySide6.QtCore import QTimer
+
+        original_start_session = ChildSessionTab.start_session
         original_on_login_complete = ChildSessionTab._on_login_complete
         original_apply_status = ChildSessionTab._apply_status
         original_on_disconnected = ChildSessionTab._on_disconnected
@@ -125,10 +198,17 @@ def install_child_session_patch() -> None:
             args = child_session_launch_arguments(getattr(tab, "app_config", None), include_dx11=True)
             window_spec = host.window_spec(getattr(tab, "windows_config", None) or {})
             client = tab.device_manager.child_session_client()
+            generation = tab._launch_generation
 
             def _worker() -> None:
                 try:
                     client.try_call("configure", window=window_spec)
+                    if (
+                        tab._disposed
+                        or generation != tab._launch_generation
+                        or win_api.child_session_id() != session_id
+                    ):
+                        return
                     logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
                     client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
                 except Exception as exc:
@@ -150,9 +230,20 @@ def install_child_session_patch() -> None:
 
         @wraps(original_apply_status)
         def apply_status_with_auto_launch(self, status):
-            result = original_apply_status(self, status)
             info = status.get("agent") if isinstance(status, dict) else None
             session = status.get("session") if isinstance(status, dict) else None
+            # A queued window_info reply may predate the current desktop.
+            if info and (session is None or info.get("session") != session or win_api.child_session_id() != session):
+                status = {**status, "agent": None}
+                info = None
+            result = original_apply_status(self, status)
+            failure = getattr(self, "_ap_launch_error", None)
+            if info:
+                self._ap_launch_error = None
+            elif failure and failure[0] == self._launch_generation and self.view.is_connected:
+                self.state_pill.setText(og.app.tr("失败") if og.app is not None else "失败")
+                self.state_pill.set_tone("danger")
+                self.info_label.setText(failure[1])
             if (
                 not getattr(self, "_disposed", False)
                 and getattr(self.view, "is_connected", False)
@@ -176,16 +267,70 @@ def install_child_session_patch() -> None:
 
         @wraps(original_stop_session)
         def stop_session_reset_auto_launch(self):
+            session = win_api.child_session_id()
+            generation = self._launch_generation
             result = original_stop_session(self)
+            if session is not None and generation != self._launch_generation:
+                self._ap_signing_out = session, time.monotonic() + 20
             if not getattr(self.view, "is_connected", False):
                 self._auto_launched_session = None
             return result
 
+        @wraps(original_start_session)
+        def start_after_logoff(self, ask_password=False):
+            if self._disposed or self.view.is_connected or self._starting or self._asking_password:
+                return
+            pending = getattr(self, "_ap_signing_out", None)
+            if pending and win_api.session_state(pending[0]) is not None:
+                # WTSLogoffSession(wait=False) returns before the desktop is gone.
+                if time.monotonic() >= pending[1]:
+                    self._ap_signing_out = None
+                    self.agent_launch_failed.emit(ctypes.FormatError(1460).strip())
+                    return
+                generation = self._launch_generation
+                self._starting = True
+
+                def resume():
+                    if not self._disposed and generation == self._launch_generation:
+                        self._starting = False
+                        self.start_session(ask_password=ask_password)
+
+                QTimer.singleShot(400, self, resume)
+                return
+            self._ap_signing_out = None
+            return original_start_session(self, ask_password=ask_password)
+
         tab_target = cast(_PatchableChildSessionTab, ChildSessionTab)
+        tab_target._start_agent_launcher = _start_agent_launcher
+        tab_target.start_session = start_after_logoff
         tab_target._on_login_complete = on_login_complete_with_guard
         tab_target._apply_status = apply_status_with_auto_launch
         tab_target._on_disconnected = on_disconnected_reset_auto_launch
         tab_target.stop_session = stop_session_reset_auto_launch
+
+    # Windows may terminate the agent before it removes its endpoint file.
+    original_agent_info = AgentClient.agent_info
+
+    @wraps(original_agent_info)
+    def current_agent_info(self):
+        info = original_agent_info(self)
+        if not info or not isinstance(info.get("pid"), int) or info["pid"] <= 0:
+            return None
+        session = info.get("session")
+        if session is None or win_api.child_session_id() != session:
+            return None
+        if self._agent == (info["pid"], info.get("port")):
+            return info
+        # A non-admin host may be denied ProcessIdToSessionId for an elevated
+        # agent. Reject dead PIDs; ping and window_info verify the session too.
+        process_session = win_api.process_session_id(info["pid"])
+        if process_session is None:
+            return info if psutil.pid_exists(info["pid"]) else None
+        if process_session != session:
+            return None
+        return info
+
+    cast(_PatchableClient, AgentClient).agent_info = current_agent_info
 
     # 2. Preserve child-session WGC QPC timestamps across TCP frame fetches.
     original_client_frame = AgentClient.frame
