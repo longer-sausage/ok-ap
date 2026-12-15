@@ -449,9 +449,7 @@ class WorkshopTab(CustomTab):
             client = self.client
             if client is not None and user and user.get("id"):
                 actor = user["id"]
-                self.jobs.run(
-                    lambda: store.pending_blocks(client.origin, actor), self._restore_pending, blocklist=True
-                )
+                self.jobs.run(lambda: store.pending_blocks(client.origin, actor), self._restore_pending, blocklist=True)
         self.user = user if user and user.get("login") else None
         self.login.setText(
             self.tr("退出登录") + "  @" + self.user["login"] if self.user else self.tr("使用 GitHub 登录")
