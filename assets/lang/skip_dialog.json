@@ -6,5 +6,37 @@
         "ja_JP": {"pattern": "(?:ストーリー|シナリオ|ムービー).{0,12}スキップ"},
         "ko_KR": {"pattern": "(?:스토리|장면).{0,12}(?:건너뛰|스킵)"},
         "es_ES": {"pattern": "(?i)(?:omitir|saltar).{0,24}(?:historia|escena)"}
+    },
+    "travel_message": {
+        "zh_CN": {"pattern": "传送至附近"},
+        "zh_TW": {"pattern": "傳送至附近"},
+        "en_US": {"pattern": "(?i)teleport.{0,24}nearby"},
+        "ja_JP": {"pattern": "(?:近く|付近).{0,8}(?:転送|移動)"},
+        "ko_KR": {"pattern": "(?:근처|주변).{0,8}(?:이동|순간이동)"},
+        "es_ES": {"pattern": "(?i)teletransport.{0,24}(?:cerca|alrededor)"}
+    },
+    "travel_confirm": {
+        "zh_CN": {"pattern": "确认"},
+        "zh_TW": {"pattern": "確認"},
+        "en_US": {"pattern": "(?i)confirm"},
+        "ja_JP": {"pattern": "確認"},
+        "ko_KR": {"pattern": "확인"},
+        "es_ES": {"pattern": "(?i)confirmar"}
+    },
+    "travel_go": {
+        "zh_CN": {"pattern": "前往"},
+        "zh_TW": {"pattern": "前往"},
+        "en_US": {"pattern": "(?i)go"},
+        "ja_JP": {"pattern": "移動|行く|向かう"},
+        "ko_KR": {"pattern": "이동|가기"},
+        "es_ES": {"pattern": "(?i)ir"}
+    },
+    "cancel_track": {
+        "zh_CN": {"pattern": "取消追踪"},
+        "zh_TW": {"pattern": "取消追蹤"},
+        "en_US": {"pattern": "(?i)(?:untrack|stop tracking)"},
+        "ja_JP": {"pattern": "追跡解除|追跡をやめる"},
+        "ko_KR": {"pattern": "추적 해제"},
+        "es_ES": {"pattern": "(?i)(?:dejar de seguir|cancelar seguimiento)"}
     }
 }

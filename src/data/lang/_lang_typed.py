@@ -398,6 +398,18 @@ class SkipDialogModule(_LangModuleBaseT):
     skip_story_prompt: re.Pattern[str]
     """跳过.{0,6}剧情"""
 
+    travel_message: re.Pattern[str]
+    """传送至附近"""
+
+    travel_confirm: re.Pattern[str]
+    """确认"""
+
+    travel_go: re.Pattern[str]
+    """前往"""
+
+    cancel_track: re.Pattern[str]
+    """取消追踪"""
+
 
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
