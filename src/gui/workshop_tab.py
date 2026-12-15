@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QMessageBox,
     QVBoxLayout,
 )
 from shiboken6 import isValid
@@ -67,13 +68,17 @@ def _has_update(row, updates, origin):
 class BlocklistDialog(WorkshopDialog):
     def __init__(self, page):
         super().__init__(page, page.tr("黑名单"))
+        self.body.addWidget(plain(self.tr("登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"), "secondary"))
         self.entries = QListWidget()
         self.body.addWidget(self.entries)
         self.remove = button(self.tr("解除屏蔽"), self._remove)
         self.body.addWidget(self.remove)
         self.remove.setEnabled(False)
         self.entries.currentRowChanged.connect(lambda row: self.remove.setEnabled(row >= 0))
-        self.jobs.run(lambda: store.get_blocklist(origin=self.client.origin), self._populate, self.error)
+        actor = page.user["id"] if page.user else None
+        self.jobs.run(
+            lambda: store.get_blocklist(origin=self.client.origin, managing_actor=actor), self._populate, self.error
+        )
 
     def _populate(self, rules):
         for group, entries in rules.items():
@@ -92,20 +97,21 @@ class BlocklistDialog(WorkshopDialog):
         self.entries.setEnabled(False)
         self.remove.setEnabled(False)
 
-        def done(_):
+        def done():
             self.entries.takeItem(self.entries.row(entry))
             self.entries.setEnabled(True)
             self.remove.setEnabled(self.entries.currentRow() >= 0)
             if self.entries.count() == 0:
                 self.status.setText(self.tr("黑名单为空"))
-            self.page._load()
 
         def failed(error):
             self.entries.setEnabled(True)
             self.remove.setEnabled(True)
             self.error(error)
 
-        self.jobs.run(lambda: store.set_blocked(group, key, None, origin=self.client.origin), done, failed)
+        self.page._change_block(
+            group, key, None, lambda: isValid(self) and done(), lambda error: isValid(self) and failed(error)
+        )
 
 
 class InstalledDialog(WorkshopDialog):
@@ -200,6 +206,12 @@ class WorkshopTab(CustomTab):
         self.last_sync = None
         self.managing_installed = False
         self.pending_covers = []
+        self.summary_epoch = 0
+        self.awaiting_open_summary = False
+        self.summary_dialog = None
+        self.summary_messages = []
+        self.failed_blocks = {}
+        self.latest_block_change = {}
         self.generation = 0
         self.page_number = 1
         self.jobs = Jobs(self, self.error)
@@ -282,6 +294,9 @@ class WorkshopTab(CustomTab):
         search.addWidget(button(self.tr("搜索"), self._reset, icon="search"))
         self.addLayout(search)
         self.add_widget(self.notice)
+        self.retry_sync = button(self.tr("重试同步"), self._retry_block_sync)
+        self.retry_sync.hide()
+        self.add_widget(self.retry_sync)
         self.sync_status = plain("", "secondary")
         self.sync_status.hide()
         self.add_widget(self.sync_status)
@@ -321,9 +336,63 @@ class WorkshopTab(CustomTab):
         super().showEvent(event)
         if not self.client:
             return
+        self.awaiting_open_summary = True
+        if self.managing_installed and self.user:
+            self.author_summary()
         self._load()
         if self.last_sync is None or monotonic() - self.last_sync >= self.update_cache_seconds:
             self._check_updates()
+
+    def hideEvent(self, event):
+        self._dismiss_summary()
+        super().hideEvent(event)
+
+    def _dismiss_summary(self):
+        self.summary_epoch += 1
+        self.summary_messages.clear()
+        if self.summary_dialog is not None:
+            self.summary_dialog.close()
+            self.summary_dialog = None
+
+    def author_summary(self):
+        self.awaiting_open_summary = False
+        if not self.user or not self.isVisible():
+            return
+        epoch = self.summary_epoch
+        actor = self.user["id"]
+
+        def ready(result):
+            if epoch != self.summary_epoch or not self.isVisible() or not isinstance(result, dict):
+                return
+            if result.get("viewer_id") != actor or result.get("eligible") is not True:
+                return
+            authors, works = result.get("author_count"), result.get("work_count")
+            if any(type(value) is not int or value < 0 for value in (authors, works)):
+                return
+            self.summary_messages.append(
+                self.tr("有 {authors} 个登录账号屏蔽了你，有 {works} 个登录账号屏蔽了你的路线作品。").format(
+                    authors=authors, works=works
+                )
+            )
+            self._next_summary()
+
+        self.jobs.run(lambda: self.client.get("/me/blocklist-summary"), ready, lambda _: None)
+
+    def _next_summary(self):
+        if self.summary_dialog is not None or not self.summary_messages:
+            return
+        dialog = QMessageBox(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(self.tr("黑名单统计"))
+        dialog.setText(self.summary_messages.pop(0))
+        self.summary_dialog = dialog
+
+        def finished(_):
+            self.summary_dialog = None
+            self._next_summary()
+
+        dialog.finished.connect(finished)
+        dialog.open()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -370,11 +439,19 @@ class WorkshopTab(CustomTab):
         self.jobs.run(lambda: client.covers(urls), show, lambda _: None, cover=True)
 
     def set_user(self, user):
+        if self.user != user:
+            self._dismiss_summary()
+            if user and user.get("id"):
+                actor = user["id"]
+                self.jobs.run(
+                    lambda: store.pending_blocks(self.client.origin, actor), self._restore_pending, blocklist=True
+                )
         self.user = user if user and user.get("login") else None
         self.login.setText(
             self.tr("退出登录") + "  @" + self.user["login"] if self.user else self.tr("使用 GitHub 登录")
         )
         self._layout_header()
+        self._show_sync_retry()
 
     def _login(self):
         if not self.user:
@@ -546,6 +623,8 @@ class WorkshopTab(CustomTab):
                 return
             if not local:
                 self.set_user(result["viewer"])
+                if self.awaiting_open_summary and self.user:
+                    self.author_summary()
             total = result["total"]
             if not result["items"] and self.page_number > 1:
                 self._reset()
@@ -620,6 +699,7 @@ class WorkshopTab(CustomTab):
                 )
             )
             block = Button(self.tr("屏蔽"), variant="secondary")
+            block.setToolTip(self.tr("登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"))
             menu = QMenu(block)
             menu.addAction(self.tr("屏蔽作品"), lambda: self._block("works", item["id"], item["name"]))
             if item.get("author_id") is not None:
@@ -631,11 +711,76 @@ class WorkshopTab(CustomTab):
         self.cards.addWidget(card)
 
     def _block(self, group, key, label):
-        self.jobs.run(
-            lambda: store.set_blocked(group, str(key), label, origin=self.client.origin),
-            lambda _: self._load(),
-            self.error,
-        )
+        self._change_block(group, key, label)
+
+    def _change_block(self, group, key, label, done=None, failed=None):
+        actor = self.user["id"] if self.user else None
+        kind = "work" if group == "works" else "author"
+        identity = (actor, kind, int(key))
+        blocked = label is not None
+        ticket = object()
+        if actor is not None:
+            self.latest_block_change[identity] = ticket
+            self.failed_blocks.pop(identity, None)
+            self._show_sync_retry()
+
+        def update():
+            should_sync = store.set_blocked(group, str(key), label, origin=self.client.origin, actor=actor)
+            return self._sync_block(identity, blocked) if should_sync else None
+
+        def changed(error):
+            self._load()
+            if actor is not None and self.latest_block_change.get(identity) is ticket:
+                self.latest_block_change.pop(identity)
+                self._sync_result(identity, blocked, error)
+            if done:
+                done()
+
+        self.jobs.run(update, changed, failed, blocklist=True)
+
+    def _sync_block(self, identity, blocked):
+        actor, kind, key = identity
+        try:
+            self.client.post("/me/blocklist", {"actor_id": actor, "kind": kind, "target_id": key, "blocked": blocked})
+            store.acknowledge_block(self.client.origin, identity, blocked)
+        except Exception as error:
+            return str(error)
+        return None
+
+    def _restore_pending(self, pending):
+        self.failed_blocks.update(pending)
+        self._show_sync_retry()
+
+    def _sync_result(self, identity, blocked, error):
+        if error is None:
+            self.failed_blocks.pop(identity, None)
+        else:
+            self.failed_blocks[identity] = blocked
+            if self.user and self.user["id"] == identity[0]:
+                self.message(self.tr("本机黑名单已更新，工坊统计同步失败。{error}").format(error=error))
+        self._show_sync_retry()
+
+    def _show_sync_retry(self):
+        actor = self.user["id"] if self.user else None
+        self.retry_sync.setVisible(any(identity[0] == actor for identity in self.failed_blocks))
+
+    def _retry_pending(self, identity, blocked):
+        pending = store.pending_blocks(self.client.origin, identity[0])
+        if pending.get(identity) is blocked:
+            return self._sync_block(identity, blocked)
+        return None
+
+    def _retry_block_sync(self):
+        for identity, blocked in list(self.failed_blocks.items()):
+            if self.user and self.user["id"] == identity[0]:
+                del self.failed_blocks[identity]
+                self.jobs.run(
+                    lambda key=identity, value=blocked: self._retry_pending(key, value),
+                    lambda error, key=identity, value=blocked: self._sync_result(key, value, error),
+                    blocklist=True,
+                )
+        self.message("")
+        self._show_sync_retry()
 
     def confirm_change(self, parent, title, row, *, remove=False):
         message = f"{row['name']}   {row['version']}\n"

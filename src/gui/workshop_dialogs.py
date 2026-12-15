@@ -29,6 +29,7 @@ from src.core.user_data import COMBAT_DIR, PATROL_DIR, ROUTE_DIR
 from src.workshop import package
 
 _WORKERS = ThreadPoolExecutor(max_workers=5, thread_name_prefix="workshop")
+_BLOCKLIST = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workshop-blocklist")
 _COVERS = ThreadPoolExecutor(max_workers=3, thread_name_prefix="workshop-cover")
 
 
@@ -48,7 +49,7 @@ class Jobs(QObject):
         self.sequence = 0
         self.done.connect(self._finish, Qt.ConnectionType.QueuedConnection)
 
-    def run(self, operation, success, failure=None, *, cover=False):
+    def run(self, operation, success, failure=None, *, cover=False, blocklist=False):
         self.sequence += 1
         key = self.sequence
         self.callbacks[key] = (success, failure or self.on_error)
@@ -69,7 +70,7 @@ class Jobs(QObject):
                 with suppress(RuntimeError):
                     self.done.emit(key, value, error)
 
-        pool = _COVERS if cover else _WORKERS
+        pool = _BLOCKLIST if blocklist else _COVERS if cover else _WORKERS
         pool.submit(operation).add_done_callback(deliver)
 
     @Slot(int, object, str)
@@ -566,5 +567,6 @@ class PublishDialog(WorkshopDialog):
         code = f"AP-{version['work_id']}"
         QApplication.clipboard().setText(code)
         self.page.show_scope("mine")
+        self.page.author_summary()
         self.page.message(self.tr("已提交审核，分享码 {code} 已复制。").format(code=code))
         self.accept()

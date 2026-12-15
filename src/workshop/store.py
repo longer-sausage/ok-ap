@@ -109,27 +109,67 @@ def locked_state():
             lock.unlock()
 
 
-def get_blocklist(*, origin: str) -> dict[str, dict[str, str]]:
+def _actor_rules(state, origin, actor):
+    return state.get("blocklist_accounts", {}).get(origin, {}).get(str(actor), {})
+
+
+def get_blocklist(*, origin: str, managing_actor: int | None = None) -> dict[str, dict[str, str]]:
     with locked_state() as state:
-        rules = state.get("blocklists", {}).get(origin, {})
-        return {group: rules.get(group, {}) for group in ("works", "authors")}
+        local = state.get("blocklists", {}).get(origin, {})
+        rules = {group: dict(local.get(group, {})) for group in ("works", "authors")}
+        for group, entries in _actor_rules(state, origin, managing_actor).items():
+            rules[group].update({key: row["label"] for key, row in entries.items() if row["blocked"]})
+        return rules
 
 
-def set_blocked(group: str, key: str | int, label: str | None, *, origin: str) -> None:
+def pending_blocks(origin: str, actor: int):
+    with locked_state() as state:
+        return {
+            (actor, "work" if group == "works" else "author", int(key)): row["blocked"]
+            for group, entries in _actor_rules(state, origin, actor).items()
+            for key, row in entries.items()
+            if row["pending"]
+        }
+
+
+def set_blocked(group: str, key: str | int, label: str | None, *, origin: str, actor: int | None = None) -> bool:
     if group not in ("works", "authors"):
         raise ValueError(group)
     with locked_state() as state:
         rules = state.setdefault("blocklists", {}).setdefault(origin, {}).setdefault(group, {})
-        identity = str(key)
+        key = str(key)
         if label is None:
-            if identity not in rules:
-                return
-            del rules[identity]
+            rules.pop(key, None)
         else:
-            if rules.get(identity) == label:
-                return
-            rules[identity] = label
+            rules[key] = label
+        sync = False
+        if actor is not None:
+            accounts = state.setdefault("blocklist_accounts", {}).setdefault(origin, {})
+            entries = accounts.setdefault(str(actor), {}).setdefault(group, {})
+            if label is not None or key in entries:
+                sync = True
+                entries[key] = {
+                    "label": label or entries.get(key, {}).get("label", key),
+                    "blocked": label is not None,
+                    "pending": True,
+                }
         save(state)
+        return sync
+
+
+def acknowledge_block(origin: str, identity, blocked: bool):
+    actor, kind, key = identity
+    group = "works" if kind == "work" else "authors"
+    with locked_state() as state:
+        entries = _actor_rules(state, origin, actor).get(group, {})
+        key = str(key)
+        record = entries.get(key)
+        if record and record["blocked"] == blocked and record["pending"]:
+            if blocked:
+                record["pending"] = False
+            else:
+                del entries[key]
+            save(state)
 
 
 def ensure_idle(key: str) -> None:

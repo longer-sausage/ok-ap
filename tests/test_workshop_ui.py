@@ -127,6 +127,77 @@ class WorkshopUiTest(unittest.TestCase):
     def dialog(self, cls):
         return next((child for child in self.page.findChildren(cls) if child.isVisible()), None)
 
+    def test_open_and_submit_show_author_counts_once_per_event(self):
+        calls = []
+
+        def get(path, **params):
+            if path == "/me/blocklist-summary":
+                calls.append(path)
+                return {"eligible": True, "viewer_id": 1, "author_count": 2, "work_count": 3}
+            return self.get(path, **params)
+
+        self.client.get.side_effect = get
+        self.page.hide()
+        self.page.show()
+        self.wait(lambda: self.page.summary_dialog is not None)
+        self.assertIn("3", self.page.summary_dialog.text())
+        self.page.summary_dialog.accept()
+        self.page.refresh_catalog()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(len(calls), 1)
+        publisher = PublishDialog(self.page)
+        publisher._submitted({"work_id": 13})
+        publisher._submitted({"work_id": 14})
+        self.wait(lambda: self.page.summary_dialog is not None and self.page.summary_messages)
+        self.page.summary_dialog.accept()
+        self.assertIsNotNone(self.page.summary_dialog)
+        self.assertEqual(len(calls), 3)
+        self.page.set_user(None)
+        self.assertIsNone(self.page.summary_dialog)
+
+    def test_private_counts_reject_wrong_viewer_and_ineligible_results(self):
+        for viewer_id, eligible in ((2, True), (1, False)):
+            self.client.get.side_effect = None
+            self.client.get.return_value = {
+                "eligible": eligible,
+                "viewer_id": viewer_id,
+                "author_count": 0,
+                "work_count": 1,
+            }
+            self.page.author_summary()
+            self.wait(lambda: not self.page.jobs.callbacks)
+            self.assertIsNone(self.page.summary_dialog)
+
+    def test_block_sync_only_on_authenticated_actions(self):
+        self.page._block("works", 13, "work")
+        self.wait(lambda: self.page.cards.count() == 0 and not self.page.jobs.callbacks)
+        self.client.post.assert_called_once_with(
+            "/me/blocklist", {"actor_id": 1, "kind": "work", "target_id": 13, "blocked": True}
+        )
+        self.client.post.side_effect = RuntimeError("offline")
+        self.page._change_block("works", 13, None)
+        self.wait(lambda: self.page.cards.count() == 1 and "offline" in self.page.notice.text())
+        self.client.post.assert_called_with(
+            "/me/blocklist", {"actor_id": 1, "kind": "work", "target_id": 13, "blocked": False}
+        )
+        self.assertTrue(self.page.retry_sync.isVisible())
+        self.page.set_user(None)
+        self.page.failed_blocks.clear()
+        self.page.set_user({"id": 99, "login": "other"})
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertFalse(self.page.retry_sync.isVisible())
+        self.page.set_user(self.user)
+        self.wait(lambda: self.page.retry_sync.isVisible())
+        self.client.post.side_effect = None
+        self.page.retry_sync.click()
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertFalse(self.page.failed_blocks)
+        self.page.set_user(None)
+        self.client.post.reset_mock()
+        self.page._change_block("authors", 2, "other")
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.client.post.assert_not_called()
+
     def test_blocked_page_can_advance_and_unblock_author(self):
         def catalog(**params):
             work = self.work if params["page"] == 1 else {**self.work, "id": 14, "author_id": 2}

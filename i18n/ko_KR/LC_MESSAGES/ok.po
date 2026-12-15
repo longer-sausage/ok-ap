@@ -1803,3 +1803,23 @@ msgstr "작품 차단"
 #: src/gui/workshop_tab.py
 msgid "屏蔽作者"
 msgstr "작성자 차단"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单统计"
+msgstr "차단 통계"
+
+#: src/gui/workshop_tab.py
+msgid "有 {authors} 个登录账号屏蔽了你，有 {works} 个登录账号屏蔽了你的路线作品。"
+msgstr "로그인 상태에서 나를 차단한 계정은 {authors}개이며, 내 경로를 하나 이상 차단한 계정은 {works}개입니다."
+
+#: src/gui/workshop_tab.py
+msgid "本机黑名单已更新，工坊统计同步失败。{error}"
+msgstr "이 기기의 차단 목록을 업데이트했습니다. 창작마당 통계를 동기화하지 못했습니다. {error}"
+
+#: src/gui/workshop_tab.py
+msgid "重试同步"
+msgstr "동기화 다시 시도"
+
+#: src/gui/workshop_tab.py
+msgid "登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"
+msgstr "로그인 상태에서 차단하거나 차단을 해제하면 작성자 통계에 반영됩니다. 작성자는 계정 수만 볼 수 있습니다."

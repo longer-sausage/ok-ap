@@ -255,6 +255,21 @@ class WorkshopClientTest(unittest.TestCase):
             client.catalog(scope="mine")
         self.assertEqual(len(calls), 6)
 
+    def test_private_blocklist_summary_never_retries_on_public_mirror(self):
+        received = []
+
+        def mirror(path, *args):
+            received.append(path)
+            return 200, {}
+
+        fallback = self.server(mirror)
+        unavailable = self.server(lambda *_: (503, {"error": "offline"}))
+        with patch.dict(os.environ, OK_AP_WORKSHOP_MIRROR=fallback):
+            client = WorkshopClient(unavailable, self.folder)
+        with self.assertRaises(WorkshopError):
+            client.get("/me/blocklist-summary")
+        self.assertEqual(received, [])
+
     def test_mirror_retries_public_reads_only_and_has_no_login(self):
         received = []
 
