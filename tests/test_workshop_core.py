@@ -53,6 +53,20 @@ class WorkshopCoreTest(unittest.TestCase):
         self.manifest = package.suggest_manifest(self.folder, "combat")
         self.data = package.build_package(self.folder, self.manifest)
 
+    def test_blocklist_survives_reload_and_preserves_installations(self):
+        row = installer.install(self.data)
+        origin = "https://workshop.example"
+        empty = {"works": {}, "authors": {}}
+        self.assertEqual(store.get_blocklist(origin=origin), empty)
+        store.set_blocked("works", 5, "测试", origin=origin)
+        store.set_blocked("works", "5", "测试", origin=origin)
+        store.set_blocked("authors", "author", "author", origin=origin)
+        self.assertEqual(store.get_blocklist(origin=origin), {"works": {"5": "测试"}, "authors": {"author": "author"}})
+        self.assertEqual(store.get_blocklist(origin="https://another.example"), empty)
+        store.set_blocked("works", 5, None, origin=origin)
+        self.assertEqual(store.get_blocklist(origin=origin), {"works": {}, "authors": {"author": "author"}})
+        self.assertEqual(installer.inspect_installed(row["id"])["path"], row["path"])
+
     def release(self, number):
         version = f"{number}.0.0"
         data = package.build_package(self.folder, {**self.manifest, "version": version})

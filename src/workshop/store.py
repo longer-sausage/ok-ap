@@ -109,6 +109,29 @@ def locked_state():
             lock.unlock()
 
 
+def get_blocklist(*, origin: str) -> dict[str, dict[str, str]]:
+    with locked_state() as state:
+        rules = state.get("blocklists", {}).get(origin, {})
+        return {group: rules.get(group, {}) for group in ("works", "authors")}
+
+
+def set_blocked(group: str, key: str | int, label: str | None, *, origin: str) -> None:
+    if group not in ("works", "authors"):
+        raise ValueError(group)
+    with locked_state() as state:
+        rules = state.setdefault("blocklists", {}).setdefault(origin, {}).setdefault(group, {})
+        identity = str(key)
+        if label is None:
+            if identity not in rules:
+                return
+            del rules[identity]
+        else:
+            if rules.get(identity) == label:
+                return
+            rules[identity] = label
+        save(state)
+
+
 def ensure_idle(key: str) -> None:
     for path in WORKSHOP_DIR.glob(f"{UUID(key)}-*.lock"):
         lease = _lock(path)

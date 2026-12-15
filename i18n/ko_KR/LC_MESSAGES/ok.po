@@ -1775,3 +1775,31 @@ msgstr "노란 섬광 공격 신호가 감지되면 자동으로 패리 키를 �
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "공식 클라우드 게임"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "차단 목록"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "차단 해제"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "차단 목록이 비어 있습니다"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "이 페이지에서 차단된 항목: {count}개"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "차단"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "작품 차단"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "작성자 차단"

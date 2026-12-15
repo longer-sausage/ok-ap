@@ -3,12 +3,22 @@
 from pathlib import Path
 from time import monotonic
 
+from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.cards import Card
 from ok.ui.qt.kit.inputs import ComboBox
 from ok.ui.qt.widget.CustomTab import CustomTab
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QBoxLayout, QFileDialog, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QFileDialog,
+    QHBoxLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QVBoxLayout,
+)
 from shiboken6 import isValid
 
 from src.gui.workshop_detail import DetailDialog, thumbnail
@@ -23,7 +33,7 @@ from src.gui.workshop_dialogs import (
     plain,
     read_archive,
 )
-from src.workshop import installer
+from src.workshop import installer, store
 from src.workshop.client import WorkshopClient
 
 
@@ -52,6 +62,50 @@ def _has_update(row, updates, origin):
     if row["origin"] != origin or not latest or latest["id"] == row["version_id"]:
         return False
     return row["revoked"] or tuple(map(int, latest["version"].split("."))) > tuple(map(int, row["version"].split(".")))
+
+
+class BlocklistDialog(WorkshopDialog):
+    def __init__(self, page):
+        super().__init__(page, page.tr("黑名单"))
+        self.entries = QListWidget()
+        self.body.addWidget(self.entries)
+        self.remove = button(self.tr("解除屏蔽"), self._remove)
+        self.body.addWidget(self.remove)
+        self.remove.setEnabled(False)
+        self.entries.currentRowChanged.connect(lambda row: self.remove.setEnabled(row >= 0))
+        self.jobs.run(lambda: store.get_blocklist(origin=self.client.origin), self._populate, self.error)
+
+    def _populate(self, rules):
+        for group, entries in rules.items():
+            for key, label in entries.items():
+                display = f"AP-{key}  {label}" if group == "works" else f"@{label}  (#{key})"
+                entry = QListWidgetItem(display, self.entries)
+                entry.setData(Qt.ItemDataRole.UserRole, (group, key))
+        if self.entries.count() == 0:
+            self.status.setText(self.tr("黑名单为空"))
+
+    def _remove(self):
+        entry = self.entries.currentItem()
+        if entry is None:
+            return
+        group, key = entry.data(Qt.ItemDataRole.UserRole)
+        self.entries.setEnabled(False)
+        self.remove.setEnabled(False)
+
+        def done(_):
+            self.entries.takeItem(self.entries.row(entry))
+            self.entries.setEnabled(True)
+            self.remove.setEnabled(self.entries.currentRow() >= 0)
+            if self.entries.count() == 0:
+                self.status.setText(self.tr("黑名单为空"))
+            self.page._load()
+
+        def failed(error):
+            self.entries.setEnabled(True)
+            self.remove.setEnabled(True)
+            self.error(error)
+
+        self.jobs.run(lambda: store.set_blocked(group, key, None, origin=self.client.origin), done, failed)
 
 
 class InstalledDialog(WorkshopDialog):
@@ -210,6 +264,9 @@ class WorkshopTab(CustomTab):
             selector.currentIndexChanged.connect(self._reset)
             filters.addWidget(selector)
         filters.addStretch()
+        manage_blocks = button(self.tr("黑名单"), lambda: BlocklistDialog(self).open())
+        manage_blocks.setEnabled(self.client is not None)
+
         filters.addWidget(button(self.tr("刷新"), self.refresh, icon="refresh"))
         self.addLayout(filters)
         search = QHBoxLayout()
@@ -238,6 +295,7 @@ class WorkshopTab(CustomTab):
         paging.addWidget(self.previous)
         paging.addWidget(self.count)
         paging.addStretch()
+        paging.addWidget(manage_blocks)
         paging.addWidget(self.next)
         self.addLayout(paging)
         self.vBoxLayout.setSpacing(12)
@@ -460,7 +518,14 @@ class WorkshopTab(CustomTab):
             if not local:
                 if client is None:
                     return {"items": [], "total": 0, "viewer": None}
-                return client.catalog(**{k: v for k, v in params.items() if v})
+                result = client.catalog(**{k: v for k, v in params.items() if v})
+                rules = store.get_blocklist(origin=client.origin)
+                visible = [
+                    item
+                    for item in result["items"]
+                    if str(item["id"]) not in rules["works"] and str(item.get("author_id")) not in rules["authors"]
+                ]
+                return {**result, "visible": visible}
             query = query_text.casefold()
             rows = [
                 row
@@ -485,9 +550,13 @@ class WorkshopTab(CustomTab):
             if not result["items"] and self.page_number > 1:
                 self._reset()
                 return
-            for item in result["items"]:
+            visible = result.get("visible", result["items"])
+            hidden = len(result["items"]) - len(visible)
+            for item in visible:
                 self._card(item, local)
             self.count.setText(self.tr("第 {page} 页，共 {total} 项").format(page=self.page_number, total=total))
+            if hidden:
+                self.count.setText(self.count.text() + " · " + self.tr("本页已屏蔽 {count} 项").format(count=hidden))
             self.next.setEnabled(self.page_number * self.page_size < total)
             self.verticalScrollBar().setValue(0)
             self._schedule_covers()
@@ -527,13 +596,15 @@ class WorkshopTab(CustomTab):
         text.addWidget(plain(f"{item['name']}   {item['version']}", "strong"))
         category = self.kind_name(item["type"])
         row.addLayout(text, 1)
+        actions = QVBoxLayout()
+        row.addLayout(actions)
         if local:
             text.addWidget(plain(category + "  ·  " + self.local_status(item), "secondary"))
             source = f"{item['origin']}  ·  AP-{item['work_id']}" if item["work_id"] else item["directory"]
             text.addWidget(plain(source, "secondary"))
             if self.has_update(item):
                 latest = self.updates[_version_key(item)]
-                row.addWidget(
+                actions.addWidget(
                     button(self.tr("更新"), lambda: self.download(item["work_id"], latest["id"], self), primary=True)
                 )
             action = button(self.tr("管理"), lambda: InstalledDialog(self, item).open())
@@ -548,9 +619,23 @@ class WorkshopTab(CustomTab):
                     "secondary",
                 )
             )
+            block = Button(self.tr("屏蔽"), variant="secondary")
+            menu = QMenu(block)
+            menu.addAction(self.tr("屏蔽作品"), lambda: self._block("works", item["id"], item["name"]))
+            if item.get("author_id") is not None:
+                menu.addAction(self.tr("屏蔽作者"), lambda: self._block("authors", item["author_id"], item["author"]))
+            block.setMenu(menu)
+            actions.addWidget(block)
             action = button(self.tr("作品详情"), lambda: DetailDialog(self, item).open())
-        row.addWidget(action)
+        actions.addWidget(action)
         self.cards.addWidget(card)
+
+    def _block(self, group, key, label):
+        self.jobs.run(
+            lambda: store.set_blocked(group, str(key), label, origin=self.client.origin),
+            lambda _: self._load(),
+            self.error,
+        )
 
     def confirm_change(self, parent, title, row, *, remove=False):
         message = f"{row['name']}   {row['version']}\n"

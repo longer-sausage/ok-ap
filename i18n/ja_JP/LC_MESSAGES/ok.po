@@ -1871,3 +1871,31 @@ msgstr "黄の攻撃サインを検知すると自動でパリィキーを押し
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "公式クラウドゲーム"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "ブロックリスト"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "ブロックを解除"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "ブロックリストは空です"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "このページのブロック件数：{count}"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "ブロック"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "作品をブロック"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "作者をブロック"

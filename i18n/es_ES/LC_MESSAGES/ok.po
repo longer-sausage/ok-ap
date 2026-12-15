@@ -1775,3 +1775,31 @@ msgstr "Pulsa automáticamente la tecla de parry al detectar un destello amarill
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Juego en la nube oficial"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "Lista de bloqueos"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "Desbloquear"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "La lista de bloqueos está vacía"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "Elementos bloqueados en esta página: {count}"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "Bloquear"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "Bloquear obra"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "Bloquear autor"

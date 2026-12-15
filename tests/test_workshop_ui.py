@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from src.gui.workshop_detail import DetailDialog
 from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDialog, SubmissionDialog
-from src.gui.workshop_tab import InstalledDialog, WorkshopTab
+from src.gui.workshop_tab import BlocklistDialog, InstalledDialog, WorkshopTab
 from src.patrol.store import PatrolPoint, PatrolStore
 from src.workshop import installer, package
 
@@ -126,6 +126,44 @@ class WorkshopUiTest(unittest.TestCase):
 
     def dialog(self, cls):
         return next((child for child in self.page.findChildren(cls) if child.isVisible()), None)
+
+    def test_blocked_page_can_advance_and_unblock_author(self):
+        def catalog(**params):
+            work = self.work if params["page"] == 1 else {**self.work, "id": 14, "author_id": 2}
+            return {"items": [work], "viewer": self.user, "total": 13}
+
+        self.client.catalog.side_effect = catalog
+        card = self.page.cards.itemAt(0).widget()
+        menu = next(control.menu() for control in card.findChildren(QPushButton) if control.menu())
+        next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作者")).trigger()
+        self.wait(lambda: self.page.cards.count() == 0 and self.page.next.isEnabled())
+        self.page.next.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(self.page.page_number, 2)
+        manager = BlocklistDialog(self.page)
+        manager.open()
+        self.wait(lambda: manager.entries.count() == 1)
+        manager.entries.setCurrentRow(0)
+        manager.remove.click()
+        self.wait(lambda: manager.entries.count() == 0)
+        manager.close()
+        self.page._move(-1)
+        self.wait(lambda: self.page.cards.count() == 1)
+
+    def test_block_work_preserves_installed_card(self):
+        installer.install(*self.client.download.return_value)
+        card = self.page.cards.itemAt(0).widget()
+        menu = next(control.menu() for control in card.findChildren(QPushButton) if control.menu())
+        next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作品")).trigger()
+        self.wait(
+            lambda: (
+                self.page.cards.count() == 0
+                and self.page.tr("本页已屏蔽 {count} 项").format(count=1) in self.page.count.text()
+            )
+        )
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertTrue(self.page.managing_installed)
 
     def test_search_details_install_review_and_revoke_trust(self):
         self.page.query.setText("AP-13")

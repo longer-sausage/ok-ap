@@ -1775,3 +1775,31 @@ msgstr "检测到黄光招式提示时自动按下弹反键。"
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方云游戏"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "黑名单"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "解除屏蔽"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "黑名单为空"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "本页已屏蔽 {count} 项"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "屏蔽"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "屏蔽作品"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "屏蔽作者"

@@ -1775,3 +1775,31 @@ msgstr "Automatically presses the parry key when a yellow flash cue is detected.
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "Official Cloud Game"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "Blocklist"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "Unblock"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "Your blocklist is empty"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "Blocked on this page: {count}"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "Block"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "Block work"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "Block author"
