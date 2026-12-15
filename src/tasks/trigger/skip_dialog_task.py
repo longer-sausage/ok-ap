@@ -1,4 +1,3 @@
-import re
 import time
 
 import cv2
@@ -74,11 +73,7 @@ TRAVEL_MESSAGE_BOX = (0.30, 0.40, 0.64, 0.48)
 TRAVEL_CONFIRM_BOX = (0.53, 0.49, 0.76, 0.61)
 TRAVEL_GO_BOX = (0.745, 0.885, 0.885, 0.97)
 CANCEL_TRACK_BOX = (0.87, 0.885, 1.00, 0.97)
-# ok-script 对普通字符串用完整相等判断，必须用正则做包含匹配。
-TRAVEL_MESSAGE_KEYWORD = re.compile("传送至附近")
-TRAVEL_CONFIRM_TEXT = re.compile("确认")
-TRAVEL_GO_TEXT = re.compile("前往")
-CANCEL_TRACK_TEXT = re.compile("取消追踪")
+# 地图相关 OCR 文本走 assets/lang/skip_dialog.json，正则做包含匹配。
 
 
 class SkipDialogTask(BaseGameTask, TriggerTask):
@@ -300,9 +295,12 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
             return False
 
         # 传送确认框优先：提示正文出现时，才在提示框内找「确认」。
-        if self.ocr(box=self.box_of_screen(*TRAVEL_MESSAGE_BOX), match=TRAVEL_MESSAGE_KEYWORD, frame=frame):
+        message = self.lang.skip_dialog.matchers_for_all_locales("travel_message")
+        if message and self.ocr(box=self.box_of_screen(*TRAVEL_MESSAGE_BOX), match=message, frame=frame):
             confirms = self.ocr(
-                box=self.box_of_screen(*TRAVEL_CONFIRM_BOX), match=TRAVEL_CONFIRM_TEXT, frame=frame
+                box=self.box_of_screen(*TRAVEL_CONFIRM_BOX),
+                match=self.lang.skip_dialog.matchers_for_all_locales("travel_confirm"),
+                frame=frame,
             )
             if confirms:
                 logger.info("检测到传送提示，点击确认")
@@ -312,8 +310,13 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
             return False
 
         # 同屏有「取消追踪」才认为存在追踪面板，避免误触其它界面的「前往」。
-        if self.ocr(box=self.box_of_screen(*CANCEL_TRACK_BOX), match=CANCEL_TRACK_TEXT, frame=frame):
-            goes = self.ocr(box=self.box_of_screen(*TRAVEL_GO_BOX), match=TRAVEL_GO_TEXT, frame=frame)
+        cancel = self.lang.skip_dialog.matchers_for_all_locales("cancel_track")
+        if cancel and self.ocr(box=self.box_of_screen(*CANCEL_TRACK_BOX), match=cancel, frame=frame):
+            goes = self.ocr(
+                box=self.box_of_screen(*TRAVEL_GO_BOX),
+                match=self.lang.skip_dialog.matchers_for_all_locales("travel_go"),
+                frame=frame,
+            )
             if goes:
                 logger.info("检测到追踪面板，点击前往")
                 self.click(goes[0])
@@ -323,29 +326,34 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
     def run(self):
         frame = self.frame
         if frame is None:
+            self._evolve_hits = 0
             return
 
         # 强特征优先：剧情跳过 / 教程各有专属模板，先让它们处理自己的画面。
         if self.find_one(FeatureList.skip_dialog, frame=frame) or self._is_open_skip_popup(frame):
+            self._evolve_hits = 0
             logger.info("检测到跳过对话框，开始处理")
             self.handle_dialog()
             return
 
         if self.find_one(FeatureList.tutorial_arrow_right) or self._find_tutorial_close(frame):
+            self._evolve_hits = 0
             logger.info("检测到教程，开始处理")
             self.handle_tutorial()
             return
 
         # 传送确认框优先于通用确认弹窗，避免「确认」被通用弹窗逻辑抢先点掉。
         if self._try_travel_confirm(frame):
+            self._evolve_hits = 0
             return
 
         if self._try_item_submit(frame):
+            self._evolve_hits = 0
             return
 
         if self._try_evolve_skip(frame):
             return
 
         # 放在最后：以上功能各有更强的特征，通用确认弹窗兜底。
-        if self._switch_on("确认提示弹窗"):
-            self.handle_confirm_popup()
+        if self._switch_on("确认提示弹窗") and self.handle_confirm_popup():
+            self._evolve_hits = 0
