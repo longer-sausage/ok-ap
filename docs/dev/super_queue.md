@@ -212,7 +212,7 @@ Promise 是可写盘的待办记录。只保存数据和处理它的成员标识
 | 终端下单 | [TerminalState.request](../../src/home/terminal.py) 追加制作请求 | 本地事务成功即完成。制作工作由独立的生产流程负责，循环无需等待这笔订单入包 |
 | 一次性任务 | [DailyFeature](../../src/tasks/daily/daily_feature.py) 已能查找框架实例、注入账号并在 `finally` 还原 | 按整项接入。优先改造多步骤日常，在完成一个子任务并归位后保存进度。购买、交付、孵化等须先确认结果 |
 
-恢复前复核目标目录、数据和代码版本。沿用[路线静态标签](../../src/route/registry.py)与[可信包加载](../../src/core/local_meta.py)，
+恢复前复核目标目录、数据和代码版本。沿用[路线静态标签](../../src/route/registry.py)与[本地包加载](../../src/core/local_meta.py)，
 每次重新加载 V3 路线或巡游及其 `meta.py`，创建新调度器。工坊临时快照的绝对路径会变化，身份比较应使用原目录键、内容摘要及策略版本。
 目标改变时隔离旧执行，禁止把旧点号套到新内容上。
 巡游 `execute()` 目前在 `finally` 写报告。

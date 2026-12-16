@@ -70,8 +70,8 @@ ok-script 自动化项目。ok-script 是一套
 每条巡游可通过 `meta.py` 自定义行为。[巡游说明](docs/index.md#地图巡游)
 
 打开「创意工坊」或[工坊网站](https://ok-ap-workshop.longersausage.com)查找和分享路线、巡游、战斗方案。可按分享码安装，投稿和互动使用
-GitHub 登录。作品包含可执行的
-Python 代码，安装后需查看源码并逐版本确认信任。[工坊使用说明](docs/workshop.md)
+GitHub 登录。点击「安装」或「更新」后，客户端会自动校验并安装，完成后即可使用。
+作品包含可执行的 Python 代码，可在详情页查看源码。[工坊使用说明](docs/workshop.md)
 
 `./user_data/` 保存角色模板、战斗方案、路线、巡游、工坊安装记录、账号覆盖和报告。ok-script
 的任务参数和界面设置在

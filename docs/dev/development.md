@@ -48,7 +48,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/tasks/daily/` | 多步骤任务的编排（四态统计、失败标记、分账号轮次、汇总报告） |
 | `src/tasks/account_session.py` | 协调独立任务和超级队列的运行锁、切号前的待办检查、家园终端归属与切号后核对 |
 | `src/gui/` | 按键映射设置、账号配置、角色管理、战斗方案、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
-| `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退和运行时信任记录 |
+| `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退、撤销检查和运行时快照 |
 | `src/patches/` | 启动补丁。**是对框架内部实现的猴子补丁，升级 ok-script 前必须逐个复核** |
 | `src/data/feature_list.py` | 模板名枚举（**由标注自动生成**，代码里不要写裸字符串模板名） |
 | `src/data/home_buildings.py` | 家园建筑枚举、游戏 ID、模板索引和矿场预览图 |
@@ -397,7 +397,9 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 
 `SuperQueueTask` 从 `user_data/patrol/<目录>/` 加载一条巡游。编辑器只读数据，首次创建时复制
 `src/patrol/default_meta.py`。每次运行重新加载该目录的 `meta.py`，支持同包相对导入。
-工坊版本从已核对信任的同一份临时副本加载代码和数据。需要长期保存的结果写到作品目录外。
+工坊版本加载前会核对安装登记和撤销状态。
+本地文件有改动时，客户端自动复查包结构和 Python 语法。
+代码和数据从同一份临时副本加载。需要长期保存的结果写到作品目录外。
 
 `patrol.json` 使用版本 1，支持单起点和多子路线两种兼容格式。
 单起点格式在顶层声明整数地图 ID `area`、传送点 ID `waypoint`、

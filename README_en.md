@@ -91,11 +91,12 @@ The default plan is built in. Each custom plan has its own folder under
 choose only trusted plans.
 
 Open **Workshop** or the
-[Workshop website](https://ok-ap-workshop.longersausage.com) to share routes and
-combat plans. Search by share code and install public works without signing in.
-Use GitHub to publish or interact. Each work includes executable Python.
-In **Installed → Manage → Review and trust**, inspect the source before
-authorizing each version. [Workshop guide in Chinese](docs/workshop.md)
+[Workshop website](https://ok-ap-workshop.longersausage.com) to share routes,
+patrols and combat plans. Search by share code and install public works without
+signing in. Use GitHub to publish or interact. Click **Install** or **Update**
+to verify and install the selected version in one step. Each work includes
+executable Python. You can view the source on the details page.
+[Workshop guide in Chinese](docs/workshop.md)
 
 `./user_data/` holds character templates, combat plans, routes, Workshop
 installations, per-account overrides, and daily reports created by this project.
