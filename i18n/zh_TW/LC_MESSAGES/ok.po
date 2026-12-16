@@ -507,6 +507,12 @@ msgstr "已提交訂單"
 msgid "提交普通订单"
 msgstr "提交普通訂單"
 
+msgid "自动刷新不推荐订单"
+msgstr "自動刷新不推薦訂單"
+
+msgid "只做推荐订单"
+msgstr "只做推薦訂單"
+
 #: src/tasks/test/test_teleport_task.py
 msgid "传送测试"
 msgstr "傳送測試"

@@ -19,6 +19,11 @@ else:
 
 _SIMPLIFY = OpenCC("t2s")
 
+# 订单看板单张卡片右上角刷新按钮相对 Card.x/y 的偏移（比例坐标）
+ORDER_REFRESH_OFFSET = (0.052, -0.220)
+# 订单看板右下角「总刷新次数：N」
+REFRESH_COUNT_BOX = (0.870, 0.925, 0.980, 0.965)
+
 
 class OrderReadError(RuntimeError):
     """A game view could not be verified well enough to change the order or queue."""
@@ -260,6 +265,33 @@ class OrderInterface(BaseGameTask):
         if match and 0 <= int(match[1]) <= int(match[2]):
             return int(match[1])
         raise OrderReadError(f"Unreadable order counter {text!r}")
+
+    def _refresh_count(self, frame):
+        text = self._text(frame, REFRESH_COUNT_BOX)
+        for matcher in self.lang.home_order.matchers_for_all_locales("refresh_count"):
+            if isinstance(matcher, str):
+                continue
+            match = matcher.search(text)
+            if match:
+                return int(match[1])
+        return None
+
+    def _refresh_card(self, card):
+        current = self._locate(card)
+        before = None
+        for frame in self.loop(3, raise_if_time_out=False):
+            before = self._refresh_count(frame)
+            if before is not None:
+                break
+        if before is None:
+            raise OrderReadError(f"Unreadable refresh count before refreshing: {card.title}")
+        self.click(current.x + ORDER_REFRESH_OFFSET[0], current.y + ORDER_REFRESH_OFFSET[1])
+        for frame in self.loop(8, raise_if_time_out=False):
+            after = self._refresh_count(frame)
+            if after is not None and after < before:
+                self.sleep(0.5)
+                return after
+        raise OrderReadError(f"Order refresh did not complete: {card.title}")
 
     def _cards(self, frame, step):
         words = self._words(frame, (0.323, 0.145, 0.967, 0.856))

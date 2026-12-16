@@ -5,6 +5,7 @@ from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.tasks.home_orders.interface import Card, Detail, Hop, OrderInterface, OrderReadError, QueueSlot, Route
 from src.tasks.home_orders.planner import Batch, Recipe, allocate_buildings, plan_orders
+from src.tasks.home_orders.values import REFRESH_TIER_ORDER, OrderVerdict, order_value
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,11 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
         self.name = "一键家园订单"
         self.description = "提交家园订单，并在材料充足时安排建筑并行制作。"
         self.icon = Icons.Task
-        self.default_config = {"提交普通订单": False}
+        self.default_config = {
+            "提交普通订单": False,
+            "自动刷新不推荐订单": False,
+            "只做推荐订单": False,
+        }
 
     def _read_recipe(self, catalog, location):
         item = location.detail.name
@@ -252,12 +257,85 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
                 self.submitted += 1
                 self.info_set(self.tr("已提交订单"), self.submitted)
 
+    def _refresh_policy(self):
+        recommended_only = bool(self.config.get("只做推荐订单", False))
+        auto_refresh = bool(self.config.get("自动刷新不推荐订单", False))
+        return recommended_only, auto_refresh
+
+    def _refresh_candidates(self, cards, *, recommended_only: bool, auto_refresh: bool):
+        candidates = []
+        for card in cards:
+            value = order_value(card.title, card.tier)
+            if value is None:
+                continue
+            if recommended_only:
+                if value.verdict is not OrderVerdict.RECOMMENDED:
+                    candidates.append(card)
+            elif auto_refresh and value.verdict is OrderVerdict.AVOID:
+                candidates.append(card)
+        return candidates
+
+    def _refresh_low_value_orders(self, cards):
+        recommended_only, auto_refresh = self._refresh_policy()
+        uncertain = frozenset()
+        if not recommended_only and not auto_refresh:
+            return cards, uncertain
+        while True:
+            candidates = self._refresh_candidates(cards, recommended_only=recommended_only, auto_refresh=auto_refresh)
+            if not candidates:
+                return cards, uncertain
+            count = self._refresh_count(self.next_frame())
+            if count is None:
+                self.log_warning("读取不到总刷新次数，停止自动刷新")
+                return cards, uncertain
+            if count <= 0:
+                self.log_info("总刷新次数已用完，停止自动刷新")
+                return cards, uncertain
+            target = min(
+                candidates,
+                key=lambda card: (
+                    REFRESH_TIER_ORDER.index(card.tier) if card.tier in REFRESH_TIER_ORDER else len(REFRESH_TIER_ORDER),
+                    card.column,
+                    card.title,
+                ),
+            )
+            value = order_value(target.title, target.tier)
+            self.log_info(f"Refresh {target.title} ({value.item} / {value.verdict.value}), remaining {count}")
+            # 刷新会更换需求物品并更新标题；重扫看板后按新标题查表评分。
+            # 若看板全无变化，视为没识别到新物品：停止刷新，该卡按未知保守处理。
+            before = {(card.title, card.tier, card.column, card.total) for card in cards}
+            old_key = (target.column, target.tier, target.title)
+            self._refresh_card(target)
+            cards = self._scan_board()
+            after = {(card.title, card.tier, card.column, card.total) for card in cards}
+            if after == before:
+                self.log_warning("刷新后没有读到新订单，停止自动刷新")
+                uncertain = uncertain | {old_key}
+                return cards, uncertain
+
+    def _eligible_cards(self, cards, uncertain=frozenset()):
+        recommended_only, auto_refresh = self._refresh_policy()
+        if not recommended_only and not auto_refresh:
+            return cards
+        eligible = []
+        for card in cards:
+            key = (card.column, card.tier, card.title)
+            value = None if key in uncertain else order_value(card.title, card.tier)
+            if recommended_only:
+                if value is None or value.verdict is OrderVerdict.RECOMMENDED:
+                    eligible.append(card)
+            elif value is None or value.verdict is not OrderVerdict.AVOID:
+                eligible.append(card)
+        return eligible
+
     def run(self):
         self.submitted = 0
         self.info_set(self.tr("已提交订单"), 0)
         self._board()
         for _ in self.loop(24 * 3600, yield_frame=False):
             cards = self._scan_board()
+            cards, uncertain = self._refresh_low_value_orders(cards)
+            cards = self._eligible_cards(cards, uncertain=uncertain)
             submit_normal = self.config.get("提交普通订单", False)
             ready = [card for card in cards if card.ready and (card.tier != "normal" or submit_normal)]
             if ready:

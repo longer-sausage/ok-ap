@@ -171,6 +171,9 @@ class HomeOrderModule(_LangModuleBaseT):
     queue_idle: re.Pattern[str]
     """(?i)^(?:空闲中?)$"""
 
+    refresh_count: re.Pattern[str]
+    """总刷新次数\\s*[：:]?\\s*(\\d+)"""
+
 
 class LoginModule(_LangModuleBaseT):
     """login — OCR 语言节点（值取自 zh_CN）"""
