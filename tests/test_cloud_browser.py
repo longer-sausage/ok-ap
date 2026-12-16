@@ -7,13 +7,13 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import numpy as np
 import win32gui
 
 from cloud import browser, launcher
-from cloud.route import RunRouteTask
+from cloud.route import SuperQueueTask
 from main_cloud import main
 from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation
 from src.interaction import mouse
@@ -55,6 +55,35 @@ class OfflineBrowser(browser.BrowserSession):
 class BrowserTests(unittest.TestCase):
     def setUp(self):
         self.bindings = self.enterContext(patch.object(key_mapping, "_bindings", {}))
+
+    def test_playwright_stops_after_context_close_and_only_once(self):
+        session = browser.BrowserSession(".")
+        self.addCleanup(session.close)
+        driver = AsyncMock()
+        session.playwright = driver
+        session.browser = driver.context
+        self.assertTrue(session._loop_ready.wait(1))
+        session.close()
+        session.close()
+        driver.context.close.assert_awaited_once_with()
+        driver.stop.assert_awaited_once_with()
+        self.assertEqual(driver.method_calls, [call.context.close(), call.stop()])
+        self.assertIsNone(session.playwright)
+        self.assertTrue(session.loop.is_closed())
+
+    def test_failed_browser_launch_stops_playwright_before_retry(self):
+        session = browser.BrowserSession(".")
+        self.addCleanup(session.close)
+        driver = AsyncMock()
+        driver.chromium.launch_persistent_context.side_effect = RuntimeError("launch failed")
+        with patch.object(browser, "async_playwright") as factory:
+            factory.return_value.start = AsyncMock(return_value=driver)
+            with self.assertRaisesRegex(RuntimeError, "launch failed"):
+                session.start_browser()
+        driver.stop.assert_awaited_once_with()
+        self.assertIsNone(session.playwright)
+        session.close()
+        driver.stop.assert_awaited_once_with()
 
     def test_shiny_confirmation_counts_each_decoded_frame_once_per_stream(self):
         session = browser.BrowserSession(".")
@@ -144,9 +173,10 @@ class BrowserTests(unittest.TestCase):
                 ):
                     launch = AsyncMock()
                     launch.return_value.browser = None  # Stops right after the launch call.
-                    playwright.return_value.start = AsyncMock(
-                        return_value=SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+                    driver = SimpleNamespace(
+                        chromium=SimpleNamespace(launch_persistent_context=launch), stop=AsyncMock()
                     )
+                    playwright.return_value.start = AsyncMock(return_value=driver)
                     session = browser.BrowserSession(tmp, executable)
                     self.addCleanup(session.close)
                     with self.assertRaises(ConnectionError):
@@ -172,6 +202,22 @@ class BrowserTests(unittest.TestCase):
             main()
         self.assertEqual(error.exception.code, 2)
         create.assert_not_called()
+
+    def test_browser_waits_for_the_new_window_to_minimize_and_release_focus(self):
+        with (
+            patch.object(browser, "win32gui") as windows,
+            patch.object(browser.win32process, "GetWindowThreadProcessId", return_value=(1, 123)),
+            patch("cloud.browser.asyncio.sleep") as wait,
+        ):
+            windows.EnumWindows.side_effect = lambda callback, found: callback(77, found)
+            windows.GetClassName.return_value = "Chrome_WidgetWin_1"
+            windows.IsWindowVisible.return_value = True
+            windows.IsIconic.side_effect = [False, True, True]
+            windows.GetForegroundWindow.side_effect = [77, 55]
+            self.assertEqual(asyncio.run(browser.BrowserSession._window_for(123)), 77)
+            self.assertEqual(wait.await_count, 2)
+            windows.ShowWindow.assert_not_called()
+            windows.SetForegroundWindow.assert_not_called()
 
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_minimized_upstream_stream_and_route_input_offline(self):
@@ -215,7 +261,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertIsNotNone(capture.get_frame())
                 self.assertFalse(device.send_key_down("a", max_hold=0))
                 self.assertFalse(session._run(session.page.evaluate("events.some(e => e.code === 'KeyA')")))
-                task = object.__new__(RunRouteTask)
+                task = object.__new__(SuperQueueTask)
                 task._control = None
                 task._executor = SimpleNamespace(
                     device_manager=SimpleNamespace(hwnd_window=window),

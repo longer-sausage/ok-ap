@@ -17,7 +17,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from cloud import browser
 from cloud.launcher import CLOUD_BROWSER_KEY, WindowDevices
-from cloud.window_route import RunRouteTask
+from cloud.window_route import SuperQueueTask
 from src.core.game_window import ManualCaptureError, capture_manual_frame
 from src.interaction import mouse
 from src.interaction.child_session import GameChildSessionInteraction
@@ -157,7 +157,7 @@ class WindowChoiceTests(unittest.TestCase):
             self.assertIn(entry, exported)
 
     def test_route_uses_cloud_hud_only_on_the_selected_backend(self):
-        task = object.__new__(RunRouteTask)
+        task = object.__new__(SuperQueueTask)
         task._executor = self.manager
         task.find_feature = Mock(return_value=None)
         with patch("cloud.route.party_and_minimap_visible", return_value=True) as cloud_hud:
@@ -203,9 +203,15 @@ class WindowChoiceTests(unittest.TestCase):
         picker.refresh()
         self.assertIn("官方云游戏", picker.window_combo.itemText(1))
         guard = browser.GUARD.replace(browser.ORIGIN, FIXTURE_ORIGIN)
+        # 仅还原传给 Edge 的变量。Windows 上清空并重写整个环境会丢失值为空的 Git 配置。
+        previous_layer = os.environ.get("__COMPAT_LAYER")
+        if previous_layer is None:
+            self.addCleanup(os.environ.pop, "__COMPAT_LAYER", None)
+        else:
+            self.addCleanup(os.environ.__setitem__, "__COMPAT_LAYER", previous_layer)
+        os.environ["__COMPAT_LAYER"] = "RunAsInvoker"
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.dict(os.environ, {"__COMPAT_LAYER": "RunAsInvoker"}),
             patch.object(browser, "PROFILE", Path(tmp)),
             patch.object(browser, "ORIGIN", FIXTURE_ORIGIN),
             patch.object(browser, "GUARD", guard),
@@ -239,7 +245,7 @@ class WindowChoiceTests(unittest.TestCase):
                 with patch.object(mouse, "user32") as system_input:
                     interaction = self.manager.interaction
                     assert isinstance(interaction, CloudInteraction)
-                    task = object.__new__(RunRouteTask)
+                    task = object.__new__(SuperQueueTask)
                     task._control = None
                     task._executor = SimpleNamespace(
                         device_manager=self.manager,

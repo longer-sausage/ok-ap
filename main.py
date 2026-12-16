@@ -1,6 +1,12 @@
+import logging
 import os
 
-from ok.util.GlobalConfig import CREATE_DESKTOP_SHORTCUT, CREATE_START_MENU_SHORTCUT, create_basic_options
+from ok.util.GlobalConfig import (
+    CREATE_DESKTOP_SHORTCUT,
+    CREATE_START_MENU_SHORTCUT,
+    create_basic_options,
+    is_portable_install,
+)
 
 from cloud.launcher import WindowChoiceApp, cloud_options
 from src.config import config
@@ -11,7 +17,7 @@ def main(*, debug=False, cloud_profile=None, cloud_browser=None):
 
     launch_config = config.copy()
     launch_config["onetime_tasks"] = [
-        ["cloud.window_route", name] if name == "RunRouteTask" else [module, name]
+        ["cloud.window_route", name] if name == "SuperQueueTask" else [module, name]
         for module, name in config["onetime_tasks"]
     ]
     launch_config["global_configs"] = [*launch_config.get("global_configs", ()), cloud_options]
@@ -21,13 +27,22 @@ def main(*, debug=False, cloud_profile=None, cloud_browser=None):
     if debug:
         launch_config["debug"] = True
 
-    if pyappify.pyappify_version:
+    if pyappify.is_package_install():
+        # A CMD-only update can put the verified launcher inside data/apps/ok-ap.
+        try:
+            pyappify.install_portable_launcher()
+        except (OSError, RuntimeError, ValueError) as error:
+            logging.warning("Could not restore ok-ap.exe. The CMD entry point is still available. %s", error)
+    elif not pyappify.pyappify_version:
+        # Source checkouts and legacy snapshots have no updater.
+        os.environ.setdefault("OK_DISABLE_PYAPPIFY", "1")
+
+    # PyAppify 2 direct EXE and CMD launches use the archive marker instead of PYAPPIFY_VERSION.
+    if pyappify.pyappify_version or is_portable_install(pyappify):
         WindowChoiceApp(launch_config, cloud_profile=cloud_profile, cloud_browser=cloud_browser).start()
         return
 
-    # Use ok-script 3.0.23+'s official switch to disable PyAppify update/launcher/shortcut hooks in dev checkouts.
-    os.environ.setdefault("OK_DISABLE_PYAPPIFY", "1")
-    # Headless CLI runs still consult Basic Options before creating shortcuts, so default both off.
+    # Headless CLI runs from source still consult Basic Options before creating shortcuts.
     shortcut_defaults = {CREATE_DESKTOP_SHORTCUT: False, CREATE_START_MENU_SHORTCUT: False}
     basic_options = create_basic_options(enable_blur=callable(launch_config.get("blur_area")))
     basic_options.default_config.update(shortcut_defaults)

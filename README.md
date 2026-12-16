@@ -15,7 +15,7 @@
   <p>
     <img src="https://img.shields.io/badge/platform-Windows-blue" alt="平台" />
     <img src="https://img.shields.io/badge/python-3.12-skyblue" alt="Python 版本" />
-    <img src="https://img.shields.io/badge/ok--script-3.0.23-orange" alt="ok-script 版本" />
+    <img src="https://img.shields.io/badge/ok--script-3.0.27-orange" alt="ok-script 版本" />
     <img src="https://img.shields.io/badge/license-AGPL--3.0-green" alt="许可证" />
   </p>
 
@@ -55,7 +55,9 @@ ok-script 自动化项目。ok-script 是一套
 运行时角色会在途径点下坐骑，连续按 F 砍树、挖矿、拾取或捡蛋，
 等提示持续消失后再出发。收集路线不索敌、不战斗，也不检测闪光。
 
-要连续运行，打开一次性任务「运行路线」，选好第一条路线，点击「新增」逐条加入队列。默认按顺序跑完一次。打开「循环运行」后，最后一条完成才会回到第一条。换设备时，复制
+在[超级队列](docs/index.md#超级队列)中组合路线、巡游、家园终端下单和一次性任务。
+「试跑一轮」只跑一遍循环成员。「启动」持续轮转，到点的定时任务和待复核批次会在安全位置插队。
+终端下单后可点「制作」单独生产。新方案默认开启「随队制作」，可在「队列设置」中关闭。换设备时，复制
 `user_data/route/` 下的整条路线目录。[录制与回放说明](docs/index.md#固定路线刷闪与收集)
 
 在「路线管理」中选中路线，点击「打开路线目录」，编辑其中的 `meta.py` 即可单独更换这条路线的调度器。下次录制、回放或运行时生效。文件中附有单次导航示例。只使用来源可信的路线。[自定义调度器](docs/dev/development.md#路线导航与类型扩展)
@@ -83,12 +85,20 @@ Python 代码，安装后需查看源码并逐版本确认信任。[工坊使用
 
 最新安装包和免安装包均可从 [GitHub Releases](https://github.com/longer-sausage/ok-ap/releases) 下载。
 
-- **中国大陆**：推荐下载 `ok-ap-win32-China-setup-*.exe`（安装包自带运行环境，更新源为国内节点，国内下载与更新更稳定）。
-- **海外地区**：推荐下载
-  `ok-ap-win32-Global-setup-*.exe`（安装包自带运行环境，更新源为 GitHub）。
-- **免安装版**：在中国大陆选 `ok-ap-win32-China-portable-*.7z`，其他地区选
-  `ok-ap-win32-Global-portable-*.7z`。两版均自带 Python 和依赖，完整解压后双击
-  `ok-ap\ok-ap.cmd` 启动。
+首次安装推荐 **HTTP 更新版**。安装包自带 Python 和依赖，可在应用内增量更新。
+
+| 地区 | 推荐安装包 | 更新来源 |
+| --- | --- | --- |
+| 中国大陆 | `ok-ap-win32-China-setup-*-http-update.exe` | 有 CDK 可选 Mirror 酱加速，也可直接使用 GitHub |
+| 其他地区 | `ok-ap-win32-Global-setup-*-http-update.exe` | GitHub |
+
+选择免安装版时，下载对应地区的 `*-full-*.zip`，完整解压后运行
+`ok-ap\ok-ap.exe` 或 `ok-ap\ok-ap.cmd`。免安装版支持应用内更新，也可在退出应用后
+运行 `ok-ap\ok-ap-updater.cmd`。更新器会自动读取 `*-update.json`。
+
+原 Git 安装版仍通过 CNB（China）或 GitHub（Global）更新。要切换到 HTTP 更新，
+请另行安装带 `-http-update.exe` 后缀的版本，或将新版免安装包解压到新目录。
+切换前请备份 `configs/` 和 `user_data/`。
 
 > 💡 **提示**：安装包首次运行若被 Windows Defender 拦截，点击「更多信息」并选择「仍要运行」即可。
 
