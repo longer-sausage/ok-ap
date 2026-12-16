@@ -319,7 +319,9 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
         eligible = []
         for card in cards:
             key = (card.column, card.tier, card.title)
-            value = None if key in uncertain else order_value(card.title, card.tier)
+            if key in uncertain:
+                continue
+            value = order_value(card.title, card.tier)
             if recommended_only:
                 if value is None or value.verdict is OrderVerdict.RECOMMENDED:
                     eligible.append(card)
