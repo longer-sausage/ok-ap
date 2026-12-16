@@ -278,11 +278,17 @@ class OrderInterface(BaseGameTask):
 
     def _refresh_card(self, card):
         current = self._locate(card)
-        before = self._refresh_count(self.next_frame())
+        before = None
+        for frame in self.loop(3, raise_if_time_out=False):
+            before = self._refresh_count(frame)
+            if before is not None:
+                break
+        if before is None:
+            raise OrderReadError(f"Unreadable refresh count before refreshing: {card.title}")
         self.click(current.x + ORDER_REFRESH_OFFSET[0], current.y + ORDER_REFRESH_OFFSET[1])
         for frame in self.loop(8, raise_if_time_out=False):
             after = self._refresh_count(frame)
-            if after is not None and (before is None or after < before):
+            if after is not None and after < before:
                 self.sleep(0.5)
                 return after
         raise OrderReadError(f"Order refresh did not complete: {card.title}")

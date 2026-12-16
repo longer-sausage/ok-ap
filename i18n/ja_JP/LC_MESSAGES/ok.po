@@ -603,6 +603,12 @@ msgstr "納品した注文"
 msgid "提交普通订单"
 msgstr "普通の注文を納品する"
 
+msgid "自动刷新不推荐订单"
+msgstr "おすすめしない注文を自動更新"
+
+msgid "只做推荐订单"
+msgstr "おすすめの注文のみ実行"
+
 #: src/tasks/test/test_teleport_task.py
 msgid "传送测试"
 msgstr "ワープテスト"

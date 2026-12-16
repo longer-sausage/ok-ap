@@ -204,7 +204,14 @@ ORDER_VALUES: dict[tuple[str, str], OrderValue] = {
     ("黄玉海量收购", "normal"): OrderValue("黄玉", OrderVerdict.RECOMMENDED),
 }
 
+# 已知本地化标题别名（目前只覆盖已有测试样本的日语标题）。
+# 未收录的本地化标题按未知保守处理：不主动刷新，也不在做推荐订单时被筛掉。
+ORDER_VALUE_ALIASES: dict[tuple[str, str], OrderValue] = {
+    ("ユースベリーの調達", "normal"): OrderValue("ユースベリー", OrderVerdict.RECOMMENDED),
+    ("ムーンベリーの買取", "normal"): OrderValue("ムーンベリー", OrderVerdict.RECOMMENDED),
+}
+
 
 def order_value(title: str, tier: str) -> OrderValue | None:
     """按订单标题和档位查性价比；查不到返回 None。"""
-    return ORDER_VALUES.get((title, tier))
+    return ORDER_VALUES.get((title, tier)) or ORDER_VALUE_ALIASES.get((title, tier))

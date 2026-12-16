@@ -29,6 +29,10 @@ class OrderValueTests(unittest.TestCase):
     def test_unknown_order(self):
         self.assertIsNone(order_value("不存在的订单", "normal"))
 
+    def test_localized_title_aliases(self):
+        self.assertIs(order_value("ユースベリーの調達", "normal").verdict, OrderVerdict.RECOMMENDED)
+        self.assertIs(order_value("ムーンベリーの買取", "normal").verdict, OrderVerdict.RECOMMENDED)
+
 
 if __name__ == "__main__":
     unittest.main()

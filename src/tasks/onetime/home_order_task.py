@@ -311,7 +311,7 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
         for card in cards:
             value = order_value(card.title, card.tier)
             if recommended_only:
-                if value is not None and value.verdict is OrderVerdict.RECOMMENDED:
+                if value is None or value.verdict is OrderVerdict.RECOMMENDED:
                     eligible.append(card)
             elif value is None or value.verdict is not OrderVerdict.AVOID:
                 eligible.append(card)

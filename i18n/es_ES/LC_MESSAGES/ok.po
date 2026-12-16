@@ -507,6 +507,12 @@ msgstr "Pedidos entregados"
 msgid "提交普通订单"
 msgstr "Entregar pedidos normales"
 
+msgid "自动刷新不推荐订单"
+msgstr "Actualizar automáticamente pedidos no recomendados"
+
+msgid "只做推荐订单"
+msgstr "Hacer solo pedidos recomendados"
+
 #: src/tasks/test/test_teleport_task.py
 msgid "传送测试"
 msgstr "Prueba de teletransporte"
