@@ -112,6 +112,17 @@ class MillScreenTests(unittest.TestCase):
         self.assertTrue(self.task._in_mill(grid))
         self.assertFalse(self.task._in_mill(None))
 
+    def test_mill_with_obscured_sides_still_matches_the_grindstone(self):
+        frame = fixture("home_mill/ja_mill.jpg", 176, 144)
+        # 遮住摇柄和图标右侧，保留原始磨盘与周边页面。
+        frame[373:474, 235:275] = 0
+        frame[373:474, 321:386] = 0
+        area = self.task.box_of_screen(0.1224, 0.3454, 0.2010, 0.4389)
+        self.assertIsNone(self.task.find_one(FeatureList.home_building_mill, box=area, threshold=0.6, frame=frame))
+        self.assertTrue(self.task._in_mill(frame))
+        frame[373:474, 275:321] = 0
+        self.assertFalse(self.task._in_mill(frame))
+
     def test_open_waits_for_book_animation_before_allowing_another_click(self):
         frame = fixture("home_mill/ja_mill.jpg", 176, 144)
         task = self.task

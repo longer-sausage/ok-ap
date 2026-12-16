@@ -13,7 +13,7 @@ from src.core.detector.ocr_detector import restore_ocr_slash
 from src.data.feature_list import FeatureList
 from src.data.page import page_home_building
 from src.icons import Icons
-from src.tasks.home_orders.interface import is_detail, item_name, material_choice_info
+from src.tasks.home_orders.interface import crop, is_detail, item_name, material_choice_info
 from src.tasks.onetime.home_building_task import HomeBuildingTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 
@@ -133,15 +133,19 @@ class HomeMillTask(HomeBuildingTask):
 
     def _in_mill(self, frame) -> bool:
         # 网格滚动时同一图标也可能经过详情页左侧，需排除建筑管理页。
-        if frame is None:
+        if frame is None or self._ui_page_appear_in_frame(page_home_building, frame):
             return False
-        icon = self.find_one(
-            self.building_feature,
-            box=self.box_of_screen(0.1224, 0.3454, 0.2010, 0.4389),
-            threshold=0.6,
-            frame=frame,
-        )
-        return icon is not None and not self._ui_page_appear_in_frame(page_home_building, frame)
+        area = self.box_of_screen(0.1224, 0.3454, 0.2010, 0.4389)
+        if self.find_one(self.building_feature, box=area, threshold=0.6, frame=frame) is not None:
+            return True
+
+        # 生产时左侧摇柄会转动，右侧可能被派驻奇波遮挡。整图未命中时只匹配磨盘主体。
+        name = self.get_feature_by_resolution(self.building_feature)
+        feature = self.executor.feature_set.get_feature_by_name(frame, name)
+        if feature is None:
+            return False
+        core = crop(feature.mat, 0.32, 0.04, 0.79, 0.85)
+        return self.find_one(name, box=area, template=core, threshold=0.7, frame=frame) is not None
 
     def _in_picker(self, frame) -> bool:
         if frame is None:
