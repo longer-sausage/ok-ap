@@ -1,5 +1,6 @@
 import unittest
 
+from src.tasks.home_orders.interface import item_name
 from src.tasks.home_orders.values import ORDER_VALUES, OrderVerdict, order_value
 
 
@@ -30,8 +31,8 @@ class OrderValueTests(unittest.TestCase):
         self.assertIsNone(order_value("不存在的订单", "normal"))
 
     def test_localized_title_aliases(self):
-        self.assertIs(order_value("ユースベリーの調達", "normal").verdict, OrderVerdict.RECOMMENDED)
-        self.assertIs(order_value("ムーンベリーの買取", "normal").verdict, OrderVerdict.RECOMMENDED)
+        self.assertIs(order_value(item_name("ユースベリーの調達"), "normal").verdict, OrderVerdict.RECOMMENDED)
+        self.assertIs(order_value(item_name("ムーンベリーの買取"), "normal").verdict, OrderVerdict.RECOMMENDED)
 
 
 if __name__ == "__main__":

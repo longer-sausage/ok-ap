@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+from src.tasks.home_orders.interface import item_name
+
 
 class OrderVerdict(Enum):
     RECOMMENDED = "推荐做"
@@ -207,11 +209,12 @@ ORDER_VALUES: dict[tuple[str, str], OrderValue] = {
 # 已知本地化标题别名（目前只覆盖已有测试样本的日语标题）。
 # 未收录的本地化标题按未知保守处理：不主动刷新，也不在做推荐订单时被筛掉。
 ORDER_VALUE_ALIASES: dict[tuple[str, str], OrderValue] = {
-    ("ユースベリーの調達", "normal"): OrderValue("ユースベリー", OrderVerdict.RECOMMENDED),
-    ("ムーンベリーの買取", "normal"): OrderValue("ムーンベリー", OrderVerdict.RECOMMENDED),
+    (item_name("ユースベリーの調達"), "normal"): OrderValue("ユースベリー", OrderVerdict.RECOMMENDED),
+    (item_name("ムーンベリーの買取"), "normal"): OrderValue("ムーンベリー", OrderVerdict.RECOMMENDED),
 }
 
 
 def order_value(title: str, tier: str) -> OrderValue | None:
     """按订单标题和档位查性价比；查不到返回 None。"""
-    return ORDER_VALUES.get((title, tier)) or ORDER_VALUE_ALIASES.get((title, tier))
+    normalized = item_name(title)
+    return ORDER_VALUES.get((normalized, tier)) or ORDER_VALUE_ALIASES.get((normalized, tier))
