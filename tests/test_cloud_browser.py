@@ -137,7 +137,7 @@ class BrowserTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "chrome.exe"
             exe.touch()
-            for executable, channel, path in ((None, "msedge", None), (exe, None, str(exe))):
+            for executable, channel, path in ((None, "msedge", None), (exe, None, str(exe.resolve()))):
                 with (
                     self.subTest(executable=executable),
                     patch.object(browser, "async_playwright") as playwright,
