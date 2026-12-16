@@ -275,22 +275,21 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
                 candidates.append(card)
         return candidates
 
-    def _refresh_low_value_orders(self, cards):
+    def _refresh_low_value_orders(self, cards, uncertain=frozenset()):
         recommended_only, auto_refresh = self._refresh_policy()
-        uncertain = frozenset()
         if not recommended_only and not auto_refresh:
-            return cards, uncertain
+            return cards, uncertain, False
         while True:
             candidates = self._refresh_candidates(cards, recommended_only=recommended_only, auto_refresh=auto_refresh)
             if not candidates:
-                return cards, uncertain
+                return cards, uncertain, False
             count = self._refresh_count(self.next_frame())
             if count is None:
                 self.log_warning("读取不到总刷新次数，停止自动刷新")
-                return cards, uncertain
+                return cards, uncertain, False
             if count <= 0:
                 self.log_info("总刷新次数已用完，停止自动刷新")
-                return cards, uncertain
+                return cards, uncertain, False
             target = min(
                 candidates,
                 key=lambda card: (
@@ -311,7 +310,7 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
             if after == before:
                 self.log_warning("刷新后没有读到新订单，停止自动刷新")
                 uncertain = uncertain | {old_key}
-                return cards, uncertain
+                return cards, uncertain, True
 
     def _eligible_cards(self, cards, uncertain=frozenset()):
         recommended_only, auto_refresh = self._refresh_policy()
@@ -332,9 +331,12 @@ class HomeOrderTask(OrderInterface, BaseGameTask):
         self.submitted = 0
         self.info_set(self.tr("已提交订单"), 0)
         self._board()
+        uncertain = frozenset()
+        refresh_stopped = False
         for _ in self.loop(24 * 3600, yield_frame=False):
             cards = self._scan_board()
-            cards, uncertain = self._refresh_low_value_orders(cards)
+            if not refresh_stopped:
+                cards, uncertain, refresh_stopped = self._refresh_low_value_orders(cards, uncertain=uncertain)
             cards = self._eligible_cards(cards, uncertain=uncertain)
             submit_normal = self.config.get("提交普通订单", False)
             ready = [card for card in cards if card.ready and (card.tier != "normal" or submit_normal)]
