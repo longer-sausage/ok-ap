@@ -140,14 +140,19 @@ class WindowChoiceTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch("sys.argv", ["main_cloud.py", "--profile", tmp]),
             patch("main_cloud.ctypes.windll.user32.SetProcessDpiAwarenessContext"),
             patch("main_cloud.os.chdir"),
-            patch("main.main") as open_app,
             patch.object(browser, "BrowserSession") as create,
         ):
-            main()
-            open_app.assert_called_once_with(cloud_profile=Path(tmp).resolve(), cloud_browser=None)
+            override = Path("My Browser/chrome.exe")
+            for args, expected in [([], None), (["--browser", str(override)], override.resolve())]:
+                with (
+                    self.subTest(args=args),
+                    patch("sys.argv", ["main_cloud.py", "--profile", tmp, *args]),
+                    patch("main.main") as open_app,
+                ):
+                    main()
+                    open_app.assert_called_once_with(cloud_profile=Path(tmp).resolve(), cloud_browser=expected)
             create.assert_not_called()
 
     def test_release_sync_includes_normal_entry_and_cloud_runtime(self):

@@ -3731,10 +3731,22 @@ msgstr "请返回游戏登录页，等待切换账号。"
 msgid "保存当前账号的完整任务配置快照。任务默认值变化不会影响已保存账号。"
 msgstr "保存当前账号的完整任务配置快照。任务默认值变化不会影响已保存账号。"
 
-#. cloud/launcher.py
+#: cloud/launcher.py
+msgid "云游戏"
+msgstr "云游戏"
+
+#: cloud/launcher.py
+msgid "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
+msgstr "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
+
+#: cloud/browser.py
+msgid "浏览器路径不存在：{path}"
+msgstr "浏览器路径不存在：{path}"
+
+#: cloud/launcher.py
 msgid "浏览器路径"
 msgstr "浏览器路径"
 
-#. cloud/launcher.py
+#: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "留空则使用 Microsoft Edge"

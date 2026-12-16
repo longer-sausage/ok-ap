@@ -3753,10 +3753,22 @@ msgstr "게임 로그인 화면으로 돌아가 계정 전환을 기다려 주�
 msgid "保存当前账号的完整任务配置快照。任务默认值变化不会影响已保存账号。"
 msgstr "현재 계정의 작업 설정 전체를 저장합니다. 작업 기본값이 바뀌어도 저장된 계정에는 영향을 주지 않습니다."
 
-#. cloud/launcher.py
+#: cloud/launcher.py
+msgid "云游戏"
+msgstr "클라우드 게임"
+
+#: cloud/launcher.py
+msgid "所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。"
+msgstr "선택한 프로그램은 ok-ap와 같은 권한으로 실행됩니다. 신뢰할 수 있는 Chromium 기반 브라우저만 선택하세요."
+
+#: cloud/browser.py
+msgid "浏览器路径不存在：{path}"
+msgstr "지정한 경로에서 브라우저를 찾을 수 없습니다: {path}"
+
+#: cloud/launcher.py
 msgid "浏览器路径"
 msgstr "브라우저 경로"
 
-#. cloud/launcher.py
+#: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "비워 두면 Microsoft Edge를 사용합니다"

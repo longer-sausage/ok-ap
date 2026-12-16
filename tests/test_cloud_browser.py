@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, call, patch
 
 import numpy as np
 import win32gui
+from ok.util.config import Config
 
 from cloud import browser, launcher
 from cloud.route import SuperQueueTask
@@ -143,7 +144,7 @@ class BrowserTests(unittest.TestCase):
             edge.close()
 
     def test_check_opens_and_closes_the_requested_browser_profile(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(launcher, "CLOUD_CONFIG_FOLDER", tmp):
             for args, expected in [
                 ([], browser.PROFILE),
                 (["--backend", "browser", "--profile", tmp], Path(tmp).resolve()),
@@ -162,11 +163,39 @@ class BrowserTests(unittest.TestCase):
                     check.assert_called_once_with(create.return_value, 120, False)
                     create.return_value.close.assert_called_once_with()
 
+    def test_check_uses_the_saved_cloud_browser_unless_overridden(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(launcher, "CLOUD_CONFIG_FOLDER", tmp),
+            patch("main_cloud.os.chdir"),
+            patch("main_cloud.ctypes.windll.user32.SetProcessDpiAwarenessContext"),
+            patch("cloud.launcher.check"),
+        ):
+            option = launcher.cloud_options
+            config = Config(option.name, option.default_config, folder=tmp)
+            saved = str(Path(tmp) / "My Browser" / "chrome.exe")
+            config[launcher.CLOUD_BROWSER_KEY] = saved
+            override = Path("other/msedge.exe")
+            for args, expected in [([], saved), (["--browser", str(override)], override.resolve())]:
+                with (
+                    self.subTest(args=args),
+                    patch("sys.argv", ["main_cloud.py", "--check", *args]),
+                    patch.object(browser, "BrowserSession") as create,
+                ):
+                    main()
+                    create.assert_called_once_with(browser.PROFILE, expected)
+            self.assertEqual(Config(option.name, option.default_config, folder=tmp)[launcher.CLOUD_BROWSER_KEY], saved)
+
     def test_custom_browser_replaces_the_edge_channel(self):
         with tempfile.TemporaryDirectory() as tmp:
-            exe = Path(tmp) / "chrome.exe"
-            exe.touch()
-            for executable, channel, path in ((None, "msedge", None), (exe, None, str(exe.resolve()))):
+            for name, channel, is_edge in (
+                (None, "msedge", True),
+                ("chrome.exe", None, False),
+                ("MsEdge.exe", None, True),
+            ):
+                executable = Path(tmp) / name if name else None
+                if executable:
+                    executable.touch()
                 with (
                     self.subTest(executable=executable),
                     patch.object(browser, "async_playwright") as playwright,
@@ -183,14 +212,18 @@ class BrowserTests(unittest.TestCase):
                         session.start_browser()
                     kwargs = launch.call_args.kwargs
                     self.assertEqual(kwargs["channel"], channel)
-                    self.assertEqual(kwargs["executable_path"], path)
-                    self.assertEqual("--edge-skip-compat-layer-relaunch" in kwargs["args"], executable is None)
+                    self.assertEqual(kwargs["executable_path"], str(executable.resolve()) if executable else None)
+                    self.assertEqual("--edge-skip-compat-layer-relaunch" in kwargs["args"], is_edge)
 
     def test_missing_browser_path_fails_before_launching(self):
-        session = browser.BrowserSession(".", Path("does-not-exist/chrome.exe"))
-        self.addCleanup(session.close)
-        with self.assertRaises(FileNotFoundError):
-            session.start_browser()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(browser, "async_playwright") as playwright:
+            missing = Path(tmp) / "chrome.exe"
+            session = browser.BrowserSession(tmp, missing)
+            self.addCleanup(session.close)
+            with self.assertRaises(FileNotFoundError) as error:
+                session.start_browser()
+            self.assertIn(str(missing.resolve()), str(error.exception))
+            playwright.assert_not_called()
 
     def test_unknown_backend_is_rejected_before_launch(self):
         with (

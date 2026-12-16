@@ -14,6 +14,7 @@ import cv2
 import psutil
 import win32gui
 import win32process
+from ok import og
 from ok.device.capture_methods.browser import FAKE_POINTER_LOCK_JS, FRAME_SOURCE_TIMEOUT, BrowserCaptureMethod
 from ok.device.capture_methods.browser_webrtc import TAP_JS, WebRtcFrameReceiver
 from playwright.async_api import Error as PlaywrightError
@@ -191,7 +192,10 @@ class BrowserSession(BrowserCaptureMethod):
         if not self._loop_ready.wait(5):
             raise TimeoutError("云游戏浏览器线程未就绪")
         if self.browser_executable is not None and not self.browser_executable.is_file():
-            raise FileNotFoundError(f"浏览器路径不存在：{self.browser_executable}")
+            message = "浏览器路径不存在：{path}"
+            if og.app is not None:
+                message = og.app.tr(message)
+            raise FileNotFoundError(message.format(path=self.browser_executable))
         self._run(self._start_browser_async(), timeout=45)
 
     async def _launch_browser_async(self):
@@ -217,7 +221,8 @@ class BrowserSession(BrowserCaptureMethod):
             "--force-device-scale-factor=1",
             "--window-size=1920,1080",
         ]
-        if self.browser_executable is None:
+        # An explicit Edge path still needs to keep the same process and Playwright pipe.
+        if self.browser_executable is None or self.browser_executable.name.lower() == "msedge.exe":
             args.append("--edge-skip-compat-layer-relaunch")
         self.browser = await self.playwright.chromium.launch_persistent_context(
             str(self.profile),

@@ -10,21 +10,31 @@ from ok.core.events import communicate
 from ok.core.notifications import alert_error
 from ok.device.capture_methods.browser import BrowserWindowAdapter
 from ok.device.DeviceManager import DeviceManager
+from ok.util.file import get_relative_path, read_json_file
 
 from src.interaction.cloud_game import CloudCapture, CloudInteraction
 
 # ok-script creates its named EventSignal attributes when the event bus starts.
 _devices_updated = communicate.adb_devices  # ty: ignore[missing-attribute]
 
+CLOUD_CONFIG_FOLDER = "configs/cloud"
 CLOUD_BROWSER_OPTION_NAME = "云游戏"
 CLOUD_BROWSER_KEY = "浏览器路径"
 
 cloud_options = ConfigOption(
     CLOUD_BROWSER_OPTION_NAME,
     {CLOUD_BROWSER_KEY: ""},
-    config_type={CLOUD_BROWSER_KEY: {"type": "file_selector"}},
+    description="所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。",
+    config_type={CLOUD_BROWSER_KEY: {"type": "file_selector", "filter": "*.exe"}},
     config_description={CLOUD_BROWSER_KEY: "留空则使用 Microsoft Edge"},
 )
+
+
+def saved_cloud_browser():
+    """Read the standalone launcher's setting for --check without creating or resetting configs."""
+    settings = read_json_file(get_relative_path(CLOUD_CONFIG_FOLDER, f"{cloud_options.name}.json"))
+    path = settings.get(CLOUD_BROWSER_KEY) if isinstance(settings, dict) else None
+    return path if isinstance(path, str) and path else None
 
 
 def _bind_task_input(session):
@@ -196,7 +206,7 @@ class WindowDevices(DeviceManager):
                         self._disconnect_cloud()
                         alert_error(str(exc))
                     preferred["connected"] = bool(self._session and self._session.connected())
-                # Selection can change on the UI thread while Edge is starting.
+                # Selection can change on the UI thread while the browser is starting.
                 if self.get_preferred_device() is preferred:
                     break
             if notify:
@@ -237,7 +247,7 @@ class WindowDevices(DeviceManager):
         if self._session is None:
             return
         try:
-            self._session.close()  # Releases input before disposing this private Edge context.
+            self._session.close()  # Releases input before disposing this private browser context.
         finally:
             self.capture_method = self.interaction = self._session = None
             if self._unbind is not None:

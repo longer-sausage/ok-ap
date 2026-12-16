@@ -161,7 +161,9 @@ uv run python main_debug.py
 <!-- rumdl-enable MD013 -->
 
 On Windows x64, open **Game window** at the top left of ok-ap and select
-**Official Cloud Game**. Sign in and enter the game in the dedicated Edge window.
+**Official Cloud Game**. The default browser is Microsoft Edge. To use another
+Chromium-based browser, select it under **Settings → Cloud Gaming → Browser Executable**.
+Sign in and enter the game in the dedicated browser window.
 You can minimize it while tasks run.
 [Cloud setup and diagnostics (Chinese)](cloud/README.md)
 

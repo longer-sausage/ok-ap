@@ -8,7 +8,7 @@ from ok.util.GlobalConfig import (
     is_portable_install,
 )
 
-from cloud.launcher import WindowChoiceApp, cloud_options
+from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options
 from src.config import config
 
 
@@ -22,7 +22,7 @@ def main(*, debug=False, cloud_profile=None, cloud_browser=None):
     ]
     launch_config["global_configs"] = [*launch_config.get("global_configs", ()), cloud_options]
     if cloud_profile is not None:
-        launch_config["config_folder"] = "configs/cloud"
+        launch_config["config_folder"] = CLOUD_CONFIG_FOLDER
         launch_config.pop("child_session", None)
     if debug:
         launch_config["debug"] = True
