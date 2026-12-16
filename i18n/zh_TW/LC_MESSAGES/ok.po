@@ -1775,3 +1775,15 @@ msgstr "偵測到黃光招式提示時自動按下彈反鍵。"
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方雲端遊戲"
+
+#. cloud/launcher.py
+msgid "云游戏"
+msgstr "雲遊戲"
+
+#. cloud/launcher.py
+msgid "浏览器路径"
+msgstr "瀏覽器路徑"
+
+#. cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "留空則使用 Microsoft Edge"

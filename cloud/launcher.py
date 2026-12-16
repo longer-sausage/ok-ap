@@ -5,7 +5,7 @@ import time
 
 import win32con
 import win32gui
-from ok import OK, og
+from ok import OK, ConfigOption, og
 from ok.core.events import communicate
 from ok.core.notifications import alert_error
 from ok.device.capture_methods.browser import BrowserWindowAdapter
@@ -15,6 +15,16 @@ from src.interaction.cloud_game import CloudCapture, CloudInteraction
 
 # ok-script creates its named EventSignal attributes when the event bus starts.
 _devices_updated = communicate.adb_devices  # ty: ignore[missing-attribute]
+
+CLOUD_BROWSER_OPTION_NAME = "云游戏"
+CLOUD_BROWSER_KEY = "浏览器路径"
+
+cloud_options = ConfigOption(
+    CLOUD_BROWSER_OPTION_NAME,
+    {CLOUD_BROWSER_KEY: ""},
+    config_type={CLOUD_BROWSER_KEY: {"type": "file_selector"}},
+    config_description={CLOUD_BROWSER_KEY: "留空则使用 Microsoft Edge"},
+)
 
 
 def _bind_task_input(session):
@@ -68,14 +78,19 @@ def _bind_task_input(session):
 
 
 class WindowChoiceApp(OK):
-    def __init__(self, config, *, cloud_profile=None):
+    def __init__(self, config, *, cloud_profile=None, cloud_browser=None):
         self.cloud_profile = cloud_profile
+        self.cloud_browser = cloud_browser
         super().__init__(config)
 
     def init_device_manager(self):
         if self.device_manager is None:
             self.device_manager = WindowDevices(
-                self.config, self.exit_event, self.global_config, cloud_profile=self.cloud_profile
+                self.config,
+                self.exit_event,
+                self.global_config,
+                cloud_profile=self.cloud_profile,
+                cloud_browser=self.cloud_browser,
             )
             og.device_manager = self.device_manager
 
@@ -83,15 +98,24 @@ class WindowChoiceApp(OK):
 class WindowDevices(DeviceManager):
     exit_event: threading.Event
 
-    def __init__(self, config, exit_event, global_config, *, cloud_profile=None):
+    def __init__(self, config, exit_event, global_config, *, cloud_profile=None, cloud_browser=None):
         super().__init__(config, exit_event, global_config)
         self.cloud_profile = cloud_profile
+        self.cloud_browser = cloud_browser
         self._switch = threading.RLock()
         self._closed = False
         self._session = None
         self._unbind = None
         if cloud_profile is not None:  # The legacy launcher explicitly requests this device.
             self.config["preferred"] = "browser"
+
+    def _browser_executable(self):
+        """The CLI path wins; an empty setting keeps the default Microsoft Edge."""
+        if self.cloud_browser:
+            return self.cloud_browser
+        if self.global_config is None:
+            return None
+        return self.global_config.get_config(CLOUD_BROWSER_OPTION_NAME).get(CLOUD_BROWSER_KEY) or None
 
     @property
     def cloud_selected(self):
@@ -188,7 +212,7 @@ class WindowDevices(DeviceManager):
             self.capture_method.close()
             self.capture_method = None
         communicate.overlay_source_changed.emit()  # ty: ignore[missing-attribute]
-        self._session = session = BrowserSession(self.cloud_profile or PROFILE)
+        self._session = session = BrowserSession(self.cloud_profile or PROFILE, self._browser_executable())
         self._unbind = _bind_task_input(session)
         session.start_browser()
         if self.exit_event.is_set() or not self.cloud_selected:

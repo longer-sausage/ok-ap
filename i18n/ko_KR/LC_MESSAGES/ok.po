@@ -1775,3 +1775,15 @@ msgstr "노란 섬광 공격 신호가 감지되면 자동으로 패리 키를 �
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "공식 클라우드 게임"
+
+#. cloud/launcher.py
+msgid "云游戏"
+msgstr "클라우드 게임"
+
+#. cloud/launcher.py
+msgid "浏览器路径"
+msgstr "브라우저 경로"
+
+#. cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "비워 두면 Microsoft Edge를 사용합니다"

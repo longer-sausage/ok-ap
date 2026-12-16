@@ -7,7 +7,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import win32gui
@@ -128,10 +128,39 @@ class BrowserTests(unittest.TestCase):
                     patch("cloud.launcher.check") as check,
                 ):
                     main()
-                    create.assert_called_once_with(expected)
+                    create.assert_called_once_with(expected, None)
                     create.return_value.start_browser.assert_called_once_with()
                     check.assert_called_once_with(create.return_value, 120, False)
                     create.return_value.close.assert_called_once_with()
+
+    def test_custom_browser_replaces_the_edge_channel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            exe = Path(tmp) / "chrome.exe"
+            exe.touch()
+            for executable, channel, path in ((None, "msedge", None), (exe, None, str(exe))):
+                with (
+                    self.subTest(executable=executable),
+                    patch.object(browser, "async_playwright") as playwright,
+                ):
+                    launch = AsyncMock()
+                    launch.return_value.browser = None  # Stops right after the launch call.
+                    playwright.return_value.start = AsyncMock(
+                        return_value=SimpleNamespace(chromium=SimpleNamespace(launch_persistent_context=launch))
+                    )
+                    session = browser.BrowserSession(tmp, executable)
+                    self.addCleanup(session.close)
+                    with self.assertRaises(ConnectionError):
+                        session.start_browser()
+                    kwargs = launch.call_args.kwargs
+                    self.assertEqual(kwargs["channel"], channel)
+                    self.assertEqual(kwargs["executable_path"], path)
+                    self.assertEqual("--edge-skip-compat-layer-relaunch" in kwargs["args"], executable is None)
+
+    def test_missing_browser_path_fails_before_launching(self):
+        session = browser.BrowserSession(".", Path("does-not-exist/chrome.exe"))
+        self.addCleanup(session.close)
+        with self.assertRaises(FileNotFoundError):
+            session.start_browser()
 
     def test_unknown_backend_is_rejected_before_launch(self):
         with (

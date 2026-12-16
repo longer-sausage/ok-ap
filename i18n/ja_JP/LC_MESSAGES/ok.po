@@ -1871,3 +1871,15 @@ msgstr "黄の攻撃サインを検知すると自動でパリィキーを押し
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "公式クラウドゲーム"
+
+#. cloud/launcher.py
+msgid "云游戏"
+msgstr "クラウドゲーム"
+
+#. cloud/launcher.py
+msgid "浏览器路径"
+msgstr "ブラウザーのパス"
+
+#. cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "空欄の場合は Microsoft Edge を使用します"

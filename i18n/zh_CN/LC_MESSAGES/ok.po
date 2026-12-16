@@ -1775,3 +1775,15 @@ msgstr "检测到黄光招式提示时自动按下弹反键。"
 #: cloud/launcher.py
 msgid "官方云游戏"
 msgstr "官方云游戏"
+
+#. cloud/launcher.py
+msgid "云游戏"
+msgstr "云游戏"
+
+#. cloud/launcher.py
+msgid "浏览器路径"
+msgstr "浏览器路径"
+
+#. cloud/launcher.py
+msgid "留空则使用 Microsoft Edge"
+msgstr "留空则使用 Microsoft Edge"

@@ -121,8 +121,9 @@ STREAM_STATE = """(() => {
 class BrowserSession(BrowserCaptureMethod):
     exit_event: threading.Event
 
-    def __init__(self, profile):
+    def __init__(self, profile, executable=None):
         self.profile = Path(profile).resolve()
+        self.browser_executable = Path(executable).resolve() if executable else None
         self.inputs = None
         self._screencasting = False
         self._stream_frames = threading.local()
@@ -189,6 +190,8 @@ class BrowserSession(BrowserCaptureMethod):
     def start_browser(self):
         if not self._loop_ready.wait(5):
             raise TimeoutError("云游戏浏览器线程未就绪")
+        if self.browser_executable is not None and not self.browser_executable.is_file():
+            raise FileNotFoundError(f"浏览器路径不存在：{self.browser_executable}")
         self._run(self._start_browser_async(), timeout=45)
 
     async def _launch_browser_async(self):
@@ -196,32 +199,35 @@ class BrowserSession(BrowserCaptureMethod):
         # The upstream launcher brings its page to the foreground to find its HWND.
         # Keep its private Playwright pipe, create our first window minimized and
         # find it by the dedicated browser process, independently of its page title.
+        args = [
+            "--remote-debugging-pipe",
+            f"--user-data-dir={self.profile}",
+            # Keep Playwright's pipe attached when ok-ap runs as administrator
+            # or Windows applies a compatibility layer.
+            "--enable-automation",
+            "--no-startup-window",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-sync",
+            "--disable-background-networking",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-features=CalculateNativeWinOcclusion",
+            "--force-device-scale-factor=1",
+            "--window-size=1920,1080",
+        ]
+        if self.browser_executable is None:
+            args.append("--edge-skip-compat-layer-relaunch")
         self.browser = await self.playwright.chromium.launch_persistent_context(
             str(self.profile),
-            channel="msedge",
+            channel=None if self.browser_executable else "msedge",
+            executable_path=str(self.browser_executable) if self.browser_executable else None,
             headless=False,
             ignore_default_args=True,
             viewport={"width": SIZE[0], "height": SIZE[1]},
             device_scale_factor=1,
-            args=[
-                "--remote-debugging-pipe",
-                f"--user-data-dir={self.profile}",
-                # Keep Playwright's pipe attached when ok-ap runs as administrator
-                # or Windows applies a compatibility layer.
-                "--enable-automation",
-                "--edge-skip-compat-layer-relaunch",
-                "--no-startup-window",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-sync",
-                "--disable-background-networking",
-                "--disable-background-timer-throttling",
-                "--disable-renderer-backgrounding",
-                "--disable-backgrounding-occluded-windows",
-                "--disable-features=CalculateNativeWinOcclusion",
-                "--force-device-scale-factor=1",
-                "--window-size=1920,1080",
-            ],
+            args=args,
         )
         await self.browser.add_init_script(script=f"({FAKE_POINTER_LOCK_JS})();\n{GUARD};\n{STREAM_STATE}")
         browser = self.browser.browser

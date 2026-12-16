@@ -11,6 +11,7 @@ def main():
     parser.add_argument("--help", action="help")
     parser.add_argument("--backend", choices=("browser",), help=argparse.SUPPRESS)
     parser.add_argument("--profile", type=Path, help="云游戏专用浏览器配置目录")
+    parser.add_argument("--browser", type=Path, help="云游戏浏览器可执行文件，留空则使用 Microsoft Edge")
     parser.add_argument("--check", action="store_true", help="等待并验证一帧云游戏画面后退出")
     parser.add_argument("--enter", action="store_true", help="检查时自动点击官网大厅的「继续游戏」，恢复现有串流")
     parser.add_argument("--timeout", type=float, default=120, help="等待串流的秒数")
@@ -19,6 +20,7 @@ def main():
     if args.enter and not args.check:
         parser.error("--enter 需要配合 --check 使用")
     profile = args.profile.resolve() if args.profile else None
+    browser = args.browser.resolve() if args.browser else None
     os.chdir(Path(__file__).resolve().parent)
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     from cloud.browser import PROFILE, BrowserSession
@@ -26,11 +28,11 @@ def main():
     if not args.check:
         from main import main as launch_ok_ap
 
-        return launch_ok_ap(cloud_profile=profile or PROFILE)
+        return launch_ok_ap(cloud_profile=profile or PROFILE, cloud_browser=browser)
 
     from cloud.launcher import check
 
-    with closing(BrowserSession(profile or PROFILE)) as session:
+    with closing(BrowserSession(profile or PROFILE, browser)) as session:
         session.start_browser()
         check(session, args.timeout, args.enter)
 

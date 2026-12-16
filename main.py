@@ -2,11 +2,11 @@ import os
 
 from ok.util.GlobalConfig import CREATE_DESKTOP_SHORTCUT, CREATE_START_MENU_SHORTCUT, create_basic_options
 
-from cloud.launcher import WindowChoiceApp
+from cloud.launcher import WindowChoiceApp, cloud_options
 from src.config import config
 
 
-def main(*, debug=False, cloud_profile=None):
+def main(*, debug=False, cloud_profile=None, cloud_browser=None):
     import pyappify
 
     launch_config = config.copy()
@@ -14,6 +14,7 @@ def main(*, debug=False, cloud_profile=None):
         ["cloud.window_route", name] if name == "RunRouteTask" else [module, name]
         for module, name in config["onetime_tasks"]
     ]
+    launch_config["global_configs"] = [*launch_config.get("global_configs", ()), cloud_options]
     if cloud_profile is not None:
         launch_config["config_folder"] = "configs/cloud"
         launch_config.pop("child_session", None)
@@ -21,7 +22,7 @@ def main(*, debug=False, cloud_profile=None):
         launch_config["debug"] = True
 
     if pyappify.pyappify_version:
-        WindowChoiceApp(launch_config, cloud_profile=cloud_profile).start()
+        WindowChoiceApp(launch_config, cloud_profile=cloud_profile, cloud_browser=cloud_browser).start()
         return
 
     # Use ok-script 3.0.23+'s official switch to disable PyAppify update/launcher/shortcut hooks in dev checkouts.
@@ -32,7 +33,7 @@ def main(*, debug=False, cloud_profile=None):
     basic_options.default_config.update(shortcut_defaults)
     launch_config["global_configs"] = [*launch_config.get("global_configs", ()), basic_options]
 
-    app = WindowChoiceApp(launch_config, cloud_profile=cloud_profile)
+    app = WindowChoiceApp(launch_config, cloud_profile=cloud_profile, cloud_browser=cloud_browser)
     # ok-script rewrites shortcut defaults during Basic Options registration.
     basic_options.default_config.update(shortcut_defaults)
     app.start()

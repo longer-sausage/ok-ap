@@ -16,7 +16,7 @@ from ok.ui.qt.shell.connection import ConnectionPopover
 from PySide6.QtWidgets import QApplication, QWidget
 
 from cloud import browser
-from cloud.launcher import WindowDevices
+from cloud.launcher import CLOUD_BROWSER_KEY, WindowDevices
 from cloud.window_route import RunRouteTask
 from src.core.game_window import ManualCaptureError, capture_manual_frame
 from src.interaction import mouse
@@ -123,6 +123,18 @@ class WindowChoiceTests(unittest.TestCase):
             self.assertIsInstance(manager.interaction, GameChildSessionInteraction)
             logoff.assert_not_called()
 
+    def test_browser_executable_prefers_the_cli_then_the_setting(self):
+        settings = SimpleNamespace(get_config=lambda name: {CLOUD_BROWSER_KEY: "from-setting.exe"})
+        self.assertIsNone(self.manager._browser_executable())
+        self.manager.global_config = settings
+        self.assertEqual(self.manager._browser_executable(), "from-setting.exe")
+        self.manager.cloud_browser = "from-cli.exe"
+        self.assertEqual(self.manager._browser_executable(), "from-cli.exe")
+
+    def test_empty_setting_keeps_the_default_edge(self):
+        self.manager.global_config = SimpleNamespace(get_config=lambda name: {CLOUD_BROWSER_KEY: ""})
+        self.assertIsNone(self.manager._browser_executable())
+
     def test_legacy_launcher_preselects_cloud_in_the_normal_app(self):
         from main_cloud import main
 
@@ -135,7 +147,7 @@ class WindowChoiceTests(unittest.TestCase):
             patch.object(browser, "BrowserSession") as create,
         ):
             main()
-            open_app.assert_called_once_with(cloud_profile=Path(tmp).resolve())
+            open_app.assert_called_once_with(cloud_profile=Path(tmp).resolve(), cloud_browser=None)
             create.assert_not_called()
 
     def test_release_sync_includes_normal_entry_and_cloud_runtime(self):
