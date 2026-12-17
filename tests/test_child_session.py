@@ -777,6 +777,14 @@ class TestChildSessionHostPatch(unittest.TestCase):
         threads.Thread.side_effect = lambda *, target, **kw: SimpleNamespace(start=target)
         return tab, client, lambda: ChildSessionTab._apply_status(tab, status)
 
+    def test_first_status_before_any_disconnect_has_no_launch_marker(self):
+        tab, client, refresh = self._auto_launch_tab()
+        # The framework does not initialize this project-specific attribute.
+        del tab._auto_launched_session
+        refresh()
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "launch"])
+
     def test_cloud_selection_never_falls_back_to_saved_pc_exe(self):
         tab, client, refresh = self._auto_launch_tab()
         dm = tab.device_manager

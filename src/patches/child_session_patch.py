@@ -133,7 +133,7 @@ def install_child_session_patch() -> None:
             if kind not in ("windows", "browser"):
                 return
             target = (tab._launch_generation, session_id, kind)
-            if tab._auto_launched_session == target:
+            if getattr(tab, "_auto_launched_session", None) == target:
                 return
             if _controller_starting():
                 # StartController owns this attempt, including cancellation.
