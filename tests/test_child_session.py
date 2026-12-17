@@ -580,6 +580,9 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(
             patch.object(ChildSessionTab, "_on_login_complete", ChildSessionTab._on_login_complete)
         )
+        self.stack.enter_context(
+            patch.object(ChildSessionTab, "_start_agent_launcher", ChildSessionTab._start_agent_launcher)
+        )
         self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", ChildSessionTab._apply_status))
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
@@ -621,6 +624,24 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
         )
         self.stack.enter_context(patch.object(child_session_patch, "_PATCH_INSTALLED", False))
+
+    def test_connected_waits_for_windows_login_before_launching_agent(self):
+        from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
+
+        tab = cast(Any, SimpleNamespace())
+        tab._disposed = tab._stopping = tab._logged_in = False
+        tab.view = SimpleNamespace(is_connected=True)
+        tab.refresh = Mock()
+        with (
+            patch.object(ChildSessionTab, "_start_agent_launcher", autospec=True) as launch,
+            patch.object(win_api, "termservice_pid", return_value=42),
+        ):
+            child_session_patch.install_child_session_patch()
+            tab._start_agent_launcher = ChildSessionTab._start_agent_launcher.__get__(tab)
+            ChildSessionTab._on_connected(tab)
+            launch.assert_not_called()
+            ChildSessionTab._on_login_complete(tab)
+            launch.assert_called_once_with(tab)
 
     def test_patch_wires_agent_script_timestamps_migration_stop_and_full_path(self):
         client = _FakeChildClient()

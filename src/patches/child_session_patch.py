@@ -46,6 +46,7 @@ class _PatchableHost(Protocol):
 
 
 class _PatchableChildSessionTab(Protocol):
+    _start_agent_launcher: Callable[..., object]
     _on_login_complete: Callable[..., object]
     _apply_status: Callable[..., object]
     _on_disconnected: Callable[..., object]
@@ -98,6 +99,7 @@ def install_child_session_patch() -> None:
     except Exception:
         ChildSessionTab = None
     if ChildSessionTab is not None:
+        original_start_agent_launcher = ChildSessionTab._start_agent_launcher
         original_on_login_complete = ChildSessionTab._on_login_complete
         original_apply_status = ChildSessionTab._apply_status
         original_on_disconnected = ChildSessionTab._on_disconnected
@@ -192,6 +194,14 @@ def install_child_session_patch() -> None:
                 daemon=True,
             ).start()
 
+        @wraps(original_start_agent_launcher)
+        def start_agent_after_login(self):
+            # Connected can fire on the Windows sign-in screen. Launching then can
+            # give SYSTEM the per-session mutex and hide agent state from the user.
+            # LoginComplete sets _logged_in and calls this method again.
+            if self._logged_in:
+                return original_start_agent_launcher(self)
+
         @wraps(original_on_login_complete)
         def on_login_complete_with_guard(self):
             if self._disposed or self._stopping or not self.view.is_connected:
@@ -233,6 +243,7 @@ def install_child_session_patch() -> None:
             return result
 
         tab_target = cast(_PatchableChildSessionTab, ChildSessionTab)
+        tab_target._start_agent_launcher = start_agent_after_login
         tab_target._on_login_complete = on_login_complete_with_guard
         tab_target._apply_status = apply_status_with_auto_launch
         tab_target._on_disconnected = on_disconnected_reset_auto_launch
