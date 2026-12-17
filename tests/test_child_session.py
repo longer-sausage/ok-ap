@@ -866,6 +866,42 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.assertEqual([cmd for cmd, _ in client.calls], ["configure"])
         dm.start.assert_called_once_with()
 
+    def test_switch_back_to_pc_before_a_cloud_refresh_retries_cancelled_launch(self):
+        tab, client, refresh = self._auto_launch_tab()
+        device = tab.device_manager.get_preferred_device
+        pc = device.return_value
+        original = client.call
+
+        def switch(cmd, **kwargs):
+            device.return_value = {"device": "browser", "imei": "browser"}
+            return original(cmd, **kwargs)
+
+        client.call = switch
+        refresh()
+        client.call = original
+        device.return_value = pc
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "configure", "launch"])
+
+    def test_old_pc_worker_cannot_resume_after_cloud_and_new_pc_attempt(self):
+        tab, client, refresh = self._auto_launch_tab()
+        device = tab.device_manager.get_preferred_device
+        pc = device.return_value
+        original = client.call
+
+        def switch_and_refresh(cmd, **kwargs):
+            result = original(cmd, **kwargs)
+            client.call = original
+            device.return_value = {"device": "browser", "imei": "browser"}
+            refresh()
+            device.return_value = pc
+            refresh()
+            return result
+
+        client.call = switch_and_refresh
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "configure", "launch"])
+
     def test_controller_cancellation_does_not_trigger_a_late_auto_launch(self):
         tab, client, refresh = self._auto_launch_tab()
         controller = SimpleNamespace(starting=True)

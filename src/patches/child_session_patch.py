@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import wraps
 from threading import local
 from typing import Protocol, cast
@@ -34,6 +35,12 @@ from src.interaction.child_session import (
 logger = Logger.get_logger(__name__)
 
 _PATCH_INSTALLED = False
+
+
+@dataclass(eq=False)
+class _LaunchAttempt:
+    target: tuple[int, int, str]
+    retry: bool = False
 
 
 def child_session_agent_script() -> str:
@@ -133,21 +140,23 @@ def install_child_session_patch() -> None:
             if kind not in ("windows", "browser"):
                 return
             target = (tab._launch_generation, session_id, kind)
-            if getattr(tab, "_auto_launched_session", None) == target:
+            previous = getattr(tab, "_auto_launched_session", None)
+            if previous is not None and previous.target == target and not previous.retry:
                 return
+            attempt = _LaunchAttempt(target)
             if _controller_starting():
                 # StartController owns this attempt, including cancellation.
-                tab._auto_launched_session = target
+                tab._auto_launched_session = attempt
                 return
             if kind == "browser":
                 # WindowDevices owns the configured browser and its connection thread.
                 if device.get("imei") == "browser":
-                    tab._auto_launched_session = target
+                    tab._auto_launched_session = attempt
                     if not device.get("connected"):
                         dm.start()
                 return
             if exists:
-                tab._auto_launched_session = target
+                tab._auto_launched_session = attempt
                 return
             path = _resolve_game_exe_path(dm, device)
             if not path:
@@ -159,20 +168,24 @@ def install_child_session_patch() -> None:
             if tab._launch_attempts >= 3:
                 return
             tab._launch_attempts += 1
-            tab._auto_launched_session = target
+            tab._auto_launched_session = attempt
             args = child_session_launch_arguments(getattr(tab, "app_config", None), include_dx11=True)
             window_spec = host.window_spec(getattr(tab, "windows_config", None) or {})
             client = tab.device_manager.child_session_client()
 
             def _current() -> bool:
-                return (
-                    not tab._disposed
-                    and not tab._stopping
-                    and tab._launch_generation == target[0]
-                    and tab._auto_launched_session == target
-                    and _selected_device(dm).get("device") == "windows"
-                    and not _controller_starting()
-                )
+                if (
+                    tab._disposed
+                    or tab._stopping
+                    or tab._launch_generation != target[0]
+                    or tab._auto_launched_session is not attempt
+                    or _controller_starting()
+                ):
+                    return False
+                if _selected_device(dm).get("device") != "windows":
+                    attempt.retry = True
+                    return False
+                return True
 
             def _worker() -> None:
                 try:
@@ -186,7 +199,7 @@ def install_child_session_patch() -> None:
                 except Exception as exc:
                     logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
                     if _current():
-                        tab._auto_launched_session = None
+                        attempt.retry = True
 
             threading.Thread(
                 target=_worker,
