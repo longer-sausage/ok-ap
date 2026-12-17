@@ -1,0 +1,4 @@
+interface:
+  display_name: "ok-ap Tasks"
+  short_description: "Develop ok-ap tasks with project-aware checks"
+  default_prompt: "Use $ok-script-tasks to create or update an ok-ap task following the repository rules."
