@@ -23,7 +23,7 @@ from src.interaction import mouse
 from src.interaction.child_session import GameChildSessionInteraction
 from src.interaction.cloud_game import CloudCapture, CloudInteraction
 from src.route.navigation import RouteKeys
-from tests.test_cloud_browser import FIXTURE_ORIGIN, OfflineBrowser
+from tests.test_cloud_browser import FIXTURE_ORIGIN, OfflineBrowser, requires_edge
 
 
 class WindowChoiceTests(unittest.TestCase):
@@ -199,7 +199,7 @@ class WindowChoiceTests(unittest.TestCase):
                     capture_manual_frame(self.manager)
                 frame.assert_called_once()
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_game_window_picker_opens_stream_with_windows_compat_layer_and_switches_back(self):
         qt = QApplication.instance() or QApplication([])
         parent = QWidget()

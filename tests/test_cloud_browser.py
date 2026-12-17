@@ -10,7 +10,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import numpy as np
+import pywintypes
 import win32gui
+import win32net
+import win32netcon
 from ok.util.config import Config
 
 from cloud import browser, launcher
@@ -24,6 +27,25 @@ from src.route.navigation import RouteKeys
 from src.route.store import RoutePose
 
 FIXTURE_ORIGIN = "https://ap-fixture.invalid"
+
+
+def edge_test_blocker():
+    if os.environ.get("OK_AP_CLOUD_TEST") != "1":
+        return "requires Windows with Microsoft Edge and OK_AP_CLOUD_TEST=1"
+    # Fresh Edge profiles can each generate a failed Windows logon (Chromium 562403601).
+    # Local policy cannot establish a domain account's lockout threshold.
+    try:
+        if win32net.NetGetJoinInformation()[1] != win32netcon.NetSetupWorkgroupName:
+            return "cannot verify account lockout policy outside a Windows workgroup"
+        if win32net.NetUserModalsGet("", 3).get("lockout_threshold") != 0:
+            return "fresh Edge profiles may lock the Windows account; use an isolated test machine"
+    except (pywintypes.error, OSError):
+        return "unable to read Windows account lockout policy"
+    return None
+
+
+_edge_blocker = edge_test_blocker()
+requires_edge = unittest.skipIf(bool(_edge_blocker), _edge_blocker or "")
 
 
 class OfflineBrowser(browser.BrowserSession):
@@ -54,6 +76,23 @@ class OfflineBrowser(browser.BrowserSession):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_edge_guard_checks_policy_before_opening_fresh_profiles(self):
+        with (
+            patch.dict(os.environ, OK_AP_CLOUD_TEST="1"),
+            patch.object(
+                win32net, "NetGetJoinInformation", return_value=("group", win32netcon.NetSetupWorkgroupName)
+            ) as join,
+            patch.object(win32net, "NetUserModalsGet") as policy,
+        ):
+            policy.return_value = {"lockout_threshold": 10}
+            self.assertIsNotNone(edge_test_blocker())
+            policy.return_value = {"lockout_threshold": 0}
+            self.assertIsNone(edge_test_blocker())
+            join.return_value = ("domain", win32netcon.NetSetupDomainName)
+            self.assertIsNotNone(edge_test_blocker())
+            join.side_effect = OSError("unavailable")
+            self.assertIsNotNone(edge_test_blocker())
+
     def setUp(self):
         self.bindings = self.enterContext(patch.object(key_mapping, "_bindings", {}))
 
@@ -120,7 +159,7 @@ class BrowserTests(unittest.TestCase):
             self.assertIsNone(capture.get_frame())
             self.assertIsNone(capture.stream_frame_id)
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_official_exit_overlay_and_queue_control(self):
         from playwright.sync_api import sync_playwright
 
@@ -252,7 +291,7 @@ class BrowserTests(unittest.TestCase):
             windows.ShowWindow.assert_not_called()
             windows.SetForegroundWindow.assert_not_called()
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_minimized_upstream_stream_and_route_input_offline(self):
         origin = FIXTURE_ORIGIN
 
@@ -459,7 +498,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(session._run(session._install_tap_async())[0], "ok", session.messages)
         return session, capture, CloudInteraction(capture, window)
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_repeated_webrtc_requests_keep_the_decoded_frame_id(self):
         session, capture, _ = self.open_offline_game()
         session._run(session.page.wait_for_function("__okApStream()?.at(-1) != null", polling=30))
@@ -475,7 +514,7 @@ class BrowserTests(unittest.TestCase):
         self.assertIsNotNone(capture.get_frame())
         self.assertNotEqual(capture.stream_frame_id, first)
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_mapped_keyboard_events_reach_the_offline_game(self):
         session, _, device = self.open_offline_game()
         self.bindings.update({"shift": "ctrl", "f": "g", "g": "f"})
@@ -497,7 +536,7 @@ class BrowserTests(unittest.TestCase):
             ],
         )
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_direct_route_renewal_expires_once_while_capture_is_blocked(self):
         session, capture, device = self.open_offline_game()
         first = time.monotonic() + 0.55
@@ -526,7 +565,7 @@ class BrowserTests(unittest.TestCase):
             finally:
                 resume.set()
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_down_receipt_can_arrive_after_browser_release(self):
         session, _, device = self.open_offline_game()
         entered, resume = threading.Event(), threading.Event()
@@ -587,7 +626,7 @@ class BrowserTests(unittest.TestCase):
             self.assertFalse(pending.result(2))
         self.assertEqual(session.evaluate("events.filter(e => e.code === 'KeyW')"), [])
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_drag_reflow_and_matching_move_wheel_receipts(self):
         session, _, device = self.open_offline_game()
         evaluate = session.evaluate
@@ -638,7 +677,7 @@ class BrowserTests(unittest.TestCase):
         device.scroll(450, 550, 1)
         self.assertEqual(evaluate("events.filter(e => e.kind === 'wheel').length"), 1)
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_game_track_is_bound_before_reading_and_canvas_uses_its_own_track(self):
         session, capture, _ = self.open_offline_game()
         evaluate = session.evaluate
@@ -661,7 +700,7 @@ class BrowserTests(unittest.TestCase):
         session._run(session.page.goto(FIXTURE_ORIGIN + "/cloudgame"))
         self.assertNotEqual(evaluate(permission), "granted")
 
-    @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
+    @requires_edge
     def test_modifier_masks_and_ambiguous_down_receipts(self):
         session, _, device = self.open_offline_game()
         evaluate = session.evaluate
