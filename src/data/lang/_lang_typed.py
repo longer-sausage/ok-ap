@@ -109,67 +109,33 @@ class ExampleModule(_LangModuleBaseT):
     """取消"""
 
 
-class HomeModule(_LangModuleBaseT):
-    """home — OCR 语言节点（值取自 zh_CN）"""
-
-    little_bobo: re.Pattern[str]
-    """小份波波饼$"""
-
-
-class HomeMillModule(_LangModuleBaseT):
-    """home_mill — OCR 语言节点（值取自 zh_CN）"""
-
-    working: re.Pattern[str]
-    """(?i)^(?:工作中)$"""
-
-    ready: re.Pattern[str]
-    """(?i)^(?:待收取)$"""
-
-    crafted: re.Pattern[str]
-    """(?i)^(?:制作完成|製作完成)[!！]?$"""
-
-    product_salt: re.Pattern[str]
-    """(?i)(?:盐|鹽)"""
-
-    product_wheat_flour: re.Pattern[str]
-    """(?i)(?:金麦面粉|金麥麵粉)"""
-
-    product_moon_potato: re.Pattern[str]
-    """(?i)(?:新月薯泥)"""
-
-    product_wolf_pepper: re.Pattern[str]
-    """(?i)(?:狼椒粉)"""
-
-    product_tomato_sauce: re.Pattern[str]
-    """(?i)(?:红茄酱|紅茄醬)"""
-
-    product_corn_flour: re.Pattern[str]
-    """(?i)(?:玉米粉)"""
-
-    product_pie_flour: re.Pattern[str]
-    """(?i)(?:派派粉)"""
-
-
 class HomeOrderModule(_LangModuleBaseT):
     """home_order — OCR 语言节点（值取自 zh_CN）"""
 
-    normal: re.Pattern[str]
-    """(?i)^(?:普通)$"""
+    praise_compass: str
+    """恩赞星律罗盘"""
 
-    intermediate: re.Pattern[str]
-    """(?i)^(?:中级)$"""
+    fertility_compass: str
+    """丰壤星律罗盘"""
 
-    advanced: re.Pattern[str]
-    """(?i)^(?:高级)$"""
 
-    building_source: re.Pattern[str]
-    """(?i)家[园圆][\\s.·:：—–\\-]+(.+)"""
+class HomeProductionModule(_LangModuleBaseT):
+    """home_production — OCR 语言节点（值取自 zh_CN）"""
 
-    external_source: re.Pattern[str]
-    """(?i)掉落|采集|野外|采矿|种植|捕捞"""
+    start_hatching: re.Pattern[str]
+    """^开始孵化$"""
 
-    queue_idle: re.Pattern[str]
-    """(?i)^(?:空闲中?)$"""
+    hatch_card_prompt: re.Pattern[str]
+    """(?=.*星结卡)(?=.*孵化)(?=.*消耗)"""
+
+    no_upgrade_chance: re.Pattern[str]
+    """升星概率[:：]?无"""
+
+    prefer_low_quality: re.Pattern[str]
+    """(?:优先低品质食材|优先低星(?:级)?食材)"""
+
+    prefer_high_quality: re.Pattern[str]
+    """(?:优先高品质食材|优先高星(?:级)?食材)"""
 
 
 class LoginModule(_LangModuleBaseT):
@@ -336,6 +302,12 @@ class MapUiModule(_LangModuleBaseT):
     flying: re.Pattern[str]
     """退出骑乘|提升高度|降低高度"""
 
+    kibo_recall: re.Pattern[str]
+    """唤回奇波"""
+
+    kibo_summon: re.Pattern[str]
+    """召出奇波"""
+
     marker_distance: re.Pattern[str]
     """(?i)^\\s*[0-9]{1,4}\\s*[m米]\\s*$"""
 
@@ -376,8 +348,14 @@ class MapUiModule(_LangModuleBaseT):
 class ResourceGatheringModule(_LangModuleBaseT):
     """resource_gathering — OCR 语言节点（值取自 zh_CN）"""
 
+    egg_name: re.Pattern[str]
+    """蛋|卵"""
+
+    gather_result: re.Pattern[str]
+    """(?i)^\\s*(?:GET|获得)\\s*[!！]?\\s*$"""
+
     blocked_label: re.Pattern[str]
-    """伐木[场場]|元素祭[坛壇]|[寻尋][觅覓][潜潛][影景]|修[复復]|坐[骑騎]挑[战戰]|奇波[变變]身|建造|星[辉輝][矿礦][场場]|[采採]石[场場]|[采採]集小屋|[调調][查査]|商店|[阅閱][读讀]|互[动動]|前往|[层層]|[触觸]摸花瓣|推[动動]|按[压壓]|[开開][启啟]玩法|[采採][矿礦][场場]|[对對][话話]|投食[点點]|[开開]始|看[书書]|深藏器中[·・•‧]?[乌烏]咪|藏在[这這][里裡裏]|堆[叠疊]抱枕|[继繼][续續]前[进進]|下一[阶階]段|[结結]束教程|退出副本"""
+    """伐木[场場]|元素祭[坛壇]|[寻尋][觅覓][潜潛][影景]|修[复復]|坐[骑騎]挑[战戰]|奇波[变變]身|建造|星[辉輝][矿礦][场場]|[采採]石[场場]|[采採]集小屋|[调調][查査]|商店|小[铺鋪舖]|[阅閱][读讀]|互[动動]|前往|[层層]|[触觸]摸花瓣|推[动動]|按[压壓]|[开開][启啟]玩法|[采採][矿礦][场場]|[对對][话話]|投食[点點]|[开開]始|看[书書]|深藏器中[·・•‧]?[乌烏]咪|藏在[这這][里裡裏]|堆[叠疊]抱枕|[继繼][续續]前[进進]|下一[阶階]段|[结結]束教程|退出副本"""
 
 
 class SkipDialogModule(_LangModuleBaseT):
@@ -393,9 +371,8 @@ class _LangAccessorTyped:
     cloud_route: CloudRouteModule
     commission: CommissionModule
     example: ExampleModule
-    home: HomeModule
-    home_mill: HomeMillModule
     home_order: HomeOrderModule
+    home_production: HomeProductionModule
     login: LoginModule
     map_names: MapNamesModule
     map_ui: MapUiModule

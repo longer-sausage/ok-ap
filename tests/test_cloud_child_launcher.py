@@ -13,8 +13,11 @@ class ConfigureTests(unittest.TestCase):
         child_launcher._runtime = None
 
     def test_configure_selects_the_child_session_path(self):
+        from cloud.launcher import WindowChoiceApp
         from src import config as app_config
 
+        self.enterContext(patch.object(WindowChoiceApp, "init_device_manager"))
+        self.enterContext(patch.object(child_launcher, "Config", return_value={}))
         saved = dict(app_config.config)
         try:
             child_launcher.configure(Path("C:/tmp/child-profile"))
@@ -274,6 +277,52 @@ class EntryTests(unittest.TestCase):
             main()
             configure.assert_called_once()
             app_main.assert_called_once_with()
+
+    def test_child_entry_reaches_device_manager_patch(self):
+        from ok import OK, og
+
+        from cloud.launcher import WindowChoiceApp
+        from main_cloud import main
+        from src.config import config
+
+        class DeviceManagerReady(Exception):
+            pass
+
+        def init(app, launch_config):
+            app.config = launch_config
+            app.device_manager = MagicMock()
+            app.device_manager.config = {}
+            app.do_init()
+
+        with (
+            patch("sys.argv", ["main_cloud.py", "--backend", "child"]),
+            patch("main_cloud.os.chdir"),
+            patch("main_cloud.ctypes.windll.user32.SetProcessDpiAwarenessContext"),
+            patch("pyappify.is_package_install", return_value=False),
+            patch("pyappify.pyappify_version", "test"),
+            patch.dict(config),
+            patch.object(og, "device_manager"),
+            patch.object(OK, "__init__", init),
+            patch.object(WindowChoiceApp, "init_device_manager"),
+            patch.object(child_launcher, "Config", return_value={}),
+            patch.object(child_launcher, "_runtime", None),
+            patch.object(child_launcher, "_patch_device_manager", side_effect=DeviceManagerReady) as install,
+        ):
+            with self.assertRaises(DeviceManagerReady):
+                main()
+            self.assertIsInstance(child_launcher.runtime(), child_launcher.ChildCloudRuntime)
+            install.assert_called_once_with(child_launcher.runtime())
+
+    def test_child_rejects_browser_override(self):
+        with (
+            patch("sys.argv", ["main_cloud.py", "--backend", "child", "--browser", "chrome.exe"]),
+            patch("sys.stderr"),
+            self.assertRaises(SystemExit) as error,
+        ):
+            from main_cloud import main
+
+            main()
+        self.assertEqual(error.exception.code, 2)
 
     def test_check_is_rejected_for_the_child_backend(self):
         with (

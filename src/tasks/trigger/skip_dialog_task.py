@@ -74,17 +74,17 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
         只认按钮外观，不读弹窗文字，因此孵化消耗、微粒溢出、邮件已领完等
         各种提示框都由同一段逻辑处理。
         """
-        frame = self.frame
-        if frame is None:
-            return False
-        confirm = self._confirm_popup_button(frame)
-        if confirm is None:
-            return False
-        if checkbox := self._remember_checkbox(frame):
-            self.click(checkbox, after_sleep=0.2)
-        logger.info("检测到提示弹窗，点击确认")
-        self.click(confirm)
-        return True
+        handled = False
+        for frame in self.loop(5, raise_if_time_out=False):
+            if frame is None:
+                continue
+            confirm = self._confirm_popup_button(frame)
+            if confirm is None:
+                return handled
+            checkbox = self._remember_checkbox(frame)
+            self.click(checkbox or confirm, after_sleep=0.35)
+            handled = True
+        return handled
 
     def _find_tutorial_close(self, frame=None):
         if frame is None:
@@ -122,6 +122,8 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
     def handle_dialog(self):
         time = self.active_time()
         for frame in self.loop(5, raise_if_time_out=False):
+            if frame is None:
+                continue
             # 优先处理 Skip
             if skip_dialog := self.find_one(FeatureList.skip_dialog, frame=frame):
                 self.click(skip_dialog)
@@ -143,32 +145,31 @@ class SkipDialogTask(BaseGameTask, TriggerTask):
                 break
 
     def handle_tutorial(self):
-        while True:
-            clicked = False
-            for frame in self.loop(5, raise_if_time_out=False):
-                if close_btn := self._find_tutorial_close(frame=frame):
-                    self.click(close_btn)
-                    clicked = True
-                    break
-
-                if feat := self.find_one(FeatureList.tutorial_arrow_right):
-                    self.click(feat)
-                    clicked = True
-                    break
-
+        last_seen = self.active_time()
+        for frame in self.loop(60, raise_if_time_out=False):
+            if frame is None:
+                continue
+            target = self._find_tutorial_close(frame=frame) or self.find_one(
+                FeatureList.tutorial_arrow_right, frame=frame
+            )
+            if target:
+                self.click(target, after_sleep=0.3)
+                last_seen = self.active_time()
+            elif self.active_time() - last_seen >= 5:
+                return
+            else:
                 self.sleep(0.05)
-
-            if not clicked:
-                break
 
     def run(self):
         frame = self.frame
+        if frame is None:
+            return
         if self.find_one(FeatureList.skip_dialog, frame=frame) or self._is_open_skip_popup(frame):
             logger.info("检测到跳过对话框，开始处理")
             self.handle_dialog()
             return
 
-        if self.find_one(FeatureList.tutorial_arrow_right) or self._find_tutorial_close():
+        if self.find_one(FeatureList.tutorial_arrow_right, frame=frame) or self._find_tutorial_close(frame):
             logger.info("检测到教程，开始处理")
             self.handle_tutorial()
             return

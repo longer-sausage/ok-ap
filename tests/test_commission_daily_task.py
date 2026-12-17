@@ -46,7 +46,7 @@ def _imread(path: Path) -> np.ndarray:
 class TestCommissionButtons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.auto_off = _imread(SCREENSHOTS / "screenshot_20260924_233956.png")
         cls.battle = _imread(SCREENSHOTS / "screenshot_20260924_235313.png")
@@ -120,7 +120,8 @@ class TestCommissionCombat(unittest.TestCase):
         task.config = {}
         task.ui_ensure = Mock()
         task.sleep = Mock()
-        task.ui_page_appear = lambda page: task.frame == "board"
+        task._ui_page_appear_in_frame = lambda page, frame=None: frame == "board"
+        task.is_loading_screen = Mock(return_value=False)
         task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
         states = {
             "entry": initially_on,
@@ -209,7 +210,7 @@ class TestCommissionOcr(unittest.TestCase):
         for size in ((1920, 1080), (2560, 1440)):
             with self.subTest(size=size):
                 clicks = self.replay_chest(size)
-                expected = [(1227, 409), (1252, 457), (1399, 749), (1281, 943)]
+                expected = [(1227, 409), (1252, 457), (1399, 749), (1399, 749), (1281, 943)]
                 for (x, y), (ex, ey) in zip(clicks, expected, strict=True):
                     self.assertAlmostEqual(x * 1920 / size[0], ex, delta=10)
                     self.assertAlmostEqual(y * 1080 / size[1], ey, delta=10)
@@ -226,18 +227,37 @@ class TestCommissionOcr(unittest.TestCase):
         self.assertEqual(task._read_power(default, CHEST_POWER_BOX), 46)
 
         def frames():
-            # 确认后弹窗多停留一帧，不能重复提交。
+            # 第一次领取被吞，同一倍数和体力仍清晰可见时补发。
             for frame in (default, options, selected, selected, result, board):
                 task.executor.frame = frame
                 yield frame
 
         task.executor.next_frame.side_effect = frames()
         task._game_auto_combat_enabled = Mock(return_value=None)
-        task.ui_page_appear = lambda page: task.frame is board
+        task._ui_page_appear_in_frame = lambda page, frame: frame is board
         task.sleep = Mock()
         task.click = Mock()
         task._finish_commission(True, COMMISSION_COSTS["daily_material"])
         return [call.args[0].center() for call in task.click.call_args_list]
+
+    def test_changed_power_stops_resending_even_if_old_frame_reappears(self):
+        task = self.make_task()
+        task.loop = Mock(return_value=["chest", "chest", "chest", "board"])
+        task.is_loading_screen = Mock(return_value=False)
+        task._game_auto_combat_enabled = Mock(return_value=None)
+        task._ui_page_appear_in_frame = Mock(side_effect=lambda _, frame: frame == "board")
+        claim = Mock()
+        task.find_button = Mock(
+            side_effect=lambda *a, frame, thresholds: (
+                claim if frame == "chest" and thresholds is CHEST_CLAIM_BUTTON else None
+            )
+        )
+        task._read_power = Mock(side_effect=[180, 90, 180])
+        task._chest_action = Mock(return_value=claim)
+        task.sleep = Mock()
+        task.click = Mock()
+        task._finish_commission(True, 30)
+        task.click.assert_called_once_with(claim)
 
     def test_chest_selects_two_when_ocr_reads_slash_as_one(self):
         task = self.make_task()
@@ -407,7 +427,7 @@ class TestCommissionOcr(unittest.TestCase):
                 task.executor.frame = frame
                 task.executor.next_frame.return_value = frame
                 task.ui_ensure = Mock()
-                task.ui_page_appear = Mock(return_value=True)
+                task._ui_page_appear_in_frame = Mock(return_value=True)
                 task._game_auto_combat_enabled = Mock(side_effect=[None, True])
                 task._finish_commission = Mock()
                 task.sleep = Mock()
@@ -423,12 +443,13 @@ class TestCommissionOcr(unittest.TestCase):
     def test_each_run_uses_the_current_account_stage_in_both_regions(self):
         task = self.make_task()
         task.ui_ensure = Mock()
-        task.ui_page_appear = Mock(return_value=True)
+        task._ui_page_appear_in_frame = Mock(return_value=True)
         task.sleep = Mock()
         task.click = Mock()
         task.find_button = Mock(return_value=None)
         task._single_challenge_button = Mock(return_value=Box(100, 100, 15, 10))
         task.find_one = lambda feature, frame: frame == "combat" and feature == FeatureList.auto_combat_setting
+        task.is_loading_screen = Mock(return_value=False)
         task.loop = lambda timeout: iter(("list", "detail", "combat") if timeout == 120 else ("done",))
         task.detect_with_scroll = lambda detector, **_: task._resolve_detector(detector).detect("cards")
         task.ocr = lambda match, frame, **_: find_boxes_by_name(labels_by_frame[frame], match)
