@@ -41,6 +41,7 @@ _PATCH_INSTALLED = False
 class _LaunchAttempt:
     target: tuple[int, int, str]
     retry: bool = False
+    failures: int = 0
 
 
 def child_session_agent_script() -> str:
@@ -162,12 +163,12 @@ def install_child_session_patch() -> None:
             if not path:
                 # The initial device refresh may still be finding the PC executable.
                 return
-            if getattr(tab, "_launch_retry_target", None) != target:
-                tab._launch_retry_target = target
-                tab._launch_attempts = 0
-            if tab._launch_attempts >= 3:
+            last_pc = getattr(tab, "_last_pc_launch", None)
+            if last_pc is not None and last_pc.target == target:
+                attempt.failures = last_pc.failures
+            if attempt.failures >= 3:
                 return
-            tab._launch_attempts += 1
+            tab._last_pc_launch = attempt
             tab._auto_launched_session = attempt
             args = child_session_launch_arguments(getattr(tab, "app_config", None), include_dx11=True)
             window_spec = host.window_spec(getattr(tab, "windows_config", None) or {})
@@ -199,6 +200,7 @@ def install_child_session_patch() -> None:
                 except Exception as exc:
                     logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
                     if _current():
+                        attempt.failures += 1
                         attempt.retry = True
 
             threading.Thread(

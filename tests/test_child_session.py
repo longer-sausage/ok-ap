@@ -877,11 +877,12 @@ class TestChildSessionHostPatch(unittest.TestCase):
             return original(cmd, **kwargs)
 
         client.call = switch
-        refresh()
+        for _ in range(3):
+            refresh()
+            device.return_value = pc
         client.call = original
-        device.return_value = pc
         refresh()
-        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "configure", "launch"])
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure"] * 4 + ["launch"])
 
     def test_old_pc_worker_cannot_resume_after_cloud_and_new_pc_attempt(self):
         tab, client, refresh = self._auto_launch_tab()
@@ -925,9 +926,14 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.assertEqual([cmd for cmd, _ in client.calls], ["configure"])
 
     def test_launch_failures_are_bounded_per_connection(self):
-        _, client, refresh = self._auto_launch_tab()
+        tab, client, refresh = self._auto_launch_tab()
         client.fail_commands.add("launch")
+        device = tab.device_manager.get_preferred_device
+        pc = device.return_value
         for _ in range(6):
+            device.return_value = pc
+            refresh()
+            device.return_value = {"device": "browser", "imei": "browser", "connected": True}
             refresh()
         self.assertEqual([cmd for cmd, _ in client.calls].count("launch"), 3)
 
