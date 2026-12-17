@@ -720,7 +720,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
         from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
 
         self.stack.enter_context(patch.object(og, "device_manager", None))
-        self.stack.enter_context(patch.object(og, "app", SimpleNamespace(start_controller=None)))
+        self.stack.enter_context(patch.object(og, "app", SimpleNamespace(start_controller=None, tr=str)))
         self.stack.enter_context(patch.object(og, "global_config", Mock(get_config=lambda *a: {}), create=True))
         child_session_patch.install_child_session_patch()
         client = _FakeChildClient()
@@ -765,6 +765,31 @@ class TestChildSessionHostPatch(unittest.TestCase):
         dm.start.assert_called_once_with()
         dm.get_exe_path.assert_not_called()
         self.assertFalse(client.calls)
+
+    def test_cloud_selection_uses_window_devices_browser_once(self):
+        from cloud.launcher import WindowDevices
+
+        tab, client, refresh = self._auto_launch_tab()
+        with (
+            patch("ok.device.DeviceManager.Config", side_effect=lambda _, defaults: defaults.copy()),
+            patch("ok.device.DeviceManager.Handler") as handler,
+            patch("ok.device.DeviceManager.HwndWindow"),
+            patch("cloud.browser.BrowserSession") as browser,
+            patch("cloud.launcher.win32gui.ShowWindow"),
+            patch("cloud.launcher._bind_task_input"),
+        ):
+            dm = WindowDevices({"windows": {"exe": ["AzurPromilia.exe"]}}, threading.Event(), None)
+            self.stack.callback(dm.close)
+            dm.config["preferred"] = "browser"
+            dm.config["pc_full_path"] = tab.device_manager.config["pc_full_path"]
+            dm.update_browser_device()
+            tab.device_manager = dm
+            handler.return_value.post.side_effect = lambda callback, **kw: callback()
+            refresh()
+            refresh()
+            browser.return_value.start_browser.assert_called_once_with()
+            self.assertTrue(dm.get_preferred_device()["connected"])
+            self.assertFalse(client.calls)
 
     def test_pc_path_becomes_available_after_agent(self):
         tab, client, refresh = self._auto_launch_tab()
