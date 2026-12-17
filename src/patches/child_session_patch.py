@@ -103,11 +103,17 @@ def install_child_session_patch() -> None:
         original_on_disconnected = ChildSessionTab._on_disconnected
         original_stop_session = ChildSessionTab.stop_session
 
-        def _resolve_game_exe_path(tab) -> str | None:
-            dm = getattr(tab, "device_manager", None)
-            if dm is None:
-                return None
+        def _selected_device(dm):
             device = dm.get_preferred_device()
+            if device:
+                return device
+            # A saved pc_<hwnd> key can outlive the host window while the device list refreshes.
+            preferred = dm.config.get("preferred") or ""
+            if preferred == "pc" or preferred.startswith("pc_"):
+                return {"device": "windows", "full_path": dm.config.get("pc_full_path")}
+            return {}
+
+        def _resolve_game_exe_path(dm, device) -> str | None:
             path = dm.get_exe_path(device) if device else None
             if not path:
                 cfg_path = (getattr(dm, "config", None) or {}).get("pc_full_path")
@@ -115,24 +121,70 @@ def install_child_session_patch() -> None:
                     path = cfg_path
             return path if path and os.path.exists(path) else None
 
-        def _launch_game_in_child_session(tab, session_id: int) -> None:
-            path = _resolve_game_exe_path(tab)
-            if not path:
-                logger.info(
-                    f"child session {session_id} ready, but game exe path is not configured; skipping auto-launch"
-                )
+        def _controller_starting() -> bool:
+            return bool(getattr(getattr(og.app, "start_controller", None), "starting", False))
+
+        def _auto_launch(tab, session_id: int, exists: bool) -> None:
+            dm = tab.device_manager
+            device = _selected_device(dm)
+            kind = device.get("device")
+            if kind not in ("windows", "browser"):
                 return
+            target = (tab._launch_generation, session_id, kind)
+            if tab._auto_launched_session == target:
+                return
+            if _controller_starting():
+                # StartController owns this attempt, including cancellation.
+                tab._auto_launched_session = target
+                return
+            if kind == "browser":
+                # WindowDevices owns the configured browser and its connection thread.
+                if device.get("imei") == "browser":
+                    tab._auto_launched_session = target
+                    if not device.get("connected"):
+                        dm.start()
+                return
+            if exists:
+                tab._auto_launched_session = target
+                return
+            path = _resolve_game_exe_path(dm, device)
+            if not path:
+                # The initial device refresh may still be finding the PC executable.
+                return
+            if getattr(tab, "_launch_retry_target", None) != target:
+                tab._launch_retry_target = target
+                tab._launch_attempts = 0
+            if tab._launch_attempts >= 3:
+                return
+            tab._launch_attempts += 1
+            tab._auto_launched_session = target
             args = child_session_launch_arguments(getattr(tab, "app_config", None), include_dx11=True)
             window_spec = host.window_spec(getattr(tab, "windows_config", None) or {})
             client = tab.device_manager.child_session_client()
 
+            def _current() -> bool:
+                return (
+                    not tab._disposed
+                    and not tab._stopping
+                    and tab._launch_generation == target[0]
+                    and tab._auto_launched_session == target
+                    and _selected_device(dm).get("device") == "windows"
+                    and not _controller_starting()
+                )
+
             def _worker() -> None:
                 try:
-                    client.try_call("configure", window=window_spec)
+                    if not _current():
+                        return
+                    client.call("configure", window=window_spec)
+                    if not _current():
+                        return
                     logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
                     client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
                 except Exception as exc:
                     logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
+                    if _current():
+                        tab._auto_launched_session = None
 
             threading.Thread(
                 target=_worker,
@@ -163,14 +215,9 @@ def install_child_session_patch() -> None:
                 and getattr(self, "_agent_ready", False)
                 and session is not None
                 and isinstance(info, dict)
-                and not info.get("exists")
-                and getattr(self, "_auto_launched_session", None) != session
+                and info.get("session", session) == session
             ):
-                self._auto_launched_session = session
-                if getattr(getattr(og, "start_controller", None), "starting", False):
-                    logger.info(f"child session {session} ready while StartController is starting; deferring launch")
-                else:
-                    _launch_game_in_child_session(self, session)
+                _auto_launch(self, session, bool(info.get("exists")))
             return result
 
         @wraps(original_on_disconnected)

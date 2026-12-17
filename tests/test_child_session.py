@@ -716,6 +716,140 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.assertEqual(window.exe_full_path, r"D:\Game\AzurPromiliaJP.exe")
         self.assertEqual(dm.config["pc_full_path"], r"D:\Game\AzurPromiliaJP.exe")
 
+    def _auto_launch_tab(self):
+        from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
+
+        self.stack.enter_context(patch.object(og, "device_manager", None))
+        self.stack.enter_context(patch.object(og, "app", SimpleNamespace(start_controller=None)))
+        self.stack.enter_context(patch.object(og, "global_config", Mock(get_config=lambda *a: {}), create=True))
+        child_session_patch.install_child_session_patch()
+        client = _FakeChildClient()
+        exe = os.path.join(self.stack.enter_context(tempfile.TemporaryDirectory()), "AzurPromilia.exe")
+        with open(exe, "wb"):
+            pass
+        dm = SimpleNamespace(
+            get_preferred_device=Mock(return_value={"device": "windows"}),
+            get_exe_path=Mock(return_value=exe),
+            config={"pc_full_path": exe},
+            child_session_client=lambda: client,
+            start=Mock(),
+        )
+        tab = cast(
+            Any,
+            Mock(
+                _disposed=False,
+                _starting=False,
+                _stopping=False,
+                _launch_generation=2,
+                _auto_launched_session=None,
+                _agent_launch_error=None,
+                settings={"elevate": True},
+                view=SimpleNamespace(is_connected=True),
+                device_manager=dm,
+                app_config={},
+                windows_config={"exe": ["AzurPromilia.exe"]},
+            ),
+        )
+        tab._agent_launch_is_current = ChildSessionTab._agent_launch_is_current.__get__(tab)
+        status = {"generation": 2, "session": 6, "agent": {"session": 6, "elevated": True, "exists": False}}
+        threads = self.stack.enter_context(patch.object(child_session_patch, "threading"))
+        threads.Thread.side_effect = lambda *, target, **kw: SimpleNamespace(start=target)
+        return tab, client, lambda: ChildSessionTab._apply_status(tab, status)
+
+    def test_cloud_selection_never_falls_back_to_saved_pc_exe(self):
+        tab, client, refresh = self._auto_launch_tab()
+        dm = tab.device_manager
+        dm.get_preferred_device.return_value = {"device": "browser", "imei": "browser", "connected": False}
+        refresh()
+        refresh()
+        dm.start.assert_called_once_with()
+        dm.get_exe_path.assert_not_called()
+        self.assertFalse(client.calls)
+
+    def test_pc_path_becomes_available_after_agent(self):
+        tab, client, refresh = self._auto_launch_tab()
+        dm = tab.device_manager
+        dm.config.clear()
+        dm.get_exe_path.side_effect = [None, dm.get_exe_path.return_value]
+        refresh()
+        refresh()
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "launch"])
+        dm.start.assert_not_called()
+
+    def test_failed_agent_configuration_does_not_launch(self):
+        _, client, refresh = self._auto_launch_tab()
+        client.fail_commands.add("configure")
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure"])
+        client.fail_commands.clear()
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "configure", "launch"])
+
+    def test_missing_device_only_uses_an_explicit_pc_preference(self):
+        tab, client, refresh = self._auto_launch_tab()
+        dm = tab.device_manager
+        dm.get_preferred_device.return_value = None
+        dm.config["preferred"] = "browser"
+        refresh()
+        self.assertFalse(client.calls)
+        dm.config["preferred"] = "pc_123"
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure", "launch"])
+
+    def test_switch_to_cloud_during_configure_cancels_pending_pc_launch(self):
+        tab, client, refresh = self._auto_launch_tab()
+        dm = tab.device_manager
+        original = client.call
+
+        def switch(cmd, **kwargs):
+            dm.get_preferred_device.return_value = {"device": "browser", "imei": "browser"}
+            return original(cmd, **kwargs)
+
+        client.call = switch
+        refresh()
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure"])
+        dm.start.assert_called_once_with()
+
+    def test_controller_cancellation_does_not_trigger_a_late_auto_launch(self):
+        tab, client, refresh = self._auto_launch_tab()
+        controller = SimpleNamespace(starting=True)
+        with patch.object(og, "app", SimpleNamespace(start_controller=controller)):
+            refresh()
+            controller.starting = False
+            refresh()
+        self.assertFalse(client.calls)
+        tab.device_manager.start.assert_not_called()
+
+    def test_disconnect_during_configure_does_not_launch_in_new_session(self):
+        tab, client, refresh = self._auto_launch_tab()
+        original = client.call
+
+        def disconnect(cmd, **kwargs):
+            tab._launch_generation += 1
+            return original(cmd, **kwargs)
+
+        client.call = disconnect
+        refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls], ["configure"])
+
+    def test_launch_failures_are_bounded_per_connection(self):
+        _, client, refresh = self._auto_launch_tab()
+        client.fail_commands.add("launch")
+        for _ in range(6):
+            refresh()
+        self.assertEqual([cmd for cmd, _ in client.calls].count("launch"), 3)
+
+    def test_existing_cloud_and_other_devices_skip_pc_launch(self):
+        tab, client, refresh = self._auto_launch_tab()
+        dm = tab.device_manager
+        for device in ({"device": "browser", "imei": "browser", "connected": True}, {"device": "adb"}):
+            dm.get_preferred_device.return_value = device
+            refresh()
+        dm.start.assert_not_called()
+        self.assertFalse(client.calls)
+
     def test_child_session_tab_auto_launches_game_once_when_agent_ready(self):
         from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
 
