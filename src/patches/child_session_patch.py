@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import wraps
 from threading import local
 from typing import Protocol, cast
@@ -36,6 +37,13 @@ logger = Logger.get_logger(__name__)
 _PATCH_INSTALLED = False
 
 
+@dataclass(eq=False)
+class _LaunchAttempt:
+    target: tuple[int, int, str]
+    retry: bool = False
+    failures: int = 0
+
+
 def child_session_agent_script() -> str:
     return os.path.realpath(child_session_agent.__file__)
 
@@ -46,6 +54,7 @@ class _PatchableHost(Protocol):
 
 
 class _PatchableChildSessionTab(Protocol):
+    _start_agent_launcher: Callable[..., object]
     _on_login_complete: Callable[..., object]
     _apply_status: Callable[..., object]
     _on_disconnected: Callable[..., object]
@@ -98,16 +107,23 @@ def install_child_session_patch() -> None:
     except Exception:
         ChildSessionTab = None
     if ChildSessionTab is not None:
+        original_start_agent_launcher = ChildSessionTab._start_agent_launcher
         original_on_login_complete = ChildSessionTab._on_login_complete
         original_apply_status = ChildSessionTab._apply_status
         original_on_disconnected = ChildSessionTab._on_disconnected
         original_stop_session = ChildSessionTab.stop_session
 
-        def _resolve_game_exe_path(tab) -> str | None:
-            dm = getattr(tab, "device_manager", None)
-            if dm is None:
-                return None
+        def _selected_device(dm):
             device = dm.get_preferred_device()
+            if device:
+                return device
+            # A saved pc_<hwnd> key can outlive the host window while the device list refreshes.
+            preferred = dm.config.get("preferred") or ""
+            if preferred == "pc" or preferred.startswith("pc_"):
+                return {"device": "windows", "full_path": dm.config.get("pc_full_path")}
+            return {}
+
+        def _resolve_game_exe_path(dm, device) -> str | None:
             path = dm.get_exe_path(device) if device else None
             if not path:
                 cfg_path = (getattr(dm, "config", None) or {}).get("pc_full_path")
@@ -115,30 +131,91 @@ def install_child_session_patch() -> None:
                     path = cfg_path
             return path if path and os.path.exists(path) else None
 
-        def _launch_game_in_child_session(tab, session_id: int) -> None:
-            path = _resolve_game_exe_path(tab)
-            if not path:
-                logger.info(
-                    f"child session {session_id} ready, but game exe path is not configured; skipping auto-launch"
-                )
+        def _controller_starting() -> bool:
+            return bool(getattr(getattr(og.app, "start_controller", None), "starting", False))
+
+        def _auto_launch(tab, session_id: int, exists: bool) -> None:
+            dm = tab.device_manager
+            device = _selected_device(dm)
+            kind = device.get("device")
+            if kind not in ("windows", "browser"):
                 return
+            target = (tab._launch_generation, session_id, kind)
+            previous = getattr(tab, "_auto_launched_session", None)
+            if previous is not None and previous.target == target and not previous.retry:
+                return
+            attempt = _LaunchAttempt(target)
+            if _controller_starting():
+                # StartController owns this attempt, including cancellation.
+                tab._auto_launched_session = attempt
+                return
+            if kind == "browser":
+                # WindowDevices owns the configured browser and its connection thread.
+                if device.get("imei") == "browser":
+                    tab._auto_launched_session = attempt
+                    if not device.get("connected"):
+                        dm.start()
+                return
+            if exists:
+                tab._auto_launched_session = attempt
+                return
+            path = _resolve_game_exe_path(dm, device)
+            if not path:
+                # The initial device refresh may still be finding the PC executable.
+                return
+            last_pc = getattr(tab, "_last_pc_launch", None)
+            if last_pc is not None and last_pc.target == target:
+                attempt.failures = last_pc.failures
+            if attempt.failures >= 3:
+                return
+            tab._last_pc_launch = attempt
+            tab._auto_launched_session = attempt
             args = child_session_launch_arguments(getattr(tab, "app_config", None), include_dx11=True)
             window_spec = host.window_spec(getattr(tab, "windows_config", None) or {})
             client = tab.device_manager.child_session_client()
 
+            def _current() -> bool:
+                if (
+                    tab._disposed
+                    or tab._stopping
+                    or tab._launch_generation != target[0]
+                    or tab._auto_launched_session is not attempt
+                    or _controller_starting()
+                ):
+                    return False
+                if _selected_device(dm).get("device") != "windows":
+                    attempt.retry = True
+                    return False
+                return True
+
             def _worker() -> None:
                 try:
-                    client.try_call("configure", window=window_spec)
+                    if not _current():
+                        return
+                    client.call("configure", window=window_spec)
+                    if not _current():
+                        return
                     logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
                     client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
                 except Exception as exc:
                     logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
+                    if _current():
+                        attempt.failures += 1
+                        attempt.retry = True
 
             threading.Thread(
                 target=_worker,
                 name=f"ChildSessionAutoLaunch-{session_id}",
                 daemon=True,
             ).start()
+
+        @wraps(original_start_agent_launcher)
+        def start_agent_after_login(self):
+            # Connected can fire on the Windows sign-in screen. Launching then can
+            # give SYSTEM the per-session mutex and hide agent state from the user.
+            # LoginComplete sets _logged_in and calls this method again.
+            if self._logged_in:
+                return original_start_agent_launcher(self)
 
         @wraps(original_on_login_complete)
         def on_login_complete_with_guard(self):
@@ -163,14 +240,9 @@ def install_child_session_patch() -> None:
                 and getattr(self, "_agent_ready", False)
                 and session is not None
                 and isinstance(info, dict)
-                and not info.get("exists")
-                and getattr(self, "_auto_launched_session", None) != session
+                and info.get("session", session) == session
             ):
-                self._auto_launched_session = session
-                if getattr(getattr(og, "start_controller", None), "starting", False):
-                    logger.info(f"child session {session} ready while StartController is starting; deferring launch")
-                else:
-                    _launch_game_in_child_session(self, session)
+                _auto_launch(self, session, bool(info.get("exists")))
             return result
 
         @wraps(original_on_disconnected)
@@ -186,6 +258,7 @@ def install_child_session_patch() -> None:
             return result
 
         tab_target = cast(_PatchableChildSessionTab, ChildSessionTab)
+        tab_target._start_agent_launcher = start_agent_after_login
         tab_target._on_login_complete = on_login_complete_with_guard
         tab_target._apply_status = apply_status_with_auto_launch
         tab_target._on_disconnected = on_disconnected_reset_auto_launch
