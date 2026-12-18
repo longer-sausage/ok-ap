@@ -584,11 +584,30 @@ def selected_start(view):
     return None
 
 
+SHOP_TAB_LEFTS = (302, 424, 548)
+
+
 def shop_tab(view):
-    for i, x in enumerate((302, 424, 548)):
-        if count(view[57:71, x : x + 109], RED) > 860:
-            return i
+    selected = [i for i, x in enumerate(SHOP_TAB_LEFTS) if count(view[57:71, x : x + 109], RED) > 860]
+    return selected[0] if len(selected) == 1 else None
+
+
+def shop_tab_visible(view, tab: int) -> bool | None:
+    """未选中的页签有深色图标和文字。单摊位的空栏只有纸张底色，过渡帧不作判断。"""
+    x = SHOP_TAB_LEFTS[tab]
+    label = view[57:71, x : x + 109]
+    ink = count(label, ((0, 0, 0), (190, 190, 190)))
+    if 30 < ink < 600 and fraction(label, WHITE) > 0.55:
+        return True
+    if ink < 4 and fraction(label, PAPER) > 0.98:
+        return False
     return None
+
+
+def shop_item(view, point: Point):
+    """购买键上方的商品图标和品名，避开按钮高亮和价格动画。"""
+    x, y = point
+    return view[y - 72 : y - 52, x - 159 : x + 41]
 
 
 def equipment(view, focus):
