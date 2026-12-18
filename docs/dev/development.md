@@ -35,7 +35,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/combat_hud.py`、`src/image/element_marks.py` | 战斗与技能 HUD、首领架势状态、全队元素印记计数 |
 | `src/data/char_templates.py` | 本机角色头像与绑定索引 |
 | `src/interaction/` | 窗口与键鼠：`GameInteraction`、`CloudInteraction`、`GameChildSessionInteraction`、`child_session_agent`（子会话独立 Agent 入口：单 STA 线程 WGC 捕获、无边框 1080p 窗口贴合、前台保活与 `SendInput` 相对鼠标）、`ChildSessionLogonGuard`（子会话登录防护：Run/RunOnce 策略、StartupApproved 启动目录与 Run/Run32、UWP 启动项、含隐藏项的登录/会话切换计划任务以及 MuMu/UU 远程服务暂避与崩溃恢复）、`Mouse`、`ScreenPosition`。各输入后端与自动冲刺共用 `key_mapping.py`，任务传入原始键名，由发送端映射一次 |
-| `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶） |
+| `src/image/` | 图像算法：`rotated_template`（旋转模板匹配）、`stability`（图像指纹）、`frame_processes`、`hsv_config`、`button_detector`（固定 Box 按钮检测，无 OCR）、`glow_target_detector`（可射击光圈，HSV+圆弧拟合）、`treasure_band_detector`（开锁颜色带，HSV+连通域）、`rhythm_detector`（音游音符及长条头尾）、`jenga_detector`（祖赞卡之梯的悬挂图腾与塔顶）、`kibo_pair_detector` 和 `kibo_pair_solver`（奇波好伙伴的棋盘识别和配对规划） |
 | `src/yolo/` | YOLO 模型注册（`models.py`）与 OpenVINO 推理 |
 | `src/tasks/onetime/` | 一次性任务 |
 | `src/home/` | [家园操作与调度](home_refactor.md)。收菜、孵化、背包、建筑导航、生产面板、库存快照、物品规划、批次调度、装备锻造和共用 OCR。每次运行由宿主任务提供取帧、输入和活跃时间 |
@@ -1043,9 +1043,22 @@ META = {
 
 ## 小游戏触发任务
 
-祖赞卡之梯、音游和宝箱开锁共用一个触发任务 `AutoMinigameTask`。
+祖赞卡之梯、音游、宝箱开锁和奇波好伙伴共用一个触发任务 `AutoMinigameTask`。
 该任务的 `run()` 读取一帧游戏画面，只检查设置中已开启的玩法。
 识别到对应界面后，任务在本次调用中持续处理后续帧。玩法结束或前台窗口改变时，把执行权交还给框架。
+
+## 奇波好伙伴
+
+玩家手动开始挑战。任务识别计时条、重置按钮和棋盘，并用同一帧的标题或剩余数量标签确认玩法。
+`KiboPairDetector` 以木色底板定位格子，区分白牌、悬停牌和已选中的青绿条纹牌。
+`plan_all` 规划两次转弯内可连通的同图案对。未知牌只参与挡路。
+点击前从新帧检查选中态、可连通性和格子位置。消除后核对剩余布局，发生重排就重新规划。
+
+盘面连续 2.4 秒无解时，只有所有图案识别完整、每类都是偶数且右下角数量一致，才允许尝试重开。
+默认只把棋盘区域保存到 `screenshots/kibo_reset_*.png`，保存后重新核对。
+设置 `_最大重置次数` 为 0 可禁用重开。
+无法确认新局、反复点选无效或超时时停止当前会话。检查画面后，重新启用「自动小游戏」可继续。
+图案维护和回归检查见仓库中的 `assets/kibo_pair/README.md`。
 
 ## 花瓣音游：自动演奏
 

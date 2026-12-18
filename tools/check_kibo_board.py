@@ -4,7 +4,7 @@
 用来防止检测器退化；它**不读你新截的图**，也不检查每类张数是否为偶数。
 换分辨率、加新图案之后，必须用这个脚本验新截图：
 
-    python tools/check_kibo_board.py <截图.png>
+    uv run python tools/check_kibo_board.py <截图.png>
 
 输出：牌数、未知格（坐标与分数）、每类张数。
 退出码：0 通过；1 有未知格或某类张数为奇数；2 图读不到/没找到底板。
@@ -27,8 +27,11 @@ from src.image.kibo_pair_detector import KiboPairDetector  # noqa: E402
 
 def imread(path):
     """读图：cv2.imread 遇到中文路径会失败，走 imdecode。"""
-    data = np.fromfile(str(path), dtype=np.uint8)
-    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+    try:
+        data = np.fromfile(path, dtype=np.uint8)
+        return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+    except (OSError, cv2.error):
+        return None
 
 
 def main(argv):

@@ -2,8 +2,8 @@
 
 只用 Pillow，不依赖 numpy / cv2，方便在任意 python 下跑：
 
-    python tools/make_kibo_templates.py <截图.png> [输出目录]
-    python tools/make_kibo_templates.py --append <截图.png> [输出目录]
+    uv run python tools/make_kibo_templates.py <截图.png> [输出目录]
+    uv run python tools/make_kibo_templates.py --append <截图.png> [输出目录]
 
 做的事：
   1. 在棋盘 ROI 内按「近白低饱和」阈值找出所有卡片连通域（约 72x72）
@@ -24,6 +24,7 @@ import sys
 from collections import deque
 from itertools import pairwise
 from pathlib import Path
+from statistics import median
 
 from PIL import Image, ImageDraw
 
@@ -92,17 +93,19 @@ def cluster_axis(values, gap=20):
     return [sum(g) / len(g) for g in groups]
 
 
-def snap_to_lattice(values, tolerance=0.3):
+def snap_to_lattice(values, tolerance=0.3, *, card_size):
     """把中心吸附到等距网格上，返回 (网格起点, 步距, 被保留的值, 被丢弃的值)。
 
     棋盘外还有别的白色圆角块（例如「重置」的提示气泡），它们不在格点上。
-    用中位间距当步距、按格点吸附，能把这些干扰整块剔掉。
+    根据牌宽估算相邻间距，跨过空列、空行的间距按整格数折算。
     """
     centers = cluster_axis(values)
     if len(centers) < 2:
         return (centers[0] if centers else 0.0), 0.0, centers, []
     gaps = [b - a for a, b in pairwise(centers)]
-    pitch = sorted(gaps)[len(gaps) // 2]
+    expected = card_size / 0.90
+    pitches = [gap / max(1, round(gap / expected)) for gap in gaps]
+    pitch = median([step for step in pitches if abs(step - expected) < 0.15 * expected] or [expected])
     if pitch <= 0:
         return centers[0], 0.0, centers, []
     # 原点不能直接取最左侧那个聚类：棋盘左边可能还漂着一块白色 UI
@@ -122,13 +125,14 @@ def snap_to_lattice(values, tolerance=0.3):
         rank = (len(kept), -origin)
         if best is None or rank > best[0]:
             best = (rank, origin, kept, dropped)
+    assert best is not None
     _, origin, kept, dropped = best
     return origin, pitch, kept, dropped
 
 
 def fingerprint(card_img):
     """16x16 灰度、均值归零后归一化，用于同型判定。"""
-    small = card_img.resize((16, 16), Image.BOX)
+    small = card_img.resize((16, 16), Image.Resampling.BOX)
     values = list(small.tobytes())
     mean = sum(values) / len(values)
     centered = [v - mean for v in values]
@@ -166,8 +170,9 @@ def main():
     print(f"[OK] 卡片 {len(boxes)} 张，网格 {len(centers_x)} 列 × {len(centers_y)} 行")
 
     # 棋盘外还有别的白色圆角块（「重置」提示气泡等），不在格点上，先剔掉
-    ox, px, _, drop_x = snap_to_lattice([b[0] + b[2] / 2 for b in boxes])
-    oy, py, _, drop_y = snap_to_lattice([b[1] + b[3] / 2 for b in boxes])
+    side = median(max(b[2], b[3]) for b in boxes)
+    ox, px, _, drop_x = snap_to_lattice([b[0] + b[2] / 2 for b in boxes], card_size=side)
+    oy, py, _, drop_y = snap_to_lattice([b[1] + b[3] / 2 for b in boxes], card_size=side)
     if drop_x or drop_y:
 
         def on_lattice(value, origin, pitch):
@@ -191,6 +196,10 @@ def main():
         centers_y = cluster_axis([b[1] + b[3] / 2 for b in boxes])
         print(f"[OK] 清理后网格 {len(centers_x)} 列 × {len(centers_y)} 行，步距 {px:.1f} × {py:.1f}")
 
+    if not boxes:
+        print("[FAIL] 未找到网格中的卡片，保留现有模板")
+        return 1
+
     crops = []
     for box in boxes:
         x, y, bw, bh = box
@@ -199,7 +208,7 @@ def main():
         cx = round(x + bw / 2 - side / 2)
         cy = round(y + bh / 2 - side / 2)
         icon = im.crop((cx, cy, cx + side, cy + side))
-        icon = icon.convert("L").resize((SIZE, SIZE), Image.LANCZOS)
+        icon = icon.convert("L").resize((SIZE, SIZE), Image.Resampling.LANCZOS)
         crops.append((box, icon))
 
     clusters = []
@@ -211,7 +220,7 @@ def main():
             sim = cosine(print_, cluster["fp"])
             if sim > best_sim:
                 best, best_sim = cluster, sim
-        if best_sim >= SIM:
+        if best is not None and best_sim >= SIM:
             best["items"].append((box, icon))
             # 质心是成员均值：新成员已经 append 进去了，旧均值该乘的是
             # 「旧成员数」= len - 1，不是 len。写错会让前两个指纹的均值
@@ -251,7 +260,7 @@ def main():
             next_index += 1
         else:
             name = f"type_{index:02d}"
-        best[1].save(out / f"{name}.png")
+        best[1].save(out / f"{name}.png", icc_profile=None)
         labels.append((name, len(items), best[0]))
 
     if append:

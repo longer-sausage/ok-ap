@@ -188,7 +188,7 @@ class KiboPairModule(_LangModuleBaseT):
     """kibo_pair — OCR 语言节点（值取自 zh_CN）"""
 
     title: re.Pattern[str]
-    """奇波"""
+    """奇波好伙伴"""
 
     remaining_label: re.Pattern[str]
     """剩余.{0,4}(?:奇波|数量)"""

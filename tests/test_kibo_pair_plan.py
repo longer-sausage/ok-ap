@@ -1,14 +1,11 @@
-"""计划层测试：一次性排出的整局顺序，必须每一步都真能连。
-
-「先算完再点」是快的前提，一旦某一步其实连不上，游戏里点下去就是白点
-（两张不同图案不惩罚，但会浪费一次点击、也可能打乱后续计划），
-所以这里用真实截图把「计划可执行」这条性质钉住。
-"""
+"""验证整局配对计划中的每一步在模拟消除后仍然连通。"""
 
 import unittest
 from pathlib import Path
 
 import cv2
+import numpy as np
+
 from src.image.kibo_pair_detector import KiboPairDetector
 from src.image.kibo_pair_solver import (
     grid_bounds,
@@ -20,9 +17,9 @@ SAMPLES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "kibo"
 
 
 def load_board(name):
-    frame = cv2.imread(str(SAMPLES / name))
+    frame = cv2.imdecode(np.fromfile(SAMPLES / name, np.uint8), cv2.IMREAD_COLOR)
     if frame is None:
-        raise unittest.SkipTest(f"缺少样本 {name}")
+        raise AssertionError(f"无法读取样本 {name}")
     board = KiboPairDetector().read(frame)
     if board is None:
         raise AssertionError(f"{name} 没识别出盘面")

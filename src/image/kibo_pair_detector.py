@@ -8,7 +8,7 @@
   格点也不会漂：第一次去按「牌的包围盒」拟合时，牌越少越容易把步距算成
   2 倍、把原点算到半格上，结果就是「中间那张牌永远进不了 cells」。
 * **格位编号绝对且稳定**：(列, 行) 只在底板坐标系里算，跨帧不变，
-  任务层的「点完复核 / 拉黑某一对」才有意义。
+  任务层可核实消除和重排。
 * **图案用模板匹配**：`assets/kibo_pair/type_XX.png` 是对比度拉高后的灰度小图。
   同一图案可能被拆成两张模板（截图噪点导致），载入时按模板间相似度合并，
   否则同一图案会拿到两个不同的 label，永远配不上对。
@@ -18,9 +18,13 @@
 from dataclasses import dataclass, field
 from itertools import pairwise
 from pathlib import Path
+from typing import TypedDict
 
 import cv2
 import numpy as np
+from PIL import Image
+
+from src.image.team_portraits import valid_frame
 
 ASSETS = Path(__file__).resolve().parents[2] / "assets" / "kibo_pair"
 
@@ -124,6 +128,7 @@ class KiboBoard:
     cells: dict = field(default_factory=dict)  # {(col,row): label}
     boxes: dict = field(default_factory=dict)  # {(col,row): (x,y,w,h)}
     scores: dict = field(default_factory=dict)  # {(col,row): 相似度}
+    selected: tuple[int, int] | None = None
     cols: int = 0
     rows: int = 0
     col0: int = 0  # 坐标系最左列的格点号（按牌拟合时可能不是 0）
@@ -131,7 +136,7 @@ class KiboBoard:
     origin: tuple = (0.0, 0.0)  # 首格中心
     pitch: tuple = (0.0, 0.0)
     size: tuple = (0, 0)  # 帧尺寸，用于比例换算
-    panel: tuple = None  # 底板包围盒 (x,y,w,h)，按牌拟合时为 None
+    panel: tuple[float, ...] | None = None  # 底板包围盒 (x,y,w,h)，按牌拟合时为 None
 
     @property
     def count(self):
@@ -158,6 +163,12 @@ class KiboBoard:
         )
 
 
+class _TemplateGroup(TypedDict):
+    names: list[str]
+    samples: list[np.ndarray]
+    template: np.ndarray
+
+
 class KiboPairDetector:
     def __init__(
         self,
@@ -179,6 +190,7 @@ class KiboPairDetector:
         self._sweep_left = 0  # 本帧还剩几次扫描额度，read() 开头重置
         self.templates = []  # [(label, np.ndarray)]
         self.groups = []  # 合并后的分组，便于日志排查
+        self._last_icons: dict[tuple[int, int], tuple[bytes, int, float]] = {}
         self._load_templates()
 
     # ── 模板 ────────────────────────────────────────────────
@@ -186,12 +198,14 @@ class KiboPairDetector:
     def _load_templates(self):
         raw = []
         for path in sorted(ASSETS.glob("type_*.png")):
-            gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-            if gray is None:
-                continue
+            # Pillow 支持中文安装路径，也不会把灰度 PNG 携带的 RGB 色彩配置传给 libpng。
+            with Image.open(path) as image:
+                gray = np.asarray(image.convert("L"))
             if gray.shape[:2] != (TEMPLATE_SIZE, TEMPLATE_SIZE):
                 gray = cv2.resize(gray, (TEMPLATE_SIZE, TEMPLATE_SIZE), interpolation=cv2.INTER_LANCZOS4)
             raw.append((path.stem, _detail(gray)))
+        if not raw:
+            raise FileNotFoundError(f"缺少奇波好伙伴图案模板：{ASSETS}")
         self._merge_templates(raw)
 
     def _merge_templates(self, raw):
@@ -200,7 +214,7 @@ class KiboPairDetector:
         分组只决定 label；打分仍然用组内每一张原始模板取最大，
         均值模板会把像素风的细节糊掉，反而拉低分数。
         """
-        groups = []
+        groups: list[_TemplateGroup] = []
         for name, detail in raw:
             target = None
             for group in groups:
@@ -223,6 +237,39 @@ class KiboPairDetector:
 
     # ── 对外接口 ────────────────────────────────────────────
 
+    @staticmethod
+    def reset_button(frame: np.ndarray) -> tuple[int, int] | None:
+        """定位棋盘右侧带白色回转箭头的青色按钮，同时检查顶部计时条。返回客户区像素。"""
+        if not valid_frame(frame):
+            return None
+        h, w = frame.shape[:2]
+        scale = h / 1080
+        cx, cy = w // 2 + round(614 * scale), round(535 * scale)
+        radius = round(50 * scale)
+        if cx + radius > w or radius < 5:
+            return None
+        crop = frame[cy - radius : cy + radius, cx - radius : cx + radius, :3]
+        hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+        teal = cv2.inRange(hsv, np.array([65, 65, 135]), np.array([98, 195, 255]))
+        points = cv2.findNonZero(teal)
+        if points is None or not 0.25 < len(points) / teal.size < 0.65:
+            return None
+        x, y, bw, bh = cv2.boundingRect(points)
+        if not (1.35 * radius < bw < 1.8 * radius and 1.35 * radius < bh < 2 * radius):
+            return None
+        white = cv2.inRange(hsv[y : y + bh, x : x + bw], np.array([0, 0, 225]), np.array([179, 60, 255]))
+        if not 0.10 < cv2.countNonZero(white) / white.size < 0.45:
+            return None
+        half = round(120 * scale)
+        timer = frame[round(132 * scale) : round(165 * scale), w // 2 - half : w // 2 + half, :3]
+        timer_hsv = cv2.cvtColor(timer, cv2.COLOR_BGR2HSV)
+        if (
+            cv2.countNonZero(cv2.inRange(timer_hsv, np.array([0, 0, 218]), np.array([179, 65, 255])))
+            < 0.12 * timer_hsv.shape[0] * timer_hsv.shape[1]
+        ):
+            return None
+        return cx - radius + x + bw // 2, cy - radius + y + bh // 2
+
     def is_active(self, frame):
         """画面里是否正摆着一副牌。
 
@@ -239,12 +286,9 @@ class KiboPairDetector:
         """识别一帧：优先找底板算格点，找不到才退回按牌阵拟合。
 
         **坐标空间**：返回的盘面坐标一律在「缩放后的参考帧」里，
-        `board.size` 是参考帧尺寸而不是输入帧尺寸。任务层里点击、画框、
-        算棋盘范围本来就是拿 `board.size` 求比例的，不受影响；
-        只有「把框画回原始帧」这类操作（存档截图）需要按比例缩放，
-        见任务层 `_kibo_shot`。
+        任务层按 `board.size` 将点击位置、调试框和存档区域换算回原始帧。
         """
-        if frame is None or frame.ndim < 3:
+        if not valid_frame(frame):
             return None
         rgb = self._normalize_scale(frame[:, :, :3])
         # 扫描额度每帧重置：一帧里能「多扫几像素」救回来的格子有限，
@@ -350,6 +394,7 @@ class KiboPairDetector:
             size=(width, height),
             panel=None if panel is None else tuple(float(v) for v in panel),
         )
+        icons = {}
         for col in range(cols):
             for row in range(rows):
                 center_x = origin[0] + col * pitch[0]
@@ -359,15 +404,31 @@ class KiboPairDetector:
                 if x < 0 or y < 0 or x + card > width or y + card > height:
                     continue
                 region = mask[y : y + card, x : x + card]
-                if region.size == 0 or region.mean() < OCCUPY_RATIO:
+                if region.size == 0:
                     continue
+                if region.mean() < OCCUPY_RATIO:
+                    # 选中牌由白色改为较深的青绿色条纹，仍占据原格并保留图案。
+                    hsv = cv2.cvtColor(rgb[y : y + card, x : x + card], cv2.COLOR_BGR2HSV)
+                    green = cv2.inRange(hsv, np.array([65, 70, 160]), np.array([92, 180, 255]))
+                    if cv2.countNonZero(green) < region.size * OCCUPY_RATIO:
+                        continue
+                    board.selected = (col, row)
                 box = (x, y, card, card)
                 board.cells[(col, row)] = -1
                 board.boxes[(col, row)] = box
                 if classify:
-                    label, score = self._classify(rgb, box, icon)
+                    # WGC 下未动的牌往往逐像素相同。每帧重新找框，只复用上一帧完全相同的图案分数。
+                    pixels = rgb[y : y + card, x : x + card].tobytes()
+                    cached = self._last_icons.get((col, row))
+                    if cached and cached[0] == pixels:
+                        _, label, score = cached
+                    else:
+                        label, score = self._classify(rgb, box, icon)
+                    if label >= 0:
+                        icons[col, row] = (pixels, label, score)
                     board.cells[(col, row)] = label
                     board.scores[(col, row)] = score
+        self._last_icons = icons
         return board
 
     def _read_by_cards(self, rgb, classify):

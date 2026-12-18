@@ -60,7 +60,7 @@ class AutoMinigameTask(
         )
 
     def run(self):
-        if not any(self.config[game] for game in self.games):
+        if not any(self.config.get(game, False) for game in self.games):
             self._stalled_frame = None
             return
         hwnd = (
@@ -78,8 +78,8 @@ class AutoMinigameTask(
                 game, sample, play = "音游", self._rhythm_detector.track_band(frame), self._play_song
             elif self.config["宝箱开锁"] and self._lock_visible(frame):
                 game, sample, play = "宝箱开锁", self._track_sample(frame), self._unlock_chest
-            elif self.config["奇波好伙伴"] and self._kibo_visible(frame):
-                game, sample, play = "奇波好伙伴", self._kibo_pair_sample(frame), self._play_kibo_pair
+            elif self.config.get("奇波好伙伴", False) and self._kibo_visible(frame):
+                game, sample, play = "奇波好伙伴", frame[::8, ::8, :3], self._play_kibo_pair
             else:
                 self._stalled_frame = None
                 return

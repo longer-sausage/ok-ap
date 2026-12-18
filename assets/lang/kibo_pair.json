@@ -1,9 +1,9 @@
 {
     "title": {
-        "zh_CN": {"pattern": "奇波"},
-        "zh_TW": {"pattern": "奇波"},
-        "en_US": {"pattern": "(?i)kibo"},
-        "ja_JP": {"pattern": "(?:キボ|奇波)"},
+        "zh_CN": {"pattern": "奇波好伙伴"},
+        "zh_TW": {"pattern": "奇波好夥伴"},
+        "en_US": {"pattern": "(?i)kibo\\s*(?:friends|besties)"},
+        "ja_JP": {"pattern": "キボの相棒"},
         "ko_KR": {"pattern": "(?:키보|기파)"},
         "es_ES": {"pattern": "(?i)kibo"}
     },

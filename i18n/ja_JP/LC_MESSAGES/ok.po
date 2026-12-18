@@ -175,11 +175,11 @@ msgstr "リズムゲーム"
 
 #: src/tasks/trigger/auto_minigame_task.py
 msgid "奇波好伙伴"
-msgstr "キボのなかま"
+msgstr "キボの相棒"
 
 #: src/tasks/trigger/auto_minigame_task.py
 msgid "检测到已启用的小游戏时，自动完成祖赞卡之梯、音游、宝箱开锁或奇波好伙伴。"
-msgstr "有効なミニゲームを検出したら、ズザンカの梯子・リズムゲーム・宝箱開錠・キボのなかまを自動でクリアします。"
+msgstr "有効なミニゲームを検出したら、ソザンカのはしご・リズムゲーム・宝箱の解錠・キボの相棒を自動でクリアします。"
 
 #: src/tasks/trigger/auto_kibo_pair_task.py
 msgid "正在消奇波"
@@ -191,7 +191,7 @@ msgstr "手詰まり、新しいラウンドを開始"
 
 #: src/tasks/trigger/auto_kibo_pair_task.py
 msgid "奇波好伙伴已停止"
-msgstr "キボのなかま停止"
+msgstr "キボの相棒停止"
 
 #: src/tasks/trigger/auto_kibo_pair_task.py
 msgid "消奇波 剩 {cards} 张（计划 {pairs} 对）"

@@ -130,7 +130,7 @@ def game_names(cn: GameText, game: GameText):
     pair("currency", 709)
     for key in (3602, 7901, 80004):
         pair("guide_pic", key, "title")
-    for key in ("ui_moduleProduct_01", "ui_moduleProduct_02", "ui_home_common_1"):
+    for key in ("ui_moduleProduct_01", "ui_moduleProduct_02", "ui_home_common_1", "puzzle_qiboconnect_name"):
         add_name(names, cn.word(key), game.word(key))
 
     # 简中保留项目任务名和分组格式，其他语言取游戏对应该分类的名称。
@@ -263,6 +263,11 @@ def ocr_examples(game: GameText, stages, maps):
             "no_upgrade_chance": [word("ui_page_products_probability") + word("ui_page_products_probability_0")],
             "prefer_low_quality": [word("ui_moduleProduct_01")],
             "prefer_high_quality": [word("ui_moduleProduct_02")],
+        },
+        "kibo_pair": {
+            "title": [word("puzzle_qiboconnect_name")],
+            # 右下角是 UI 组合标签，配置表只有各自的词条。按实机“剩余奇波”的顺序组装样本。
+            "remaining_label": [word("notice_DungeonCountDown") + word("notice_pagePet_01")],
         },
         "login": {"resource_update": [word("client_not_latest"), text("errorCode", 1909)]},
         "map_names": {k: [v] for k, v in maps.items()},

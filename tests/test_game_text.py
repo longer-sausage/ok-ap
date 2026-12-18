@@ -103,6 +103,9 @@ class GameLanguageTests(unittest.TestCase):
                 sync.check_ocr(cases, locale, exclusions=snapshot["exclusions"])
                 lang = get_lang_accessor(locale)
                 self.assertTrue(lang.map_ui.marker_distance.fullmatch("120m"))
+                (kibo_title,) = cases["kibo_pair"]["title"]
+                self.assertEqual(self.catalogs[server]["奇波好伙伴"], kibo_title)
+                self.assertEqual(self.compiled[server]["奇波好伙伴"], kibo_title)
                 prod = cases["home_production"]
                 self.assertIsNone(lang.home_production.prefer_high_quality.fullmatch(prod["prefer_low_quality"][0]))
                 self.assertIsNone(lang.home_production.prefer_low_quality.fullmatch(prod["prefer_high_quality"][0]))
