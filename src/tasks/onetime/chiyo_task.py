@@ -42,6 +42,7 @@ class ChiyoTask(BaseGameTask):
 
     def run(self):
         self.pages = set()
+        self.tab_wait = {}
         self.food_panel = None
         self.bonuses = set()
         self.maxed_bonuses = set()
@@ -56,6 +57,7 @@ class ChiyoTask(BaseGameTask):
         self.direction = 0
         self.shopped = False
         self.purchase = None
+        self.purchase_since = None
         self.map_end = None
         self.fighting = False
         self.in_event = False
@@ -179,7 +181,13 @@ class ChiyoTask(BaseGameTask):
         if move := ui.encounter(view):
             return move
         # 活动列表切换时也会出现黑幕和高亮圆环。确认进入盛典后才处理新手引导。
-        if (self.in_event or self.opening) and (point := ui.tutorial(frame)):
+        # 方向选择页/方向详情面板的白底与角色立绘会误命中新手引导的配色条件，先排除这两种画面。
+        if (
+            (self.in_event or self.opening)
+            and not ui.starting_choices(view)
+            and not ui.selected_start(view)
+            and (point := ui.tutorial(frame))
+        ):
             return "tutorial", point
 
         if choice := ui.choose_ending(view, self.direction):
@@ -250,6 +258,7 @@ class ChiyoTask(BaseGameTask):
             self.pages.clear()
             self.food_panel = None
             self.purchase = None
+            self.purchase_since = None
             return move
         return self._lobby(frame, view)
 
@@ -466,7 +475,11 @@ class ChiyoTask(BaseGameTask):
             self.direction = i
             self.focus = i % 4
             if i and not self.team_done:
-                return "team", (x + 60, y - 288)
+                # 详情面板的「编队」按钮随所选方向栏位平移，用 OCR 定位；固定偏移会点到上方难度开关。
+                for b in self._read(frame, (220, 40, 780, 170)):
+                    if "编队" in b.name or "編隊" in b.name:
+                        return "team", self._center(b)
+                return None
             return "begin", (x, y)
         if ui.starting_choices(view):
             if not self._stable("directions", 1):
@@ -624,9 +637,7 @@ class ChiyoTask(BaseGameTask):
         cash = money[0]
         if self.purchase:
             old_tab, point, before, price = self.purchase
-            if tab != old_tab:
-                return None
-            if cash == before - price:
+            if tab == old_tab and cash == before - price:
                 if tab == 1 and self._price_matches(price, (2000,)):
                     self.bond_boost = True
                 if tab == 0:
@@ -634,7 +645,18 @@ class ChiyoTask(BaseGameTask):
                     if point[1] > 300:
                         self.pages.add("dessert")
                 self.purchase = None
-            elif cash != before:
+                self.purchase_since = None
+            elif self.active_time() - self.purchase_since > 3.0:
+                # 点了购买但余额既没扣也没变（商品已达每日上限/售罄/按钮不可用）或页签已变，
+                # 跳过当前页签，避免一直重复点购买直到超时。
+                self.purchase = None
+                self.purchase_since = None
+                if tab == 0:
+                    self.pages.add(0)
+                    self.pages.add("dessert")
+                else:
+                    self.pages.add(tab)
+            else:
                 return None
         if cash < (3100 if tab == 0 else 6400) and not self.purchase:
             self.shopped = True
@@ -700,9 +722,15 @@ class ChiyoTask(BaseGameTask):
             return None
         self.pages.add(tab)
         if 2 not in self.pages and cash > 7300:
-            return "equipment_tab", (604, 64)
+            # 部分摊位只有软壳餐厅一栏；切页后一段时间仍无响应就视为没有该页签，不再反复点击。
+            if self.active_time() - self.tab_wait.setdefault(2, self.active_time()) < 2.5:
+                return "equipment_tab", (604, 64)
+            self.pages.add(2)
         if 1 not in self.pages:
-            return "paint_tab", (481, 64)
+            if self.active_time() - self.tab_wait.setdefault(1, self.active_time()) < 2.5:
+                return "paint_tab", (481, 64)
+            self.pages.add(1)
+        self.tab_wait.clear()
         self.shopped = True
         return "leave_shop", (663, 414)
 
@@ -710,7 +738,9 @@ class ChiyoTask(BaseGameTask):
         offer = (tab, point, cash, price)
         if self.purchase and self.purchase != offer:
             return None
-        self.purchase = offer
+        if not self.purchase:
+            self.purchase = offer
+            self.purchase_since = self.active_time()
         return "buy", point
 
     def _numbers(self, frame, rect):
