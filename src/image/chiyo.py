@@ -206,7 +206,7 @@ def day_action(view, focus: int) -> tuple[str, Point] | None:
             and count(view[167:178, 161:214], ((155, 155, 155), (255, 255, 255))) >= 17
             and count(view[250:262, 48:211], ((158, 158, 158), (255, 255, 255))) > 35
             and count(view[147:289, 653:686], GOLD) > 175
-            and count(view[215:323, 704:731], GOLD) > 145
+            and count(view[215:323, 704:731], GOLD) > 80
             and count(view[32:43, 735:745]) >= 7
         ):
             bar = view[171:174, 66:160]
@@ -460,7 +460,7 @@ ENDINGS = ((210, 148), (400, 148), (592, 148), (306, 318), (496, 318))
 def ending_book(view):
     if not (
         20 < count(view[9:29, 766:789]) < 220
-        and count(view[186:397, 20:92], ((0, 0, 0), (104, 104, 104))) > 254
+        and count(view[186:397, 20:92], ((0, 0, 0), (120, 120, 120))) > 160
         and count(view[46:208, 304:326], WHITE) > 2440
         and count(view[201:416, 638:782], RED) > 2400
     ):
