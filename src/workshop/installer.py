@@ -1,4 +1,4 @@
-"""Install verified online releases or local ZIPs. Neither source grants execution trust."""
+"""Install verified online releases or local ZIPs without running package code."""
 
 import hashlib
 import re
@@ -48,25 +48,30 @@ def _previous(state, item):
     )
 
 
-def _row(state, key, item):
-    path = store.destination(item["type"], key)
-    digest = _current(key, item)
-    revoked = store.revoked(state, item)
+def _version_row(state, item):
     return {
-        "id": key,
         "origin": item.get("origin"),
         "work_id": item["work_id"],
         "version_id": item["version_id"],
-        "type": item["type"],
         "version": item["manifest"]["version"],
+        "revoked": store.revoked(state, item),
+    }
+
+
+def _row(state, key, item):
+    path = store.destination(item["type"], key)
+    digest = _current(key, item)
+    version = _version_row(state, item)
+    return {
+        **version,
+        "id": key,
+        "type": item["type"],
         "name": item["manifest"]["name"],
         "manifest": item["manifest"],
         "directory": path.name,
         "path": path,
         "sha256": item["sha256"],
         "modified": digest != item["digest"],
-        "trusted": bool(digest and digest == item.get("trusted_digest") and not revoked),
-        "revoked": revoked,
         "can_rollback": _previous(state, item) is not None,
     }
 
@@ -76,27 +81,23 @@ def installed() -> list[dict]:
         return [_row(state, key, item) for key, item in state["items"].items()]
 
 
+def installed_versions(origin: str) -> list[dict]:
+    """Read currently installed online versions without scanning package files or rollback history."""
+    with store.locked_state() as state:
+        return [
+            _version_row(state, item)
+            for item in state["items"].values()
+            if item.get("origin") == origin and item["work_id"] is not None
+        ]
+
+
 def inspect_installed(key: str) -> dict:
     with store.locked_state() as state:
         item = state["items"][key]
         files = store.snapshot(key, item)
         path = store.destination(item["type"], key)
-    details = inspect_files(files)
-    if details["manifest"]["type"] != item["type"]:
-        raise ValueError("Installed work type has changed")
+    details = inspect_files(files, expected_type=item["type"])
     return {**details, "digest": store.digest(files), "sha256": item["sha256"], "path": path}
-
-
-def set_trust(key: str, digest: str | None) -> None:
-    with store.locked_state() as state:
-        item = state["items"][key]
-        if digest is not None:
-            if store.revoked(state, item):
-                raise store.error(store.REVOKED)
-            if store.digest(store.snapshot(key, item)) != digest:
-                raise store.error(store.CHANGED)
-        item["trusted_digest"] = digest
-        store.save(state)
 
 
 def _release_ids(release, details, size):
@@ -164,7 +165,6 @@ def install(data: bytes, release: dict | None = None, *, preserve=False) -> dict
                 raise ValueError("Work type cannot change")
             expected = _expected(key, old, preserve)
             item["history"] = old.pop("history")
-            old.pop("trusted_digest", None)
             if old["sha256"] != item["sha256"]:
                 item["history"].append(old)
         store.PACKAGES.mkdir(exist_ok=True)
@@ -235,7 +235,4 @@ def apply_updates(items: list[dict], origin: str | None = None) -> None:
                 revoked[key] = known[pair]
             elif row["revoked"] is False:
                 revoked.pop(key, None)
-        for item in state["items"].values():
-            if store.revoked(state, item):
-                item.pop("trusted_digest", None)
         store.save(state)
