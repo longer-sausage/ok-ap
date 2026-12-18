@@ -259,6 +259,7 @@ class ChiyoTask(BaseGameTask):
             self.food_panel = None
             self.purchase = None
             self.purchase_since = None
+            self.tab_wait.clear()
             return move
         return self._lobby(frame, view)
 
@@ -647,19 +648,20 @@ class ChiyoTask(BaseGameTask):
                 self.purchase = None
                 self.purchase_since = None
             elif self.active_time() - self.purchase_since > 3.0:
-                # 点了购买但余额既没扣也没变（商品已达每日上限/售罄/按钮不可用）或页签已变，
-                # 跳过当前页签，避免一直重复点购买直到超时。
+                # 点了购买但余额既没扣也没变（商品已达每日上限/售罄/按钮不可用），
+                # 放弃这笔购买并跳过发起购买的页签，避免一直重复点购买直到超时。
                 self.purchase = None
                 self.purchase_since = None
-                if tab == 0:
+                if old_tab == 0:
                     self.pages.add(0)
                     self.pages.add("dessert")
                 else:
-                    self.pages.add(tab)
+                    self.pages.add(old_tab)
             else:
                 return None
         if cash < (3100 if tab == 0 else 6400) and not self.purchase:
             self.shopped = True
+            self.tab_wait.clear()
             return "leave_shop", (663, 414)
         if tab == 0 and tab not in self.pages:
             sp = self._numbers(frame, (151, 164, 191, 182))
