@@ -384,6 +384,16 @@ class WineBridgeBackend:
         fg_val = _parse_hex_hwnd(ping.get("fg"))
         return fg_val != 0 and fg_val == _parse_hex_hwnd(hwnd)
 
+    def focus_window(self, wid: int) -> bool:
+        """见 docs/INTERFACE_LINUX.md §1.9。"""
+        hwnd = self._ensure_hwnd(wid)
+        if not hwnd:
+            return False
+        resp = self._rpc({"cmd": "focus", "hwnd": hwnd})
+        with self._lock:
+            self._ping_cache = None
+        return bool(resp.get("ok"))
+
     def get_cursor_pos(self) -> tuple[int, int]:
         """见 docs/INTERFACE_LINUX.md §1.9。"""
         ping = self._ping(use_cache=False)

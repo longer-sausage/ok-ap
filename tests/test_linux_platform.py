@@ -556,6 +556,7 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
         backend._rpc_locked = fake_rpc  # type: ignore[method-assign]
 
         self.assertTrue(backend.is_wine_foreground(0x5A00003))
+        self.assertTrue(backend.focus_window(0x5A00003))
         self.assertEqual(backend.get_cursor_pos(), (100, 200))
         self.assertEqual(backend.client_to_screen(0x5A00003, 5, 6), (15, 26))
         self.assertTrue(backend.key_down("w"))
@@ -565,6 +566,7 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
         backend.release_all()
 
         cmds = [c["cmd"] for c in calls]
+        self.assertIn("focus", cmds)
         self.assertIn("key_down", cmds)
         self.assertIn("post_mouse_down", cmds)
         self.assertIn("mouse_move_rel", cmds)
@@ -591,6 +593,17 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
         ):
             self.assertTrue(mouse.ensure_foreground(42, activate=True))
             mock_activate.assert_not_called()
+            bridge.is_wine_foreground.side_effect = [False, True]
+            bridge.focus_window.return_value = True
+            with (
+                patch.object(mouse.platform_window, "is_window", return_value=True),
+                patch.object(mouse.time, "sleep"),
+            ):
+                self.assertTrue(mouse.ensure_foreground(42, activate=True))
+            bridge.focus_window.assert_called_once_with(42)
+            mock_activate.assert_not_called()
+            bridge.is_wine_foreground.side_effect = None
+            bridge.is_wine_foreground.return_value = True
             mouse.require_pointer_target(42, (150, 250))
             with self.assertRaises(mouse.InputFocusError):
                 mouse.require_pointer_target(42, (999, 999))

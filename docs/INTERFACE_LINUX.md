@@ -171,6 +171,7 @@
   - `post_mouse_down` / `post_mouse_up`（`hwnd`, `x`, `y`, `button`）→ `PostMessageW(WM_MOUSEMOVE + WM_L/RBUTTONDOWN/UP)`
   - `mouse_down` / `mouse_up`（`button`）→ `SendInput(INPUT_MOUSE)`
   - `mouse_wheel`（`delta`）→ `SendInput(INPUT_MOUSE, MOUSEEVENTF_WHEEL)`
+  - `focus`（`hwnd`）→ `AttachThreadInput` + `BringWindowToTop` + `SetForegroundWindow`（在挂接 `libwine_bg_shim.so` 时仅恢复 `wineserver` 内部前台，不触发 X11/Wayland 抢焦点）
   - `quit` → 干净退出（严禁对游戏 prefix 调用 `wineserver -k`）
 - 公开函数与类：
   - `read_proc_environ(pid: int) -> dict[str, str]`
@@ -178,7 +179,7 @@
   - `detect_shim_env(game_env: dict[str, str], pid: int = 0) -> dict[str, str]`：当目标游戏进程环境或 `/proc/<pid>/maps` 加载了 `libwine_bg_shim.so` 时透传 `LD_PRELOAD`、`WINE_BG_SHIM_FLAG`、`WINE_BG_SHIM_ALWAYS`、`WINE_BG_SHIM_LOG`，确保桥进程内 `SetCursorPos` 同样不移动真桌面光标。
   - `resolve_win32_vk(key_name: str) -> tuple[int, bool]`：复用 `src/interaction/key_mapping.py` 的 `KEYS` / `normalize_key`，返回 `(vk, is_extended)`；不支持的键抛出 `ValueError`。
   - `split_mouse_rel_steps(dx: int, dy: int, requested_steps: int = 1, max_step: int = ...) -> int`：保证单步增量不超过 `WINE_MOUSE_REL_MAX_STEP`，避免 Wine 默认鼠标加速放大。
-  - `class WineBridgeBackend`：线程安全（`RLock`），按 `(linux_pid, WINEPREFIX)` 懒启动并绑定 `wid -> hwnd`，注册 `atexit` 发送 `quit`；提供 `attach`、`is_wine_foreground`、`get_cursor_pos`、`client_to_screen`、`key_down`、`key_up`、`mouse_move_abs`、`mouse_move_rel`、`post_mouse_down`、`post_mouse_up`、`mouse_down`、`mouse_up`、`mouse_wheel`、`release_all`、`close`。
+  - `class WineBridgeBackend`：线程安全（`RLock`），按 `(linux_pid, WINEPREFIX)` 懒启动并绑定 `wid -> hwnd`，注册 `atexit` 发送 `quit`；提供 `attach`、`is_wine_foreground`、`focus_window`、`get_cursor_pos`、`client_to_screen`、`key_down`、`key_up`、`mouse_move_abs`、`mouse_move_rel`、`post_mouse_down`、`post_mouse_up`、`mouse_down`、`mouse_up`、`mouse_wheel`、`release_all`、`close`。
   - `get_wine_bridge(x11=None) -> WineBridgeBackend`
   - `resolve_wine_bridge_for_window(wid: int, x11=None) -> WineBridgeBackend | None`：在 `DEFAULT_INPUT_BACKEND` 为 `uinput` / `xtest` 或窗口非 Wine 或缺少 `wine_bridge.exe` 时返回 `None`；`auto` 模式下若附加失败平滑回退至 `uinput`。
 - 零抢焦点前台语义：
@@ -215,6 +216,7 @@
 | `WINE_BRIDGE_RPC_TIMEOUT_SECONDS` | 单次 JSON-RPC 请求超时 | `linux_wine_bridge.py` | — |
 | `WINE_MOUSE_REL_MAX_STEP` | 相对鼠标移动单步上限（避开 Wine 加速阈值） | `linux_wine_bridge.py` | — |
 | `WINE_CLICK_CURSOR_SETTLE_SECONDS` | `SetCursorPos` 后投递 `PostMessageW` 点击前的等待时长 | `game_interaction.py` | — |
+| `WINE_FOCUS_SETTLE_SECONDS` | `focus_window` 恢复 Wine 内部前台后的稳定等待时长 | `mouse.py` | — |
 | `WINE_BRIDGE_PING_CACHE_SECONDS` | `is_wine_foreground` 的 `ping` 短缓存时长 | `linux_wine_bridge.py` | — |
 
 ---

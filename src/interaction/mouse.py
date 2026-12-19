@@ -98,6 +98,10 @@ def ensure_foreground(hwnd, *, activate=True) -> bool:
         if not activate or not platform_window.is_window(hwnd):
             return False
         try:
+            if bridge is not None and bridge.focus_window(hwnd):
+                time.sleep(platform_config.WINE_FOCUS_SETTLE_SECONDS)
+                if bridge.is_wine_foreground(hwnd):
+                    return True
             platform_window.activate_window(hwnd)
             deadline = time.monotonic() + platform_config.FOCUS_ACTIVATE_TIMEOUT_SECONDS
             while True:

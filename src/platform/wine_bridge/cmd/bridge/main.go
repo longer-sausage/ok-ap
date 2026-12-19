@@ -44,7 +44,11 @@ var (
 	user32                  = syscall.NewLazyDLL("user32.dll")
 	kernel32                = syscall.NewLazyDLL("kernel32.dll")
 	procGetCurrentProcessId = kernel32.NewProc("GetCurrentProcessId")
+	procGetCurrentThreadId  = kernel32.NewProc("GetCurrentThreadId")
 	procGetForegroundWindow = user32.NewProc("GetForegroundWindow")
+	procSetForegroundWindow = user32.NewProc("SetForegroundWindow")
+	procBringWindowToTop    = user32.NewProc("BringWindowToTop")
+	procAttachThreadInput   = user32.NewProc("AttachThreadInput")
 	procGetCursorPos        = user32.NewProc("GetCursorPos")
 	procSetCursorPos        = user32.NewProc("SetCursorPos")
 	procEnumWindows         = user32.NewProc("EnumWindows")
@@ -368,6 +372,45 @@ func handle(req request, quitCh chan struct{}) map[string]any {
 			"ok":   sent == 1,
 			"sent": sent,
 			"err":  fmt.Sprintf("%v", err),
+		}
+	case "focus":
+		hwnd, err := parseHwnd(req.Hwnd)
+		if err != nil || hwnd == 0 {
+			return map[string]any{"ok": false, "error": "invalid hwnd"}
+		}
+		curTid, _, _ := procGetCurrentThreadId.Call()
+		fgHwnd, _, _ := procGetForegroundWindow.Call()
+		var fgTid, targetTid uint32
+		if fgHwnd != 0 {
+			ret, _, _ := procGetWindowThreadPID.Call(fgHwnd, 0)
+			fgTid = uint32(ret)
+		}
+		ret, _, _ := procGetWindowThreadPID.Call(hwnd, 0)
+		targetTid = uint32(ret)
+		attachedFg := false
+		if fgTid != 0 && uintptr(fgTid) != curTid {
+			r, _, _ := procAttachThreadInput.Call(curTid, uintptr(fgTid), 1)
+			attachedFg = r != 0
+		}
+		attachedTarget := false
+		if targetTid != 0 && uintptr(targetTid) != curTid && targetTid != fgTid {
+			r, _, _ := procAttachThreadInput.Call(curTid, uintptr(targetTid), 1)
+			attachedTarget = r != 0
+		}
+		defer func() {
+			if attachedTarget {
+				procAttachThreadInput.Call(curTid, uintptr(targetTid), 0)
+			}
+			if attachedFg {
+				procAttachThreadInput.Call(curTid, uintptr(fgTid), 0)
+			}
+		}()
+		procBringWindowToTop.Call(hwnd)
+		procSetForegroundWindow.Call(hwnd)
+		newFg, _, _ := procGetForegroundWindow.Call()
+		return map[string]any{
+			"ok": newFg == hwnd,
+			"fg": fmt.Sprintf("0x%x", newFg),
 		}
 	case "quit":
 		select {
