@@ -298,6 +298,41 @@ class RuntimeTests(unittest.TestCase):
                 self.assertTrue(cloud._edge_owned)
                 cloud.client.call.assert_not_called()
 
+    def test_pending_stop_blocks_saved_input_until_its_agent_returns(self):
+        from cloud import child_session_cloud as backend
+
+        for unavailable in (None, {"session": 9}):
+            with self.subTest(unavailable=unavailable):
+                client = MagicMock()
+                cloud = backend.ChildSessionCloud(client, Path("p"), threading.Event())
+                cloud._state = backend.STATE_CONNECTED
+                cloud._session_id = 7
+                cloud._edge_owned = True
+                interaction = backend.CloudChildSessionInteraction(MagicMock(), MagicMock(), client=client)
+                cloud.interaction = interaction
+                interaction._pressed_keys["w"] = ("w", 1)
+                park_after_scroll = interaction.park_cursor
+                client.try_call.return_value = unavailable
+                with (
+                    patch.object(backend.win32ts, "WTSEnumerateSessions", return_value=[{"SessionId": 7}]),
+                    patch.object(backend, "block_child_session_game_autolaunch") as block,
+                    patch.object(cloud, "_close_edge", return_value=True) as close,
+                    patch.object(cloud, "_configure", return_value=True),
+                ):
+                    self.assertFalse(cloud.disconnect())
+                    client.try_call.assert_called_once_with("ping")
+                    close.assert_not_called()
+                    block.assert_not_called()
+                    client.try_call.return_value = {"ok": True, "session": 7}
+                    park_after_scroll()
+                    client.call.assert_not_called()
+                    self.assertEqual(interaction._pressed_keys, {"w": ("w", 1)})
+                    self.assertTrue(cloud.disconnect())
+                    client.try_call.assert_any_call("key_up", key="w")
+                    self.assertFalse(interaction._pressed_keys)
+                    close.assert_called_once_with(wait=True)
+                    block.assert_called_once_with(False)
+
     def test_edge_launch_does_not_request_game_login(self):
         from src.interaction.child_session import track_child_session_launch
 

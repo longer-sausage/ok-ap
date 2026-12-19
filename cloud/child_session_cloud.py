@@ -496,6 +496,11 @@ class ChildSessionCloud:
         if self._state == STATE_DISCONNECTED and self.capture is None and self.interaction is None:
             return True
         self._state = STATE_CLEANUP_PENDING
+        interaction = self.interaction
+        if interaction is not None:
+            # Stop ordinary input even if releasing held keys must wait for the agent.
+            with interaction.input_lock:
+                interaction._destroying = True
         if self._session_id is not None:
             # A tab Stop signs Windows out, taking its agent and all held input
             # with it. An offline agent alone does not establish that this happened.
@@ -504,15 +509,11 @@ class ChildSessionCloud:
             except (pywintypes.error, OSError):
                 sessions = None
             if sessions is not None and all(item["SessionId"] != self._session_id for item in sessions):
-                if self.interaction is not None:
-                    with self.interaction.input_lock:
-                        self.interaction._destroying = True
                 self._finish_disconnect()
                 return True
             ping = self.client.try_call("ping")
             if not ping or ping.get("session") != self._session_id:
                 return False
-        interaction = self.interaction
         released = True
         if interaction is not None:
             release = getattr(interaction, "release_inputs", None)
