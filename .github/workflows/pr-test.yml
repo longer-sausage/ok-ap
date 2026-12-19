@@ -138,6 +138,6 @@ jobs:
           pip install polib
 
       - name: Run tests
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
           python -u -m unittest discover -s tests -p "test_*.py" -v

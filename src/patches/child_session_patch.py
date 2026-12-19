@@ -26,6 +26,8 @@ from src.interaction import child_session_agent
 from src.interaction.child_session import (
     ChildSessionLogonGuard,
     GameChildSessionInteraction,
+    child_session_game_autolaunch_blocked,
+    child_session_game_autolaunch_lock,
     child_session_launch_arguments,
     is_child_session_window,
     recover_stale_logon_guard,
@@ -50,6 +52,8 @@ class _PatchableChildSessionTab(Protocol):
     _apply_status: Callable[..., object]
     _on_disconnected: Callable[..., object]
     stop_session: Callable[..., object]
+    start_session: Callable[..., object]
+    _start_agent_launcher: Callable[..., object]
 
 
 class _PatchableClient(Protocol):
@@ -102,6 +106,34 @@ def install_child_session_patch() -> None:
         original_apply_status = ChildSessionTab._apply_status
         original_on_disconnected = ChildSessionTab._on_disconnected
         original_stop_session = ChildSessionTab.stop_session
+        original_start_session = ChildSessionTab.start_session
+        original_agent_launcher = ChildSessionTab._start_agent_launcher
+
+        @wraps(original_start_session)
+        def start_session(self, ask_password=False):
+            cloud = getattr(type(self.device_manager), "_cloud_child_runtime", None)
+            if cloud is not None:
+                if self._disposed or self.view.is_connected or self._starting or self._asking_password:
+                    return
+                self._asking_password = True
+                try:
+                    # Present OK's own interactive dialog before its cached-credential path.
+                    if not cloud.request_password(self) or self._disposed:
+                        controller = getattr(getattr(og, "app", None), "start_controller", None)
+                        if controller is not None and controller.starting:
+                            controller.cancel_start()
+                        return
+                finally:
+                    self._asking_password = False
+            return original_start_session(self, ask_password=ask_password)
+
+        @wraps(original_agent_launcher)
+        def start_agent_after_login(self):
+            # Connected can arrive before a user desktop exists. LoginComplete invokes
+            # the same method again and can launch under the actual session user.
+            if getattr(type(self.device_manager), "_cloud_child_runtime", None) is not None and not self._logged_in:
+                return
+            return original_agent_launcher(self)
 
         def _resolve_game_exe_path(tab) -> str | None:
             dm = getattr(tab, "device_manager", None)
@@ -116,6 +148,7 @@ def install_child_session_patch() -> None:
             return path if path and os.path.exists(path) else None
 
         def _launch_game_in_child_session(tab, session_id: int) -> None:
+            generation = tab._launch_generation
             path = _resolve_game_exe_path(tab)
             if not path:
                 logger.info(
@@ -127,12 +160,24 @@ def install_child_session_patch() -> None:
             client = tab.device_manager.child_session_client()
 
             def _worker() -> None:
-                try:
-                    client.try_call("configure", window=window_spec)
-                    logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
-                    client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
-                except Exception as exc:
-                    logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
+                # Re-check under the shared lock: a cloud session may have taken the
+                # child session over while this worker was queued.
+                with child_session_game_autolaunch_lock():
+                    if tab._disposed or tab._stopping or tab._launch_generation != generation:
+                        return
+                    if child_session_game_autolaunch_blocked():
+                        # This status was accepted, but no command was dispatched. Allow the
+                        # next current status to retry when the cloud backend releases the session.
+                        if tab._auto_launched_session == session_id:
+                            tab._auto_launched_session = None
+                        logger.info(f"child session {session_id}: local game auto-launch was blocked before it ran")
+                        return
+                    try:
+                        client.try_call("configure", window=window_spec)
+                        logger.info(f"auto-launching game in child session {session_id}: {path} {args}")
+                        client.call("launch", path=path, args=args, cwd=os.path.dirname(path))
+                    except Exception as exc:
+                        logger.warning(f"auto-launch game in child session {session_id} failed: {exc}")
 
             threading.Thread(
                 target=_worker,
@@ -166,6 +211,11 @@ def install_child_session_patch() -> None:
                 and not info.get("exists")
                 and getattr(self, "_auto_launched_session", None) != session
             ):
+                if (
+                    getattr(type(self.device_manager), "_cloud_child_runtime", None) is not None
+                    or child_session_game_autolaunch_blocked()
+                ):
+                    return result
                 self._auto_launched_session = session
                 if getattr(getattr(og, "start_controller", None), "starting", False):
                     logger.info(f"child session {session} ready while StartController is starting; deferring launch")
@@ -186,6 +236,8 @@ def install_child_session_patch() -> None:
             return result
 
         tab_target = cast(_PatchableChildSessionTab, ChildSessionTab)
+        tab_target.start_session = start_session
+        tab_target._start_agent_launcher = start_agent_after_login
         tab_target._on_login_complete = on_login_complete_with_guard
         tab_target._apply_status = apply_status_with_auto_launch
         tab_target._on_disconnected = on_disconnected_reset_auto_launch
@@ -261,6 +313,11 @@ def install_child_session_patch() -> None:
 
     @wraps(original_stop_hwnd)
     def stop_hwnd(self):
+        cloud_runtime = getattr(type(self), "_cloud_child_runtime", None)
+        if cloud_runtime is not None:
+            if not cloud_runtime.stop():
+                logger.error("cloud child session cleanup failed; keeping it for a retry")
+            return
         if is_child_session_window(self.hwnd_window):
             logger.info("stop_hwnd in child session")
             self.child_session_client().try_call("kill_game")
@@ -272,11 +329,21 @@ def install_child_session_patch() -> None:
         original_report_window(self, pc_device)
         if self._active_capture() != device_manager_module.CHILD_SESSION:
             return
+        # The cloud device runs an Edge window in the child session; its path must not
+        # overwrite the local game path.
+        try:
+            preferred = self.get_preferred_device() or {}
+        except Exception:
+            preferred = {}
+        if preferred.get("imei") == "browser_child":
+            return
         capture = self.capture_method
         if not isinstance(capture, ChildSessionCaptureMethod):
             return
         info = capture.hwnd_window.info()
         full_path = info.get("full_path") if isinstance(info, dict) else None
+        if full_path and full_path.lower().endswith("msedge.exe"):
+            return
         if full_path:
             capture.hwnd_window.exe_full_path = full_path
             pc_device["full_path"] = full_path

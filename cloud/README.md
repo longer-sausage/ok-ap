@@ -3,7 +3,28 @@
 云模式使用 ok-script 的浏览器后端。
 它在专用浏览器窗口中打开官网大厅，从 WebRTC 串流取得游戏画面，
 并为现有任务提供 1920 × 1080 的游戏坐标。
-[官方云游戏](https://azurpromilia.manjuu.com/cloudgame/play)
+[官方云游戏](https://azurpromilia.manjuu.com/cloudgame)
+
+## 在 Windows 子会话中启动云游戏
+
+在源码目录运行以下命令：
+
+```powershell
+uv run python main_cloud.py --backend child
+```
+
+请使用专用子会话并先保存工作。首次独占需要确认，默认选中取消。
+确认后会记住选择。每次连接会关闭子会话内的 PC 游戏和所有 Edge 窗口，
+包括使用其他浏览器配置的窗口。旧版助手无法核验进程退出时，连接会中止。
+
+新建子会话时，请在 OK 原生窗口手动输入 Windows 账户密码。
+登录完成后，助手会在子会话内使用 Edge 打开官方大厅。
+请自行登录云平台，点击「开始游戏」，进入后手动设为 60 FPS。
+画面通过子会话页显示，助手使用 Windows Graphics Capture 取帧。
+
+默认浏览器资料目录为 `user_data/cloud/edge-profile`，可用 `--profile` 指定。
+子会话模式仅支持 Microsoft Edge，不能搭配 `--browser`、`--check` 或 `--enter`。
+停止使用时先在云游戏页面退出串流，确认计时结束后再关闭程序。
 
 ## 从游戏窗口选择云游戏
 

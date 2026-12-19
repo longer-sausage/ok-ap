@@ -9,7 +9,7 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser(description="ok-ap 官方云游戏窗口", add_help=False, allow_abbrev=False)
     parser.add_argument("--help", action="help")
-    parser.add_argument("--backend", choices=("browser",), help=argparse.SUPPRESS)
+    parser.add_argument("--backend", choices=("browser", "child"), help=argparse.SUPPRESS)
     parser.add_argument("--profile", type=Path, help="云游戏专用浏览器配置目录")
     parser.add_argument(
         "--browser", type=Path, help="指定可信的 Chromium 内核浏览器，优先于云游戏设置，默认使用 Microsoft Edge"
@@ -22,9 +22,20 @@ def main():
     if args.enter and not args.check:
         parser.error("--enter 需要配合 --check 使用")
     profile = args.profile.resolve() if args.profile else None
+    if args.backend == "child" and (args.check or args.enter or args.browser is not None):
+        parser.error("child 后端仅使用 Microsoft Edge，不支持 --browser、--check 或 --enter")
     browser = args.browser.resolve() if args.browser else None
     os.chdir(Path(__file__).resolve().parent)
     ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    if args.backend == "child":
+        from cloud import child_launcher
+
+        child_launcher.configure(profile)
+        from main import main as launch_ok_ap
+
+        launch_ok_ap()
+        return
+
     from cloud.browser import PROFILE, BrowserSession
 
     if not args.check:

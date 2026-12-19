@@ -272,6 +272,10 @@ def install_start_login_page_patch():
         finally:
             del self._login_first_capture
         self._wait_login_page_after_ready = False
+        if getattr(type(og.device_manager), "_cloud_child_runtime", None) is not None:
+            # The child Edge lobby has no native game's login or update screen.
+            # The original readiness check above has already verified the frame and resolution.
+            return not self._cancelled()
         if not launched and first_capture is None:
             return True
         return self._wait_until_login_page(first_capture, wait_for_login=launched)

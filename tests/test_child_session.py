@@ -358,6 +358,44 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
 
         child_session_agent.install_agent_enhancements()
 
+    def test_unknown_target_session_is_incomplete_only_for_live_candidates(self):
+        agent = cast(Any, object.__new__(agent_server.Agent))
+        agent.session = 6
+        agent.window = Mock(exe_names=["msedge.exe"])
+        for name, running, complete in (
+            ("msedge.exe", True, False),
+            ("msedge.exe", False, True),
+            ("system", True, True),
+        ):
+            proc = Mock(info={"pid": 123, "name": name})
+            proc.is_running.return_value = running
+            with (
+                patch("psutil.process_iter", return_value=[proc]),
+                patch.object(win_api, "process_session_id", return_value=None),
+            ):
+                reply, _ = agent.handle("process_list", {})
+                self.assertEqual(reply["complete"], complete)
+
+    def test_process_list_checks_requested_names_before_target_switch(self):
+        agent = cast(Any, object.__new__(agent_server.Agent))
+        agent.session = 6
+        agent.window = Mock(exe_names=["AzurPromilia.exe"])
+        edge = Mock(info={"pid": 7, "name": "msedge.exe"})
+        unrelated = Mock(info={"pid": 8, "name": "editor.exe"})
+        req = {"targets": ["msedge.exe", "AzurPromilia.exe"]}
+        with (
+            patch("psutil.process_iter", return_value=[unrelated, edge]),
+            patch.object(win_api, "process_session_id", return_value=None) as lookup,
+        ):
+            reply, _ = agent.handle("process_list", req)
+            self.assertFalse(reply["complete"])
+            self.assertEqual(reply["checked_targets"], ["azurpromilia.exe", "msedge.exe"])
+            lookup.assert_called_once_with(7)
+            lookup.return_value = 6
+            reply, _ = agent.handle("process_list", req)
+            self.assertTrue(reply["complete"])
+            self.assertEqual(reply["processes"], ["msedge.exe"])
+
     def test_move_relative_uses_send_input_with_steps(self):
         inp = cast(Any, object.__new__(agent_input.Input))
         inp._front = Mock()
@@ -701,6 +739,10 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", ChildSessionTab._apply_status))
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
+        self.stack.enter_context(patch.object(ChildSessionTab, "start_session", ChildSessionTab.start_session))
+        self.stack.enter_context(
+            patch.object(ChildSessionTab, "_start_agent_launcher", ChildSessionTab._start_agent_launcher)
+        )
         self.stack.enter_context(patch.object(AgentClient, "frame", AgentClient.frame))
         self.stack.enter_context(
             patch.object(ChildSessionCaptureMethod, "do_get_frame", ChildSessionCaptureMethod.do_get_frame)
@@ -739,6 +781,45 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
         )
         self.stack.enter_context(patch.object(child_session_patch, "_PATCH_INSTALLED", False))
+
+    def test_cloud_sign_in_and_agent_wait_for_user(self):
+        from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
+
+        from cloud.child_launcher import ChildCloudRuntime
+
+        class CloudManager:
+            _cloud_child_runtime = object.__new__(ChildCloudRuntime)
+
+        start = self.stack.enter_context(patch.object(ChildSessionTab, "start_session"))
+        launch = self.stack.enter_context(patch.object(ChildSessionTab, "_start_agent_launcher"))
+        app = SimpleNamespace(start_controller=Mock(starting=True))
+        self.stack.enter_context(patch.object(og, "app", app))
+        child_session_patch.install_child_session_patch()
+        tab = cast(
+            Any,
+            SimpleNamespace(
+                device_manager=CloudManager(),
+                _disposed=False,
+                _starting=False,
+                _asking_password=False,
+                _logged_in=False,
+                view=SimpleNamespace(is_connected=False),
+                _ask_password=Mock(return_value=None),
+            ),
+        )
+        ChildSessionTab.start_session(tab)
+        tab._ask_password.assert_called_once_with()
+        app.start_controller.cancel_start.assert_called_once_with()
+        start.assert_not_called()
+        tab._ask_password.return_value = object()
+        ChildSessionTab.start_session(tab)
+        start.assert_called_once_with(tab, ask_password=False)
+        self.assertFalse(tab._asking_password)
+        ChildSessionTab._start_agent_launcher(tab)
+        launch.assert_not_called()
+        tab._logged_in = True
+        ChildSessionTab._start_agent_launcher(tab)
+        launch.assert_called_once_with(tab)
 
     def test_patch_wires_agent_script_timestamps_migration_stop_and_full_path(self):
         client = _FakeChildClient()
@@ -818,6 +899,13 @@ class TestChildSessionHostPatch(unittest.TestCase):
         dm.stop_hwnd()
         self.assertEqual(client.try_calls, [("kill_game", {})])
 
+        runtime = Mock()
+        client.try_calls.clear()
+        with patch.object(type(dm), "_cloud_child_runtime", runtime, create=True):
+            dm.stop_hwnd()
+            runtime.stop.assert_called_once_with()
+            self.assertEqual(client.try_calls, [])
+
         # 6. _report_child_session_window syncs full_path.
         window._info = {
             "exists": True,
@@ -891,6 +979,18 @@ class TestChildSessionHostPatch(unittest.TestCase):
             ChildSessionTab._apply_status(tab, status)
             self.assertIsNone(tab._auto_launched_session)
             tab._stopping = False
+            # Deferral must not consume the one local auto-launch for this session.
+            with patch.object(child_session_patch, "child_session_game_autolaunch_blocked", return_value=True):
+                ChildSessionTab._apply_status(tab, status)
+            self.assertIsNone(tab._auto_launched_session)
+            # The cloud can take ownership after status handling queued the worker.
+            with (
+                patch.object(child_session_patch, "child_session_game_autolaunch_blocked", side_effect=[False, True]),
+                patch.object(threading.Thread, "start", lambda thread: thread.run()),
+            ):
+                ChildSessionTab._apply_status(tab, status)
+            self.assertIsNone(tab._auto_launched_session)
+            self.assertFalse(launched.is_set())
             ChildSessionTab._apply_status(tab, status)
             self.assertTrue(launched.wait(timeout=3.0))
             launch_calls = [(cmd, kw) for cmd, kw in client.calls if cmd == "launch"]
