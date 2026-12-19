@@ -16,10 +16,10 @@
     - 行为：在 `sys.platform == "linux"` 时幂等安装 Linux 兼容层并返回 `True`；在非 Linux 平台无副作用返回 `False`。
     - 必须由 `main.py`、`main_debug.py`、`main_cloud.py`、`src/config.py` 在导入 `ok` 或 `cloud` 之前调用。
     - 严禁污染全局 `ctypes.windll`（`hasattr(ctypes, "windll")` 在 Linux 上必须保持 `False`）。
-    - 通过定向 `sys.meta_path` 加载拦截器仅为 `ok.ui.qt.shell.run_bar`、`ok.ui.qt.debug.diagnosis_page`、`ok.ui.qt.debug.OverlayWidget`、`ok.ui.qt.tasks.RecordScript` 注入模块局部的 Linux 热键/指针适配对象，不得修改 `.venv` 内 `ok-script` 源码。
+    - 通过定向 `sys.meta_path` 加载拦截器仅为 `ok.ui.qt.shell.run_bar`、`ok.ui.qt.debug.diagnosis_page`、`ok.ui.qt.debug.OverlayWidget`、`ok.ui.qt.tasks.RecordScript`、`ok.device.capture_methods.browser`、`ok.device.capture_methods.windows_graphics` 注入模块局部的 Linux 适配对象，不得修改 `.venv` 内 `ok-script` 源码，也不得将 `win32gui` / `win32con` 注入全局 `sys.modules`。
     - 挂载以下框架接入点：
       1. `ok.util.window._native_backend` → 返回 `LinuxWindowBackend`。
-      2. `ok.device.capture_methods.HwndWindow` 与 `ok.device.DeviceManager.HwndWindow` → `LinuxHwndWindow`。
+      2. `ok.device.capture_methods.HwndWindow`、`ok.device.capture_methods.BrowserCaptureMethod`、`ok.device.capture_methods.BrowserWindowAdapter` 与 `ok.device.DeviceManager` 对应引用 → Linux 实现。
       3. `ok.device.capture_methods.update_capture_method` 与 `ok.device.DeviceManager.update_capture_method` → `linux_update_capture_method`。
       4. `ok.device.DeviceManager.DeviceManager.__init__` → Linux 下保留 `app_config["windows"]` 配置（不再置 `None`），并将 `child_session_config` 置为 `None`。
       5. `ok.core.start_controller.is_admin` → Linux 下返回 `True`（允许 `input` 组普通用户无需 root 启动）。
