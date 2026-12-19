@@ -547,10 +547,12 @@ class TestStartLoginPagePatch(unittest.TestCase):
         feature_set = Mock()
         feature_set.find_feature.side_effect = [[], [object()]]
 
-        custom_page = Page.__new__(Page)
-        custom_page.check_feature = [FeatureList.login_in, FeatureList.login_out]
-        custom_page.check_kwargs = {"threshold": 0.9}
-        custom_page.relative_box = (0.9, 0.6, 1.0, 0.8)
+        with patch.dict(Page.all_pages):
+            custom_page = Page(
+                [FeatureList.login_in, FeatureList.login_out],
+                check_kwargs={"threshold": 0.9},
+                relative_box=(0.9, 0.6, 1.0, 0.8),
+            )
 
         self.assertTrue(start_login_page_patch._is_page_login_visible(frame, feature_set, page=custom_page))
         self.assertEqual(feature_set.find_feature.call_count, 2)

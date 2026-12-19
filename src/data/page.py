@@ -160,14 +160,26 @@ class Page:
             if page.check_feature is not None:
                 yield page.check_feature
 
+    def iter_checks(self):
+        """单帧内任选一个特征命中。不同位置的特征可单独指定搜索范围。"""
+        features = self.check_feature
+        if features is None:
+            return
+        if isinstance(features, str):
+            features = (features,)
+        for feature in features:
+            yield feature, self.check_kwargs | self.feature_kwargs.get(feature, {})
+
     def __init__(
         self,
         check_feature: PageCheckFeature | None = None,
         check_kwargs: PageCheckKwargs | None = None,
         name: str | None = None,
         relative_box: tuple[float, float, float, float] | None = None,
+        feature_kwargs: dict[FeatureList | str, PageCheckKwargs] | None = None,
     ):
         self.check_feature = check_feature
+        self.feature_kwargs = feature_kwargs or {}
         self.check_kwargs: PageCheckKwargs = check_kwargs if check_kwargs is not None else {}
         self.relative_box = relative_box
         self.links: dict[Page, PageAction] = {}
@@ -322,7 +334,13 @@ page_main.link(_send_key("f2"), page_big_month_card, _send_key("esc"))
 
 # login
 _click_bottom_blank = _click_box(0.4786, 0.8722, 0.5245, 0.9120)
-page_login = Page(FeatureList.login_out).link(_click_bottom_blank, page_main)
+# 右侧工具栏随客户端上下移动（1080p 退出图标 y=704 或 931），底部字样只允许小幅偏移。
+_login_icon: PageCheckKwargs = {"horizontal_variance": 0.015, "vertical_variance": 0.22}
+page_login = Page(
+    [FeatureList.login_journey_serif, FeatureList.login_journey_sans, FeatureList.login_out, FeatureList.login_setting],
+    check_kwargs={"horizontal_variance": 0.01, "vertical_variance": 0.01},
+    feature_kwargs={FeatureList.login_out: _login_icon, FeatureList.login_setting: _login_icon},
+).link(_click_bottom_blank, page_main)
 page_claim_popup = Page(FeatureList.claim_popup, check_kwargs={"threshold": 0.97}).link(_click_bottom_blank, page_main)
 page_small_month_card = Page(FeatureList.small_month_card).link(_click_bottom_blank, page_claim_popup)
 

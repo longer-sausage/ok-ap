@@ -53,7 +53,7 @@ def _check_task(task):
 
 
 def _title_point(task, frame):
-    if task.find_feature(page_login.check_feature, frame=frame, **page_login.check_kwargs):
+    if task._ui_page_appear_in_frame(page_login, frame):
         # Center of the title button used by the native page_login -> page_main transition.
         height, width = frame.shape[:2]
         return round(0.5015 * width), round(0.8921 * height)

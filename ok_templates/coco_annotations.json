@@ -1613,6 +1613,45 @@
       ],
       "area": 900.0,
       "iscrowd": 0
+    },
+    {
+      "id": 222,
+      "image_id": 72,
+      "category_id": 222,
+      "bbox": [
+        1825.0,
+        466.0,
+        39.0,
+        30.0
+      ],
+      "area": 1170.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 223,
+      "image_id": 3,
+      "category_id": 223,
+      "bbox": [
+        899.0,
+        886.0,
+        132.0,
+        30.0
+      ],
+      "area": 3960.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 224,
+      "image_id": 72,
+      "category_id": 224,
+      "bbox": [
+        894.0,
+        869.0,
+        131.0,
+        30.0
+      ],
+      "area": 3930.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2018,6 +2057,21 @@
     {
       "id": 221,
       "name": "story_remember_check",
+      "supercategory": ""
+    },
+    {
+      "id": 222,
+      "name": "login_setting",
+      "supercategory": ""
+    },
+    {
+      "id": 223,
+      "name": "login_journey_serif",
+      "supercategory": ""
+    },
+    {
+      "id": 224,
+      "name": "login_journey_sans",
       "supercategory": ""
     }
   ]
