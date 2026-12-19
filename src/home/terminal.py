@@ -17,8 +17,23 @@ from PySide6.QtCore import QLockFile
 from src.core.user_data import HOME_TERMINAL_FILE
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids, stock_count
-from src.home.planner import PARTICLES, Order, Plan, plan_items
+from src.data.home_orders import (
+    BACKPACK_ITEMS,
+    FOOD_PRIORITIES,
+    PARTICLE_IDS,
+    TERMINAL_RECIPES,
+    output_ids,
+    stock_count,
+)
+from src.home.planner import (
+    PARTICLES,
+    Order,
+    Plan,
+    max_equipment_quantity,
+    max_item_quantity,
+    plan_equipment,
+    plan_items,
+)
 
 MAX_QUANTITY = 99999
 MIN_EQUIP_QUANTITY = 1
@@ -315,9 +330,26 @@ class TerminalState:
                 available.pop(PARTICLES, None)
         return plan
 
+    def _available_stock(self) -> Counter[int]:
+        scheduled = self.schedule()
+        available = self.stock - self.delivery - scheduled.used
+        particles = sum(available[pid] for pid in PARTICLE_IDS) - scheduled.used[PARTICLES]
+        available[PARTICLES] = max(0, particles)
+        return available
+
     def preview(self, item, quantity, *, kiln=False):
+        return plan_items([Order(item, quantity)], self._available_stock(), kiln=kiln)
+
+    def preview_equipment(self, item: int, quantity: int) -> Plan:
         available = self.stock - self.delivery - self.schedule().used
-        return plan_items([Order(item, quantity)], available, kiln=kiln)
+        return plan_equipment(item, quantity, available)
+
+    def max_craftable(self, item: int, *, kiln: bool = False) -> int:
+        return max_item_quantity(item, self._available_stock(), kiln=kiln, limit=MAX_QUANTITY)
+
+    def max_forgeable(self, item: int) -> int:
+        available = self.stock - self.delivery - self.schedule().used
+        return max_equipment_quantity(item, available, limit=MAX_EQUIP_QUANTITY)
 
     def cancel_pending(self):
         self.requests.clear()
