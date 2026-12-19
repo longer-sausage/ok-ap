@@ -23,7 +23,6 @@ that is the granularity available today; a dedicated child session is assumed.
 from __future__ import annotations
 
 import os
-import shutil
 import threading
 import time
 from enum import Enum
@@ -34,6 +33,7 @@ from ok.child_session.protocol import AgentError
 from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, ChildSessionWindow
 from ok.util.logger import Logger
 
+from cloud.browser import LOBBY
 from src.interaction.child_session import (
     _SINGLE_RPC_KEY_MAX_DOWN_TIME,
     GameChildSessionInteraction,
@@ -43,7 +43,6 @@ from src.interaction.child_session import (
 
 logger = Logger.get_logger(__name__)
 
-URL = "https://azurpromilia.manjuu.com/cloudgame/play"
 
 STATE_CONNECTING = "connecting"
 STATE_CONNECTED = "connected"
@@ -71,14 +70,11 @@ class KillResult(Enum):
 
 def edge_path() -> str | None:
     """Locate msedge.exe (the stream needs a real Edge build with WebRTC)."""
-    found = shutil.which("msedge.exe")
-    if found and os.path.exists(found):
-        return found
     for root in (os.environ.get("PROGRAMFILES(X86)"), os.environ.get("PROGRAMFILES")):
         if not root:
             continue
         candidate = os.path.join(root, "Microsoft", "Edge", "Application", "msedge.exe")
-        if os.path.exists(candidate):
+        if os.path.isfile(candidate):
             return candidate
     return None
 
@@ -91,7 +87,7 @@ def launch_arguments(profile: str) -> str:
     # would otherwise be redirected into the host session over RDP.
     return " ".join(
         [
-            f'--kiosk "{URL}"',
+            f'--kiosk "{LOBBY}"',
             f'--user-data-dir="{profile}"',
             "--mute-audio",
             "--no-first-run",
@@ -303,7 +299,10 @@ class ChildSessionCloud:
             return None
         if reply.get("complete") is not True:
             return None  # missing/incomplete list: unknown, not "gone"
-        present = {str(name).lower() for name in reply.get("processes") or ()}
+        names = reply.get("processes")
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            return None
+        present = {name.lower() for name in names}
         targets = {str(name).lower() for name in exe_names}
         return sum(1 for name in present if name in targets)
 
@@ -331,8 +330,7 @@ class ChildSessionCloud:
         if not info.get("exists"):
             return False
         full_path = str(info.get("full_path") or "").lower()
-        # Older agents do not report full_path; the frame-based check still applies.
-        return not full_path or full_path.endswith("msedge.exe")
+        return os.path.basename(full_path) == "msedge.exe"
 
     def _wait_window_gone(self, timeout: float) -> bool:
         deadline = time.monotonic() + timeout
@@ -382,6 +380,11 @@ class ChildSessionCloud:
 
             try:
                 with child_session_game_autolaunch_lock():
+                    check_cancelled()
+                    # Older agents can ping and kill but cannot confirm process exit.
+                    # Probe their read-only capability before changing any target.
+                    if self._process_count(GAME_EXE_NAMES + EDGE_EXE_NAMES) is None:
+                        raise RuntimeError("子会话助手无法完整核对进程，请重新连接并启动当前版本助手。")
                     check_cancelled()
                     self._state = STATE_CONNECTING
                     block_child_session_game_autolaunch(True)

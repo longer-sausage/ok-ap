@@ -90,6 +90,28 @@ class RuntimeTests(unittest.TestCase):
         client.call.assert_not_called()
         client.try_call.assert_called_once_with("ping")
 
+    def test_incompatible_agent_never_changes_target_or_kills(self):
+        from cloud import child_session_cloud as backend
+
+        for report in (
+            None,
+            {},
+            {"complete": False, "processes": []},
+            {"complete": True},
+            {"complete": True, "processes": "msedge.exe"},
+        ):
+            with self.subTest(report=report):
+                client = MagicMock()
+                client.call.return_value = report
+                cloud = backend.ChildSessionCloud(client, Path("p"), threading.Event())
+                with (
+                    patch.object(backend, "edge_path", return_value="msedge.exe"),
+                    self.assertRaisesRegex(RuntimeError, "核对进程"),
+                ):
+                    cloud.connect(lambda: None)
+                client.call.assert_called_once_with("process_list")
+                self.assertTrue(cloud.disconnect())
+
     def test_cancellation_during_target_configuration_never_kills_that_target(self):
         from cloud import child_session_cloud as backend
 
@@ -110,6 +132,7 @@ class RuntimeTests(unittest.TestCase):
                 self.subTest(target=target),
                 patch.object(backend, "edge_path", return_value="msedge.exe"),
                 patch.object(backend, "block_child_session_game_autolaunch"),
+                patch.object(cloud, "_process_count", return_value=0),
                 patch.object(cloud, "_configure", side_effect=configure),
                 patch.object(cloud, "_wait_processes_gone", return_value=True),
                 patch.object(cloud, "_kill_game", return_value=backend.KillResult.NONE) as kill,
@@ -139,6 +162,7 @@ class RuntimeTests(unittest.TestCase):
         with (
             patch.object(backend, "edge_path", return_value="msedge.exe"),
             patch.object(backend, "block_child_session_game_autolaunch") as block,
+            patch.object(cloud, "_process_count", return_value=0),
             patch.object(cloud, "_close_local_game", return_value=True),
             patch.object(
                 cloud,

@@ -125,6 +125,25 @@ class TestStartLoginPagePatch(unittest.TestCase):
             self.stack.enter_context(patch.object(controller, "check_device_error", return_value=None))
         return controller, device_manager, communicate, exit_event
 
+    def test_child_cloud_checks_resolution_without_waiting_for_pc_login(self):
+        class CloudManager:
+            _cloud_child_runtime = object()
+
+        ctrl, _, _, _ = self._build_controller_env(connected=True, capture_method=Mock(), feature_set=Mock())
+
+        def ready():
+            ctrl._login_first_capture = object()
+            return None
+
+        with (
+            patch.object(og, "device_manager", CloudManager()),
+            patch.object(ctrl, "check_device_error", side_effect=ready) as check,
+            patch.object(ctrl, "_wait_until_login_page", create=True) as login,
+        ):
+            self.assertTrue(ctrl._wait_until_device_ready(refresh_first=False))
+            check.assert_called_once_with()
+            login.assert_not_called()
+
     def test_startup_reads_both_backends_without_activating_or_restoring_game(self):
         login = _load_login_source_frame()
         for backend in (BitBltCaptureMethod, WindowsGraphicsCaptureMethod):

@@ -719,6 +719,10 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(ChildSessionTab, "_apply_status", ChildSessionTab._apply_status))
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
+        self.stack.enter_context(patch.object(ChildSessionTab, "start_session", ChildSessionTab.start_session))
+        self.stack.enter_context(
+            patch.object(ChildSessionTab, "_start_agent_launcher", ChildSessionTab._start_agent_launcher)
+        )
         self.stack.enter_context(patch.object(AgentClient, "frame", AgentClient.frame))
         self.stack.enter_context(
             patch.object(ChildSessionCaptureMethod, "do_get_frame", ChildSessionCaptureMethod.do_get_frame)
@@ -757,6 +761,43 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
         )
         self.stack.enter_context(patch.object(child_session_patch, "_PATCH_INSTALLED", False))
+
+    def test_cloud_sign_in_and_agent_wait_for_user(self):
+        from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
+
+        class CloudManager:
+            _cloud_child_runtime = object()
+
+        start = self.stack.enter_context(patch.object(ChildSessionTab, "start_session"))
+        launch = self.stack.enter_context(patch.object(ChildSessionTab, "_start_agent_launcher"))
+        app = SimpleNamespace(start_controller=Mock(starting=True))
+        self.stack.enter_context(patch.object(og, "app", app))
+        child_session_patch.install_child_session_patch()
+        tab = cast(
+            Any,
+            SimpleNamespace(
+                device_manager=CloudManager(),
+                _disposed=False,
+                _starting=False,
+                _asking_password=False,
+                _logged_in=False,
+                view=SimpleNamespace(is_connected=False),
+                _ask_password=Mock(return_value=None),
+            ),
+        )
+        ChildSessionTab.start_session(tab)
+        tab._ask_password.assert_called_once_with()
+        app.start_controller.cancel_start.assert_called_once_with()
+        start.assert_not_called()
+        tab._ask_password.return_value = object()
+        ChildSessionTab.start_session(tab)
+        start.assert_called_once_with(tab, ask_password=False)
+        self.assertFalse(tab._asking_password)
+        ChildSessionTab._start_agent_launcher(tab)
+        launch.assert_not_called()
+        tab._logged_in = True
+        ChildSessionTab._start_agent_launcher(tab)
+        launch.assert_called_once_with(tab)
 
     def test_patch_wires_agent_script_timestamps_migration_stop_and_full_path(self):
         client = _FakeChildClient()
@@ -916,6 +957,18 @@ class TestChildSessionHostPatch(unittest.TestCase):
             ChildSessionTab._apply_status(tab, status)
             self.assertIsNone(tab._auto_launched_session)
             tab._stopping = False
+            # Deferral must not consume the one local auto-launch for this session.
+            with patch.object(child_session_patch, "child_session_game_autolaunch_blocked", return_value=True):
+                ChildSessionTab._apply_status(tab, status)
+            self.assertIsNone(tab._auto_launched_session)
+            # The cloud can take ownership after status handling queued the worker.
+            with (
+                patch.object(child_session_patch, "child_session_game_autolaunch_blocked", side_effect=[False, True]),
+                patch.object(threading.Thread, "start", lambda thread: thread.run()),
+            ):
+                ChildSessionTab._apply_status(tab, status)
+            self.assertIsNone(tab._auto_launched_session)
+            self.assertFalse(launched.is_set())
             ChildSessionTab._apply_status(tab, status)
             self.assertTrue(launched.wait(timeout=3.0))
             launch_calls = [(cmd, kw) for cmd, kw in client.calls if cmd == "launch"]
