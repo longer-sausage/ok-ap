@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import threading
+import time
 from pathlib import Path
 
 from ok import Logger, og
@@ -69,8 +70,35 @@ class ChildCloudRuntime:
         self.cloud = None
         self.confirmed = Config("cloud_child_session", {"exclusive_confirmed": False})
         self._lock = threading.RLock()
+        # Written by the GUI thread. None means the user's password dialog is open.
+        self._agent_deadline_after_login = 0.0
+        self._password_cancelled = False
 
     # --- lifecycle -------------------------------------------------------------
+
+    def request_password(self, tab) -> bool:
+        self._agent_deadline_after_login = None
+        try:
+            self._password_cancelled = tab._ask_password() is None
+            return not self._password_cancelled
+        finally:
+            self._agent_deadline_after_login = time.monotonic() + AGENT_TIMEOUT
+
+    def _wait_for_agent(self, client, exit_event, cancelled, check_cancelled):
+        deadline = time.monotonic() + AGENT_TIMEOUT
+        while True:
+            reachable = client.wait_until_reachable(max(0, deadline - time.monotonic()), exit_event, cancelled)
+            check_cancelled()
+            if reachable:
+                return
+            after_login = self._agent_deadline_after_login
+            if after_login is None:
+                # Keep polling for cancellation while the user is at the keyboard.
+                deadline = time.monotonic() + AGENT_TIMEOUT
+            elif after_login > deadline:
+                deadline = after_login
+            else:
+                raise RuntimeError("子会话未就绪。请先在「子会话」页连接，再重试。")
 
     def started(self) -> bool:
         return self.cloud is not None and self.cloud.connected()
@@ -80,8 +108,13 @@ class ChildCloudRuntime:
         with self._lock:
             exit_event = og.executor.exit_event if og.executor else threading.Event()
 
+            self._password_cancelled = False
+
+            def is_cancelled():
+                return self._password_cancelled or bool(cancelled and cancelled())
+
             def check_cancelled():
-                if (exit_event is not None and exit_event.is_set()) or (cancelled and cancelled()):
+                if (exit_event is not None and exit_event.is_set()) or is_cancelled():
                     raise StartCancelled
 
             check_cancelled()
@@ -106,10 +139,7 @@ class ChildCloudRuntime:
             if client.try_call("ping") is None:
                 logger.info("child session is not ready; asking the UI to connect")
                 communicate.child_session_connect.emit()  # ty: ignore[missing-attribute]
-                reachable = client.wait_until_reachable(AGENT_TIMEOUT, exit_event, cancelled)
-                check_cancelled()
-                if not reachable:
-                    raise RuntimeError("子会话未就绪。请先在「子会话」页连接，再重试。")
+                self._wait_for_agent(client, exit_event, is_cancelled, check_cancelled)
             check_cancelled()
             cloud = ChildSessionCloud(client, self.profile, exit_event)
             # Store the instance before connecting: a failed cleanup must stay

@@ -111,13 +111,14 @@ def install_child_session_patch() -> None:
 
         @wraps(original_start_session)
         def start_session(self, ask_password=False):
-            if getattr(type(self.device_manager), "_cloud_child_runtime", None) is not None:
+            cloud = getattr(type(self.device_manager), "_cloud_child_runtime", None)
+            if cloud is not None:
                 if self._disposed or self.view.is_connected or self._starting or self._asking_password:
                     return
                 self._asking_password = True
                 try:
                     # Present OK's own interactive dialog before its cached-credential path.
-                    if self._ask_password() is None or self._disposed:
+                    if not cloud.request_password(self) or self._disposed:
                         controller = getattr(getattr(og, "app", None), "start_controller", None)
                         if controller is not None and controller.starting:
                             controller.cancel_start()

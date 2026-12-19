@@ -90,6 +90,26 @@ class RuntimeTests(unittest.TestCase):
         client.call.assert_not_called()
         client.try_call.assert_called_once_with("ping")
 
+    def test_agent_timeout_excludes_manual_password_entry(self):
+        runtime = child_launcher.ChildCloudRuntime(Path("p"))
+        client = MagicMock()
+        clock = [0.0]
+        durations = []
+
+        def wait(timeout, exit_event, cancelled):
+            durations.append(timeout)
+            clock[0] += timeout
+            if len(durations) == 1:
+                runtime._agent_deadline_after_login = None
+            elif len(durations) == 2:
+                runtime.request_password(MagicMock())
+            return len(durations) == 3
+
+        client.wait_until_reachable.side_effect = wait
+        with patch.object(child_launcher.time, "monotonic", side_effect=lambda: clock[0]):
+            runtime._wait_for_agent(client, threading.Event(), None, lambda: None)
+        self.assertEqual(durations, [child_launcher.AGENT_TIMEOUT] * 3)
+
     def test_incompatible_agent_never_changes_target_or_kills(self):
         from cloud import child_session_cloud as backend
 

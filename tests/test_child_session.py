@@ -765,8 +765,10 @@ class TestChildSessionHostPatch(unittest.TestCase):
     def test_cloud_sign_in_and_agent_wait_for_user(self):
         from ok.ui.qt.child_session.child_session_tab import ChildSessionTab
 
+        from cloud.child_launcher import ChildCloudRuntime
+
         class CloudManager:
-            _cloud_child_runtime = object()
+            _cloud_child_runtime = object.__new__(ChildCloudRuntime)
 
         start = self.stack.enter_context(patch.object(ChildSessionTab, "start_session"))
         launch = self.stack.enter_context(patch.object(ChildSessionTab, "_start_agent_launcher"))
