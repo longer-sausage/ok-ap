@@ -178,6 +178,11 @@ class ShinyConfirmation:
         self._last_stream_frame = (None, None)
         self._previous: list[tuple[ShinyBadge, float]] = []
 
+    @property
+    def has_field_candidate(self) -> bool:
+        """Keep the view stable while a subsequent scan can confirm a field marker."""
+        return bool(self._previous)
+
     def scan(self, frame, method) -> tuple[ShinyBadge, ...]:
         # WGC can return the same capture in two different arrays.
         stamp = getattr(method, "frame_timestamp", None)
