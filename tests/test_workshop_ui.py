@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
 from src.gui.workshop_detail import DetailDialog
 from src.gui.workshop_dialogs import Jobs, LoginDialog, PublishDialog, SourceDialog, SubmissionDialog
-from src.gui.workshop_tab import InstalledDialog, WorkshopTab
+from src.gui.workshop_tab import BlocklistDialog, InstalledDialog, WorkshopTab
 from src.patrol.store import PatrolPoint, PatrolStore
 from src.workshop import installer, package, store
 
@@ -127,6 +127,141 @@ class WorkshopUiTest(unittest.TestCase):
 
     def dialog(self, cls):
         return next((child for child in self.page.findChildren(cls) if child.isVisible()), None)
+
+    def test_open_and_submit_show_author_counts_once_per_event(self):
+        calls = []
+
+        def get(path, **params):
+            if path == "/me/blocklist-summary":
+                calls.append(path)
+                return {"eligible": True, "viewer_id": 1, "author_count": 2, "work_count": 3}
+            return self.get(path, **params)
+
+        self.client.get.side_effect = get
+        self.page.hide()
+        self.page.show()
+        self.wait(lambda: self.page.summary_dialog is not None)
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        self.assertIn("3", dialog.text())
+        dialog.accept()
+        self.page.refresh_catalog()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(len(calls), 1)
+        publisher = PublishDialog(self.page)
+        publisher._submitted({"work_id": 13})
+        publisher._submitted({"work_id": 14})
+        self.wait(lambda: self.page.summary_dialog is not None and self.page.summary_messages)
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        dialog.accept()
+        self.assertIsNotNone(self.page.summary_dialog)
+        self.assertEqual(len(calls), 3)
+        self.page.set_user(None)
+        self.assertIsNone(self.page.summary_dialog)
+
+    def test_account_switch_closes_previous_blocklist_manager(self):
+        manager = BlocklistDialog(self.page)
+        manager.open()
+        self.page.set_user({"id": 99, "login": "other"})
+        self.assertFalse(manager.isVisible())
+
+    def test_known_author_can_receive_summary_if_catalog_fails(self):
+        self.client.get.side_effect = None
+        self.client.get.return_value = {"eligible": True, "viewer_id": 1, "author_count": 0, "work_count": 0}
+        self.client.catalog.side_effect = RuntimeError("catalog unavailable")
+        self.page.hide()
+        self.page.show()
+        self.wait(lambda: self.page.summary_dialog is not None and "catalog unavailable" in self.page.notice.text())
+        dialog = self.page.summary_dialog
+        assert dialog is not None
+        self.assertIn("0", dialog.text())
+
+    def test_private_counts_reject_wrong_viewer_and_ineligible_results(self):
+        for viewer_id, eligible in ((2, True), (1, False)):
+            self.client.get.side_effect = None
+            self.client.get.return_value = {
+                "eligible": eligible,
+                "viewer_id": viewer_id,
+                "author_count": 0,
+                "work_count": 1,
+            }
+            self.page.author_summary()
+            self.wait(lambda: not self.page.jobs.callbacks)
+            self.assertIsNone(self.page.summary_dialog)
+
+    def test_block_sync_only_on_authenticated_actions(self):
+        self.page._block("works", 13, "work")
+        self.wait(lambda: self.page.cards.count() == 0 and not self.page.jobs.callbacks)
+        self.client.post.assert_called_once_with(
+            "/me/blocklist", {"actor_id": 1, "kind": "work", "target_id": 13, "blocked": True}
+        )
+        self.client.post.side_effect = RuntimeError("offline")
+        self.page._change_block("works", 13, None)
+        self.wait(lambda: self.page.cards.count() == 1 and "offline" in self.page.notice.text())
+        self.client.post.assert_called_with(
+            "/me/blocklist", {"actor_id": 1, "kind": "work", "target_id": 13, "blocked": False}
+        )
+        self.assertTrue(self.page.retry_sync.isVisible())
+        self.page.set_user(None)
+        self.page.failed_blocks.clear()
+        self.page.set_user({"id": 99, "login": "other"})
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertFalse(self.page.retry_sync.isVisible())
+        self.page.set_user(self.user)
+        self.wait(lambda: self.page.retry_sync.isVisible())
+        self.client.post.side_effect = None
+        self.page.retry_sync.click()
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.assertFalse(self.page.failed_blocks)
+        self.page.set_user(None)
+        self.client.post.reset_mock()
+        self.page._change_block("authors", 2, "other")
+        self.wait(lambda: not self.page.jobs.callbacks)
+        self.client.post.assert_not_called()
+
+    def first_card_menu(self):
+        item = self.page.cards.itemAt(0)
+        assert item is not None
+        card = item.widget()
+        assert card is not None
+        return next(menu for control in card.findChildren(QPushButton) if (menu := control.menu()) is not None)
+
+    def test_blocked_page_can_advance_and_unblock_author(self):
+        def catalog(**params):
+            work = self.work if params["page"] == 1 else {**self.work, "id": 14, "author_id": 2}
+            return {"items": [work], "viewer": self.user, "total": 13}
+
+        self.client.catalog.side_effect = catalog
+        menu = self.first_card_menu()
+        next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作者")).trigger()
+        self.wait(lambda: self.page.cards.count() == 0 and self.page.next.isEnabled())
+        self.page.next.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertEqual(self.page.page_number, 2)
+        manager = BlocklistDialog(self.page)
+        manager.open()
+        self.wait(lambda: manager.entries.count() == 1)
+        manager.entries.setCurrentRow(0)
+        manager.remove.click()
+        self.wait(lambda: manager.entries.count() == 0)
+        manager.close()
+        self.page._move(-1)
+        self.wait(lambda: self.page.cards.count() == 1)
+
+    def test_block_work_preserves_installed_card(self):
+        installer.install(*self.client.download.return_value)
+        menu = self.first_card_menu()
+        next(action for action in menu.actions() if action.text() == self.page.tr("屏蔽作品")).trigger()
+        self.wait(
+            lambda: (
+                self.page.cards.count() == 0
+                and self.page.tr("本页已屏蔽 {count} 项").format(count=1) in self.page.count.text()
+            )
+        )
+        self.page.manage_installed.click()
+        self.wait(lambda: self.page.cards.count() == 1)
+        self.assertTrue(self.page.managing_installed)
 
     def wait_installed(self):
         self.wait(lambda: self.page.managing_installed and self.page.isEnabled() and not self.page.jobs.callbacks)

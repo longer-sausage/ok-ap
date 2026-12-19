@@ -5819,3 +5819,51 @@ msgstr "白色"
 
 msgid "绿色"
 msgstr "綠色"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "黑名單"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "解除封鎖"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "黑名單是空的"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "本頁已封鎖 {count} 項"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "封鎖"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "封鎖作品"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "封鎖作者"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单统计"
+msgstr "黑名單統計"
+
+#: src/gui/workshop_tab.py
+msgid "有 {authors} 个登录账号屏蔽了你，有 {works} 个登录账号屏蔽了你的路线作品。"
+msgstr "有 {authors} 個已登入帳號封鎖了你，有 {works} 個已登入帳號封鎖了你的路線作品。"
+
+#: src/gui/workshop_tab.py
+msgid "本机黑名单已更新，工坊统计同步失败。{error}"
+msgstr "本機黑名單已更新，工坊統計同步失敗。{error}"
+
+#: src/gui/workshop_tab.py
+msgid "重试同步"
+msgstr "重試同步"
+
+#: src/gui/workshop_tab.py
+msgid "登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"
+msgstr "登入後的封鎖與解除封鎖操作會計入作者統計，作者只能看到帳號數量。"

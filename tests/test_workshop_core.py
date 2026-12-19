@@ -53,6 +53,39 @@ class WorkshopCoreTest(unittest.TestCase):
         self.manifest = package.suggest_manifest(self.folder, "combat")
         self.data = package.build_package(self.folder, self.manifest)
 
+    def test_account_can_withdraw_and_retry_after_another_account_removes_local_rule(self):
+        origin = "https://example.org"
+        identity = (4, "work", 7)
+        empty = {"works": {}, "authors": {}}
+        store.set_blocked("works", 7, "route", origin=origin, actor=4)
+        self.assertEqual(store.pending_blocks(origin, 4), {identity: True})
+        store.acknowledge_block(origin, identity, True)
+        self.assertFalse(store.set_blocked("works", 7, None, origin=origin, actor=8))
+        self.assertEqual(store.get_blocklist(origin=origin), empty)
+        self.assertEqual(store.get_blocklist(origin=origin, managing_actor=8), empty)
+        self.assertEqual(store.get_blocklist(origin=origin, managing_actor=4)["works"], {"7": "route"})
+        self.assertTrue(store.set_blocked("works", 7, None, origin=origin, actor=4))
+        self.assertEqual(store.pending_blocks(origin, 4), {identity: False})
+        self.assertEqual(store.pending_blocks(origin, 8), {})
+        self.assertEqual(store.pending_blocks("another", 4), {})
+        store.acknowledge_block(origin, identity, False)
+        self.assertEqual(store.pending_blocks(origin, 4), {})
+        self.assertEqual(store.get_blocklist(origin=origin, managing_actor=4), empty)
+
+    def test_blocklist_survives_reload_and_preserves_installations(self):
+        row = installer.install(self.data)
+        origin = "https://workshop.example"
+        empty = {"works": {}, "authors": {}}
+        self.assertEqual(store.get_blocklist(origin=origin), empty)
+        store.set_blocked("works", 5, "测试", origin=origin)
+        store.set_blocked("works", "5", "测试", origin=origin)
+        store.set_blocked("authors", "author", "author", origin=origin)
+        self.assertEqual(store.get_blocklist(origin=origin), {"works": {"5": "测试"}, "authors": {"author": "author"}})
+        self.assertEqual(store.get_blocklist(origin="https://another.example"), empty)
+        store.set_blocked("works", 5, None, origin=origin)
+        self.assertEqual(store.get_blocklist(origin=origin), {"works": {}, "authors": {"author": "author"}})
+        self.assertEqual(installer.inspect_installed(row["id"])["path"], row["path"])
+
     def release(self, number):
         version = f"{number}.0.0"
         data = package.build_package(self.folder, {**self.manifest, "version": version})

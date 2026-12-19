@@ -4087,3 +4087,57 @@ msgstr "Blanco"
 
 msgid "绿色"
 msgstr "Verde"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "Lista de bloqueos"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "Desbloquear"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "La lista de bloqueos está vacía"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "Elementos bloqueados en esta página: {count}"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "Bloquear"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "Bloquear obra"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "Bloquear autor"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单统计"
+msgstr "Estadísticas de bloqueos"
+
+#: src/gui/workshop_tab.py
+msgid "有 {authors} 个登录账号屏蔽了你，有 {works} 个登录账号屏蔽了你的路线作品。"
+msgstr ""
+"Cuentas con sesión iniciada que te han bloqueado: {authors}. Cuentas con "
+"sesión iniciada que han bloqueado alguna de tus rutas: {works}."
+
+#: src/gui/workshop_tab.py
+msgid "本机黑名单已更新，工坊统计同步失败。{error}"
+msgstr ""
+"La lista de bloqueos local se ha actualizado. No se han podido sincronizar "
+"las estadísticas del taller. {error}"
+
+#: src/gui/workshop_tab.py
+msgid "重试同步"
+msgstr "Reintentar sincronización"
+
+#: src/gui/workshop_tab.py
+msgid "登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"
+msgstr ""
+"Bloquear o desbloquear con la sesión iniciada actualiza las estadísticas del"
+" autor. El autor solo ve el número de cuentas."

@@ -5854,3 +5854,52 @@ msgstr "白色"
 
 msgid "绿色"
 msgstr "緑色"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单"
+msgstr "ブロックリスト"
+
+#: src/gui/workshop_tab.py
+msgid "解除屏蔽"
+msgstr "ブロックを解除"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单为空"
+msgstr "ブロックリストは空です"
+
+#: src/gui/workshop_tab.py
+msgid "本页已屏蔽 {count} 项"
+msgstr "このページのブロック件数：{count}"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽"
+msgstr "ブロック"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作品"
+msgstr "作品をブロック"
+
+#: src/gui/workshop_tab.py
+msgid "屏蔽作者"
+msgstr "作者をブロック"
+
+#: src/gui/workshop_tab.py
+msgid "黑名单统计"
+msgstr "ブロック統計"
+
+#: src/gui/workshop_tab.py
+msgid "有 {authors} 个登录账号屏蔽了你，有 {works} 个登录账号屏蔽了你的路线作品。"
+msgstr ""
+"あなたをブロックしたログイン済みアカウントは{authors}件、あなたのルートをブロックしたログイン済みアカウントは{works}件です。"
+
+#: src/gui/workshop_tab.py
+msgid "本机黑名单已更新，工坊统计同步失败。{error}"
+msgstr "この端末のブロックリストを更新しました。ワークショップの統計を同期できませんでした。{error}"
+
+#: src/gui/workshop_tab.py
+msgid "重试同步"
+msgstr "同期を再試行"
+
+#: src/gui/workshop_tab.py
+msgid "登录后的屏蔽和解除操作会计入作者统计，作者只能看到账号数量。"
+msgstr "ログイン中にブロックや解除を行うと作者向けの統計に反映されます。作者に表示されるのはアカウント数のみです。"

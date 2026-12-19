@@ -235,7 +235,7 @@ class WorkshopClient:
         try:
             return self._request("GET", self.origin + "/api/v1" + path, auth=True, params=params)
         except _TRANSIENT:
-            if not self.mirror or path == "/me" or params.get("scope", "all") != "all":
+            if not self.mirror or (path == "/me" or path.startswith("/me/")) or params.get("scope", "all") != "all":
                 raise
             result = self._request("GET", self.mirror + "/api/v1" + path, params=params)
             if "viewer" in params.get("include", ""):
