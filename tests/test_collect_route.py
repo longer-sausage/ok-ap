@@ -16,7 +16,7 @@ from src.config import config
 from src.route.collect_scheduler import CollectScheduler
 from src.route.default_scheduler import PointResult
 from src.route.navigation import RouteNavigationError
-from src.tasks.onetime.run_route_task import RunRouteTask
+from src.tasks.onetime.super_queue_task import SuperQueueTask
 
 FIXTURES = Path(__file__).parent / "fixtures" / "gathering"
 
@@ -34,7 +34,7 @@ def prompt(name):
 class TestCollectRoute(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.23 accepts None for split templates.
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 accepts None for split templates.
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         cls.flowers = prompt("two_flowers_ja.png")
         cls.empty = np.zeros_like(cls.flowers)
@@ -49,7 +49,7 @@ class TestCollectRoute(unittest.TestCase):
         executor.blocked_by_pause.return_value = False
         executor.feature_set = self.templates
         executor.method.width, executor.method.height = 1920, 1080
-        task = RunRouteTask(executor, SimpleNamespace(tr=str))
+        task = SuperQueueTask(executor, SimpleNamespace(tr=str))
         frames = iter(timeline)
         now = 0.0
 

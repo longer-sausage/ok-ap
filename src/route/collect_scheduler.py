@@ -43,15 +43,18 @@ class CollectScheduler(DefaultScheduler):
         pressed = False
         clear_since = None
         clear_frames = 0
-        wait_until = 0.0
+        earliest_departure = 0.0
         for frame in task.loop(time_out=45, raise_if_time_out=False):
             self._require_focus()
+            if frame is None:
+                clear_since, clear_frames = None, 0
+                continue
             if not (task._map_hud(frame) or party_and_minimap_visible(frame)):
                 clear_since, clear_frames = None, 0
                 if pressed and results and task.ocr(0.425, 0.204, 0.575, 0.308, frame=frame, match=results):
                     self._require_focus()
                     task.click(0.5, 0.94, after_sleep=0.65)
-                    wait_until = 0.0
+                    earliest_departure = 0.0
                 else:
                     task.sleep(0.15)
                 continue
@@ -63,7 +66,7 @@ class CollectScheduler(DefaultScheduler):
                 if clear_since is None:
                     clear_since = now
                 clear_frames += 1
-                if clear_frames >= 3 and now - clear_since >= self.clear_seconds and now >= wait_until:
+                if clear_frames >= 3 and now - clear_since >= self.clear_seconds and now >= earliest_departure:
                     return
                 task.sleep(0.08)
                 continue
@@ -80,8 +83,8 @@ class CollectScheduler(DefaultScheduler):
                 raise RouteNavigationError(task.tr("游戏窗口已失去焦点。"))
             pressed = True
             if kind != "拾取":
-                wait_until = max(wait_until, task.active_time() + self.tool_seconds)
+                earliest_departure = max(earliest_departure, task.active_time() + self.tool_seconds)
             elif any(re.search(pattern, name) for pattern in egg_names):
                 # The egg GET screen appears about two seconds after F disappears.
-                wait_until = max(wait_until, task.active_time() + self.egg_seconds)
+                earliest_departure = max(earliest_departure, task.active_time() + self.egg_seconds)
         raise RouteNavigationError(task.tr("收集超时。请检查当前途径点的 F 提示和游戏画面。"))

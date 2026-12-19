@@ -37,7 +37,6 @@ class RecordingControl:
 
 
 class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
-    route_config_key: str
     # Only new-route capture has no directory yet.
     new_route_types = META
 
@@ -49,10 +48,6 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         self.single_route_key = None
         self._next_inspection = 0.0
         self._waiting_for_arrival = False
-
-    def _configured_queue(self):
-        raw = self.config.get(self.route_config_key, ())
-        return tuple(raw) if isinstance(raw, (list, tuple)) else ()
 
     def active_time(self):
         # An editor job can run while the ordinary task scheduler is paused.
@@ -87,11 +82,11 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
             self.scheduler.before_input()
         return super().send_key(*args, **kwargs)
 
-    def _wait_arrival_hud(self, *, after_click=0.0):
+    def _arrival_hud(self, *, first_frame=None, area=None, point=None):
         # Only a stationary travel wait can tolerate missing frames. Keep inspecting every valid frame.
         self._waiting_for_arrival = True
         try:
-            super()._wait_arrival_hud(after_click=after_click)
+            super()._arrival_hud(first_frame=first_frame, area=area, point=point)
         finally:
             self._waiting_for_arrival = False
 

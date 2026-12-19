@@ -2,6 +2,7 @@
 
 import re
 from functools import lru_cache
+from itertools import chain
 
 from ok import Logger, TriggerTask
 
@@ -82,16 +83,15 @@ class AutoPickupTask(BaseGameTask, TriggerTask):
         rules = {option: _blacklist_patterns(self.config_str(f"{option}黑名单")) for option in enabled}
         return selected_collection(self, frame, keys, rules) is not None
 
-    def handle_collect(self):
-        """持续按 F，直到选中的交互不再是采集。"""
-        self.send_key(COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
-        for frame in self.loop(COLLECT_TIMEOUT, raise_if_time_out=False):
-            if not self._can_collect(frame):
-                break
-            self.send_key(COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
-
     def run(self):
-        if self._can_collect(self.frame):
-            logger.info("检测到可收集目标，开始自动收集")
-            self.handle_collect()
+        """每次按 F 前都在当前帧确认选中行，避免选项变化后继续拾取。"""
+        collecting = False
+        for frame in chain((self.frame,), self.loop(COLLECT_TIMEOUT, raise_if_time_out=False)):
+            if frame is None or not self._can_collect(frame):
+                break
+            if not collecting:
+                collecting = True
+                logger.info("检测到可收集目标，开始自动收集")
+            self.send_key(COLLECT_KEY, after_sleep=COLLECT_AFTER_SLEEP)
+        if collecting:
             return True
