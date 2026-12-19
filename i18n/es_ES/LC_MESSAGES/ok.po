@@ -1779,6 +1779,12 @@ msgstr "Graba primero al menos un punto de ruta para cada subruta."
 msgid "已排产"
 msgstr "En cola"
 
+msgid "自动制作"
+msgstr "Fabricación automática"
+
+msgid "各账号共用家园终端当前补货规则，按背包库存排产一轮，不等待完成，不处理终端订单。"
+msgstr "Todas las cuentas usan las reglas de reposición actuales del terminal. Programa una ronda según el inventario sin esperar a que termine ni procesar pedidos del terminal."
+
 msgid "自动添加种子"
 msgstr "Añadir semillas automáticamente"
 

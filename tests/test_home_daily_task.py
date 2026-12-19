@@ -12,6 +12,7 @@ from src.data.feature_list import FeatureList
 from src.data.page import Page, page_home, page_home_farm_hut, page_home_seed_storage, page_main
 from src.home.harvest import claim_home
 from src.home.hatch import HatchClaimFailed
+from src.home.terminal import Rule, TerminalState
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_hatch_task import HomeHatchTask
@@ -63,6 +64,34 @@ class TestHomeDailyFlow(unittest.TestCase):
             self.steps.mock_calls,
             [call.claim(self.home), call.hatch(), call.ui_ensure(page_main), call.add_seeds()],
         )
+
+    @patch("src.tasks.onetime.home_daily_task.terminal_store")
+    @patch("src.home.scheduler.HomeInventory.scan")
+    @patch("src.home.scheduler.TerminalRunner.advance", autospec=True)
+    def test_production_shares_only_rules_between_accounts(self, advance, scan, terminal):
+        board, brick = 350000, 351000
+        ledger = TerminalState(account="owner", rules={board: Rule(5, 2)})
+        ledger.request(brick, 3)
+        terminal.read.return_value = ledger
+        scan.side_effect = [{board: 1}, {board: 10}]
+        self.home.config["自动制作"] = True
+        daily = DailyTask(self.executor, self.app)
+
+        def dispatch(runner, *, threshold, should_yield):
+            self.assertEqual(threshold, 0)
+            self.assertTrue(should_yield())
+            state = runner.store.read()
+            self.assertEqual(state.stock[board], 1)
+            self.assertEqual([(r.item, r.quantity) for r in state.pending], [(board, 2)])
+
+        advance.side_effect = dispatch
+        for daily.current_account_id in ("first", "second"):
+            daily.home_daily.run()
+        self.assertEqual(scan.call_count, 2)
+        advance.assert_called_once()
+        terminal.edit.assert_not_called()
+        self.assertEqual([r.item for r in ledger.pending], [brick])
+        self.assertFalse(ledger.stock)
 
     def test_seed_storage_timeout_never_clicks_add(self):
         self.home.config["自动添加种子"] = True
