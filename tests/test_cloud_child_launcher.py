@@ -118,6 +118,8 @@ class RuntimeTests(unittest.TestCase):
             {},
             {"complete": False, "processes": []},
             {"complete": True},
+            {"complete": True, "processes": []},
+            {"complete": True, "processes": [], "checked_targets": ["msedge.exe"]},
             {"complete": True, "processes": "msedge.exe"},
         ):
             with self.subTest(report=report):
@@ -129,7 +131,9 @@ class RuntimeTests(unittest.TestCase):
                     self.assertRaisesRegex(RuntimeError, "核对进程"),
                 ):
                     cloud.connect(lambda: None)
-                client.call.assert_called_once_with("process_list")
+                client.call.assert_called_once_with(
+                    "process_list", targets=backend.GAME_EXE_NAMES + backend.EDGE_EXE_NAMES
+                )
                 self.assertTrue(cloud.disconnect())
 
     def test_cancellation_during_target_configuration_never_kills_that_target(self):
@@ -232,6 +236,67 @@ class RuntimeTests(unittest.TestCase):
         interaction._destroying = True
         self.assertFalse(CloudChildSessionInteraction.mouse_up(interaction))
         interaction._call_ok.assert_not_called()
+
+    def test_scaled_corners_and_cursor_after_stop(self):
+        from cloud.child_session_cloud import CloudChildSessionInteraction
+
+        capture = MagicMock(src_size=(800, 600))
+        interaction = CloudChildSessionInteraction(capture, MagicMock(), client=MagicMock())
+        self.assertEqual(interaction._scale_point(1919, 1079), (799, 599))
+        self.assertEqual(interaction._scale_point(-1, -1), (-1, -1))
+        with patch.object(interaction, "_call_ok") as send:
+            interaction.park_cursor()
+            self.assertTrue(interaction.release_inputs())
+            interaction.park_cursor()
+            send.assert_called_once_with("park")
+
+    def test_cancel_while_waiting_for_process_exit(self):
+        from cloud import child_session_cloud as backend
+
+        cloud = backend.ChildSessionCloud(MagicMock(), Path("p"), threading.Event())
+        check = MagicMock(side_effect=[None, child_launcher.StartCancelled])
+        with patch.object(cloud, "_process_count", return_value=1) as count, patch.object(backend.time, "sleep"):
+            with self.assertRaises(child_launcher.StartCancelled):
+                cloud._wait_processes_gone(backend.GAME_EXE_NAMES, 10, check)
+            count.assert_called_once_with(backend.GAME_EXE_NAMES)
+
+    def test_signed_out_cloud_retires_without_touching_next_session(self):
+        from cloud import child_session_cloud as backend
+
+        client = MagicMock()
+        cloud = backend.ChildSessionCloud(client, Path("p"), threading.Event())
+        cloud._state = backend.STATE_CONNECTED
+        cloud._session_id = 7
+        cloud._edge_owned = True
+        old_input = cloud.interaction = MagicMock()
+        client.call.return_value = {"exists": True, "session": 9}
+        self.assertFalse(cloud.connected())
+        client.reset_mock()
+        with (
+            patch.object(backend.win32ts, "WTSEnumerateSessions", return_value=[{"SessionId": 9}]),
+            patch.object(backend, "block_child_session_game_autolaunch") as block,
+        ):
+            self.assertTrue(cloud.disconnect())
+            block.assert_called_once_with(False)
+        self.assertTrue(old_input._destroying)
+        self.assertIsNone(cloud.interaction)
+        self.assertFalse(cloud._edge_owned)
+        client.call.assert_not_called()
+        client.try_call.assert_not_called()
+
+    def test_live_session_waits_for_its_own_agent_before_cleanup(self):
+        from cloud import child_session_cloud as backend
+
+        for sessions, error in (([{"SessionId": 7}], None), (None, OSError())):
+            cloud = backend.ChildSessionCloud(MagicMock(), Path("p"), threading.Event())
+            cloud._state = backend.STATE_CONNECTED
+            cloud._session_id = 7
+            cloud._edge_owned = True
+            cloud.client.try_call.return_value = {"session": 9}
+            with patch.object(backend.win32ts, "WTSEnumerateSessions", return_value=sessions, side_effect=error):
+                self.assertFalse(cloud.disconnect())
+                self.assertTrue(cloud._edge_owned)
+                cloud.client.call.assert_not_called()
 
     def test_edge_launch_does_not_request_game_login(self):
         from src.interaction.child_session import track_child_session_launch

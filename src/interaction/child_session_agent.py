@@ -581,17 +581,23 @@ def install_agent_enhancements() -> None:
 
             names: list[str] = []
             complete = True
-            targets = {name.lower() for name in (self.window.exe_names or ())}
+            requested = req.get("targets")
+            if requested is not None and (
+                not isinstance(requested, list) or not all(isinstance(name, str) and name for name in requested)
+            ):
+                return {"error": "invalid process targets"}, None
+            targets = {name.lower() for name in (requested if requested is not None else self.window.exe_names or ())}
             for proc in psutil.process_iter(["pid", "name"]):
                 try:
+                    name = proc.info["name"]
+                    if requested is not None and name and name.lower() not in targets:
+                        continue
                     session_id = win_api.process_session_id(proc.info["pid"])
                     if session_id is None:
-                        name = proc.info["name"]
                         if (not name or name.lower() in targets) and proc.is_running():
                             complete = False
                         continue
                     if session_id == self.session:
-                        name = proc.info["name"]
                         if name is None:
                             # psutil can substitute None for an unreadable attribute.
                             complete = False
@@ -602,7 +608,10 @@ def install_agent_enhancements() -> None:
                 except Exception:
                     complete = False
                     continue
-            return {"ok": True, "processes": names, "complete": complete}, None
+            reply = {"ok": True, "processes": names, "complete": complete}
+            if requested is not None:
+                reply["checked_targets"] = sorted(targets)
+            return reply, None
         if cmd == "frame":
             hwnd = self.window.hwnd
             if not hwnd:

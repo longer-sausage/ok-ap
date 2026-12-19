@@ -376,6 +376,26 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
                 reply, _ = agent.handle("process_list", {})
                 self.assertEqual(reply["complete"], complete)
 
+    def test_process_list_checks_requested_names_before_target_switch(self):
+        agent = cast(Any, object.__new__(agent_server.Agent))
+        agent.session = 6
+        agent.window = Mock(exe_names=["AzurPromilia.exe"])
+        edge = Mock(info={"pid": 7, "name": "msedge.exe"})
+        unrelated = Mock(info={"pid": 8, "name": "editor.exe"})
+        req = {"targets": ["msedge.exe", "AzurPromilia.exe"]}
+        with (
+            patch("psutil.process_iter", return_value=[unrelated, edge]),
+            patch.object(win_api, "process_session_id", return_value=None) as lookup,
+        ):
+            reply, _ = agent.handle("process_list", req)
+            self.assertFalse(reply["complete"])
+            self.assertEqual(reply["checked_targets"], ["azurpromilia.exe", "msedge.exe"])
+            lookup.assert_called_once_with(7)
+            lookup.return_value = 6
+            reply, _ = agent.handle("process_list", req)
+            self.assertTrue(reply["complete"])
+            self.assertEqual(reply["processes"], ["msedge.exe"])
+
     def test_move_relative_uses_send_input_with_steps(self):
         inp = cast(Any, object.__new__(agent_input.Input))
         inp._front = Mock()

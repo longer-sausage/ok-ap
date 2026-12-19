@@ -29,6 +29,8 @@ from enum import Enum
 from functools import wraps
 
 import cv2
+import pywintypes
+import win32ts
 from ok.child_session.protocol import AgentError
 from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, ChildSessionWindow
 from ok.util.logger import Logger
@@ -150,7 +152,10 @@ class CloudChildSessionInteraction(GameChildSessionInteraction):
         width, height = int(source[0] or 0), int(source[1] or 0)
         if width <= 0 or height <= 0 or (width, height) == BASE_RESOLUTION:
             return int(x), int(y)
-        return (round(x * width / BASE_RESOLUTION[0]), round(y * height / BASE_RESOLUTION[1]))
+        return (
+            min(round(x * width / BASE_RESOLUTION[0]), width - 1) if x >= 0 else x,
+            min(round(y * height / BASE_RESOLUTION[1]), height - 1) if y >= 0 else y,
+        )
 
     def click(self, x=-1, y=-1, move_back=False, name=None, move=True, down_time=0.05, key="left"):
         if self._destroying:
@@ -204,6 +209,7 @@ class CloudChildSessionInteraction(GameChildSessionInteraction):
     scroll = _guarded(scroll)
     swipe = _guarded(swipe)
     smooth_drag = _guarded(smooth_drag)
+    park_cursor = _guarded(GameChildSessionInteraction.park_cursor)
     move_relative = _guarded(GameChildSessionInteraction.move_relative)
     send_key_up = _guarded(GameChildSessionInteraction.send_key_up)
     input_text = _guarded(GameChildSessionInteraction.input_text)
@@ -255,6 +261,7 @@ class ChildSessionCloud:
 
     def __init__(self, client, profile_dir, exit_event: threading.Event):
         self.client = client
+        self._session_id = None
         self.profile = str(profile_dir)
         self.exit_event = exit_event
         self.window = None
@@ -291,13 +298,13 @@ class ChildSessionCloud:
     def _process_count(self, exe_names) -> int | None:
         """Processes in the child session whose name matches, or None if unknown."""
         try:
-            reply = self.client.call("process_list")
+            reply = self.client.call("process_list", targets=exe_names)
         except AgentError as exc:
             logger.warning(f"process_list failed: {exc}")
             return None
         if not isinstance(reply, dict):
             return None
-        if reply.get("complete") is not True:
+        if reply.get("complete") is not True or reply.get("checked_targets") != sorted(set(exe_names)):
             return None  # missing/incomplete list: unknown, not "gone"
         names = reply.get("processes")
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
@@ -352,15 +359,19 @@ class ChildSessionCloud:
             time.sleep(WINDOW_POLL)
         return False
 
-    def _wait_processes_gone(self, exe_names, timeout: float) -> bool:
+    def _wait_processes_gone(self, exe_names, timeout: float, check_cancelled=None) -> bool:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline and not self.exit_event.is_set():
+            if check_cancelled is not None:
+                check_cancelled()
             count = self._process_count(exe_names)
             if count == 0:
                 return True
             if count is None:
                 return False  # cannot confirm -> fail safe
             time.sleep(WINDOW_POLL)
+        if check_cancelled is not None:
+            check_cancelled()
         return self._process_count(exe_names) == 0
 
     # --- lifecycle -------------------------------------------------------------
@@ -368,12 +379,16 @@ class ChildSessionCloud:
     def connect(self, check_cancelled):
         """Stop the local game, open the cloud lobby in Edge, return capture/interaction."""
         with self._lock:
-            if self._state == STATE_CONNECTED and self._window_exists() is True:
+            if self.connected():
                 return self.capture, self.interaction
 
-            if self.client.try_call("ping") is None:
+            ping = self.client.try_call("ping")
+            if ping is None:
                 raise RuntimeError("子会话未连接。请先在「子会话」页连接，再选择官方云游戏（子会话）。")
 
+            session_id = ping.get("session")
+            if isinstance(session_id, int) and session_id > 0:
+                self._session_id = session_id
             exe = edge_path()
             if not exe:
                 raise RuntimeError("没有找到 Microsoft Edge，无法在子会话里打开云游戏。")
@@ -447,7 +462,7 @@ class ChildSessionCloud:
         if result is KillResult.KILLED:
             logger.info("closed local game in the child session")
         # kill_game swallows per-process errors, so always verify by process list.
-        return self._wait_processes_gone(GAME_EXE_NAMES, GAME_EXIT_TIMEOUT)
+        return self._wait_processes_gone(GAME_EXE_NAMES, GAME_EXIT_TIMEOUT, check_cancelled)
 
     def _close_edge(self, wait: bool, *, check_cancelled=None) -> bool:
         """Stop the Edge window; with wait, confirm the processes really exited."""
@@ -464,14 +479,39 @@ class ChildSessionCloud:
             logger.info("closed cloud browser")
         if wait:
             # Termination may have partially failed; confirm by process list.
-            return self._wait_processes_gone(EDGE_EXE_NAMES, EDGE_EXIT_TIMEOUT)
+            return self._wait_processes_gone(EDGE_EXE_NAMES, EDGE_EXIT_TIMEOUT, check_cancelled)
         return True
+
+    def _finish_disconnect(self):
+        self._state = STATE_DISCONNECTED
+        self._edge_owned = False
+        self._session_id = None
+        self.interaction = None
+        self.capture = None
+        self.window = None
+        block_child_session_game_autolaunch(False)
 
     def _cleanup(self, wait_edge: bool = True) -> bool:
         """Idempotent teardown; True only when the session was safely restored."""
         if self._state == STATE_DISCONNECTED and self.capture is None and self.interaction is None:
             return True
         self._state = STATE_CLEANUP_PENDING
+        if self._session_id is not None:
+            # A tab Stop signs Windows out, taking its agent and all held input
+            # with it. An offline agent alone does not establish that this happened.
+            try:
+                sessions = win32ts.WTSEnumerateSessions()
+            except (pywintypes.error, OSError):
+                sessions = None
+            if sessions is not None and all(item["SessionId"] != self._session_id for item in sessions):
+                if self.interaction is not None:
+                    with self.interaction.input_lock:
+                        self.interaction._destroying = True
+                self._finish_disconnect()
+                return True
+            ping = self.client.try_call("ping")
+            if not ping or ping.get("session") != self._session_id:
+                return False
         interaction = self.interaction
         released = True
         if interaction is not None:
@@ -493,11 +533,7 @@ class ChildSessionCloud:
             self._edge_owned = False
         restored = self._configure(GAME_SPEC)
         if released and closed and restored:
-            self._state = STATE_DISCONNECTED
-            self.interaction = None
-            block_child_session_game_autolaunch(False)
-            self.window = None
-            self.capture = None
+            self._finish_disconnect()
             return True
         # Keep the interaction and the autolaunch block: the agent target may still
         # point at Edge or input may still be held. A later cleanup retries.
@@ -513,4 +549,9 @@ class ChildSessionCloud:
             return self._cleanup(wait_edge=wait_edge)
 
     def connected(self) -> bool:
-        return self._state == STATE_CONNECTED and self._window_exists() is True
+        if self._state != STATE_CONNECTED:
+            return False
+        info = self._window_info()
+        return bool(
+            info and info.get("exists") and (self._session_id is None or info.get("session") == self._session_id)
+        )
