@@ -351,7 +351,7 @@ _journey_text: PageCheckKwargs = {"horizontal_variance": 0.01, "vertical_varianc
 page_login = Page(
     [FeatureList.login_setting, FeatureList.login_bell, FeatureList.login_mj],
     check_kwargs={"mask_function": make_hsv_isolator(HSVRange.WHITE, invert=False), "threshold": 0.72},
-    relative_box=(0.92, 0.35, 0.99, 0.98),
+    relative_box=(0.90, 0.20, 1.0, 1.0),
     required_matches=2,
     fallback_checks={FeatureList.login_journey_serif: _journey_text, FeatureList.login_journey_sans: _journey_text},
 ).link(_click_bottom_blank, page_main)

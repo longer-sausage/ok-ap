@@ -85,6 +85,23 @@ class TestLoginSignals(unittest.TestCase):
                 self.assertEqual(_is_page_login_visible(compressed, self.features), expected)
                 self.assertFalse(_is_page_login_visible(np.roll(frame, -900, axis=1), self.features))
 
+    def test_toolbar_at_right_strip_edges_without_prompt(self):
+        source = screen("20261201_194738")
+        settings = source[466:496, 1825:1864]
+        bell = source[619:656, 1828:1860]
+        for x, y, expected in ((1734, 222, True), (1876, 958, True), (1660, 550, False), (1825, 60, False)):
+            with self.subTest(x=x, y=y):
+                frame = np.zeros_like(source)
+                frame[y : y + 30, x : x + 39] = settings
+                frame[y + 80 : y + 117, x + 4 : x + 36] = bell
+                for width in (1280, 1600, 1920, 2560):
+                    height = width * 9 // 16
+                    scaled = cv2.resize(frame, (width, height), interpolation=cv2.INTER_AREA)
+                    self.task.executor.method.width, self.task.executor.method.height = width, height
+                    self.assertEqual(_is_page_login_visible(scaled, self.features), expected, width)
+                    self.assertEqual(self.task._ui_page_appear_in_frame(page_login, scaled), expected, width)
+                    self.assertEqual(_title_point(self.task, scaled) is not None, expected, width)
+
     def test_two_copies_of_the_same_icon_do_not_count_twice(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
         bell = screen("20261201_194738")[619:656, 1828:1860]
