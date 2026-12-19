@@ -59,13 +59,38 @@ class TestLoginSignals(unittest.TestCase):
         self.assertTrue(_is_page_login_visible(cv2.imdecode(encoded, cv2.IMREAD_COLOR), self.features))
         self.assertFalse(_is_page_login_visible(np.roll(frame, -300, axis=0), self.features))
 
-    def test_shifted_settings_without_journey_prompt(self):
+    def test_toolbar_requires_two_distinct_icons_without_journey_text(self):
+        first = screen("20261201_194738")
+        second = screen("20260915_200549")
+        icons = (
+            first[466:496, 1825:1864],
+            first[619:656, 1828:1860],
+            second[1014:1038, 1850:1880],
+        )
+        for mask in range(8):
+            with self.subTest(mask=mask):
+                frame = np.zeros_like(first)
+                for i, icon in enumerate(icons):
+                    if mask & (1 << i):
+                        h, w = icon.shape[:2]
+                        y = 545 + 80 * i
+                        frame[y : y + h, 1844 - w // 2 : 1844 - w // 2 + w] = icon
+                expected = mask.bit_count() >= 2
+                self.assertEqual(_is_page_login_visible(frame, self.features), expected)
+                self.assertEqual(self.task._ui_page_appear_in_frame(page_login, frame), expected)
+                self.assertEqual(_title_point(self.task, frame), (963, 963) if expected else None)
+                scaled = cv2.resize(frame, (1280, 720), interpolation=cv2.INTER_AREA)
+                _, encoded = cv2.imencode(".jpg", scaled, [cv2.IMWRITE_JPEG_QUALITY, 45])
+                compressed = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+                self.assertEqual(_is_page_login_visible(compressed, self.features), expected)
+                self.assertFalse(_is_page_login_visible(np.roll(frame, -900, axis=1), self.features))
+
+    def test_two_copies_of_the_same_icon_do_not_count_twice(self):
         frame = np.zeros((1080, 1920, 3), np.uint8)
-        frame[570:600, 1825:1864] = screen("20261201_194738")[466:496, 1825:1864]
-        self.assertTrue(_is_page_login_visible(frame, self.features))
-        self.assertTrue(self.task._ui_page_appear_in_frame(page_login, frame))
-        self.assertEqual(_title_point(self.task, frame), (963, 963))
-        self.assertFalse(_is_page_login_visible(np.roll(frame, -900, axis=1), self.features))
+        bell = screen("20261201_194738")[619:656, 1828:1860]
+        frame[619:656, 1828:1860] = bell
+        frame[699:736, 1828:1860] = bell
+        self.assertFalse(_is_page_login_visible(frame, self.features))
 
     def test_exit_icon_stays_separate_from_page_detection(self):
         frame = screen("20260915_200549")
@@ -74,6 +99,9 @@ class TestLoginSignals(unittest.TestCase):
         self.assertTrue(self.task._has_login_out_button(frame))
         self.assertFalse(_is_page_login_visible(frame, self.features))
         self.assertIsNone(_title_point(self.task, frame))
+        self.task._logged_in = False
+        self.assertFalse(self.task.handle_login(frame))
+        self.click.assert_not_called()
 
     def test_popups_main_and_blank_do_not_trigger_navigation(self):
         for stamp in ("20260915_215005", "20260916_022346", "20260918_224930", None):

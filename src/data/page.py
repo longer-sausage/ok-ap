@@ -160,17 +160,25 @@ class Page:
             if page.check_feature is not None:
                 yield page.check_feature
 
-    def iter_checks(self, box: Box | None = None):
-        """按顺序匹配当前帧。备选模板使用自己的标注位置和参数，不继承主特征的搜索框。"""
+    def matches(self, find: Callable[..., bool], box: Box | None = None) -> bool:
+        """同帧匹配不同特征。备选模板使用独立的标注位置和参数。"""
         features = self.check_feature
         if features is None:
-            return
+            return False
+        if isinstance(features, str):
+            features = (features,)
         options = dict(self.check_kwargs)
         if box is not None:
             options["box"] = box
-        for feature in (features,) if isinstance(features, str) else features:
-            yield feature, options
-        yield from self.fallback_checks.items()
+        needed = self.required_matches
+        for index, feature in enumerate(features):
+            if find(feature, **options):
+                needed -= 1
+                if needed == 0:
+                    return True
+            if len(features) - index - 1 < needed:
+                break
+        return any(find(feature, **params) for feature, params in self.fallback_checks.items())
 
     def __init__(
         self,
@@ -178,9 +186,11 @@ class Page:
         check_kwargs: PageCheckKwargs | None = None,
         name: str | None = None,
         relative_box: tuple[float, float, float, float] | None = None,
+        required_matches: int = 1,
         fallback_checks: dict[FeatureList | str, PageCheckKwargs] | None = None,
     ):
         self.check_feature = check_feature
+        self.required_matches = required_matches
         self.fallback_checks = fallback_checks or {}
         self.check_kwargs: PageCheckKwargs = check_kwargs if check_kwargs is not None else {}
         self.relative_box = relative_box
@@ -336,12 +346,13 @@ page_main.link(_send_key("f2"), page_big_month_card, _send_key("esc"))
 
 # login
 _click_bottom_blank = _click_box(0.4786, 0.8722, 0.5245, 0.9120)
-# 设置图标沿右侧栏移动。若工具栏缺失，按底部“开始旅程”的两种字形识别。
+# 右侧工具栏任意两种图标，或底部“开始旅程”。单个图标可能出现在其他页面。
 _journey_text: PageCheckKwargs = {"horizontal_variance": 0.01, "vertical_variance": 0.01}
 page_login = Page(
-    FeatureList.login_setting,
-    check_kwargs={"mask_function": make_hsv_isolator(HSVRange.WHITE, invert=False), "threshold": 0.65},
-    relative_box=(0.92, 0.35, 0.99, 0.85),
+    [FeatureList.login_setting, FeatureList.login_bell, FeatureList.login_mj],
+    check_kwargs={"mask_function": make_hsv_isolator(HSVRange.WHITE, invert=False), "threshold": 0.72},
+    relative_box=(0.92, 0.35, 0.99, 0.98),
+    required_matches=2,
     fallback_checks={FeatureList.login_journey_serif: _journey_text, FeatureList.login_journey_sans: _journey_text},
 ).link(_click_bottom_blank, page_main)
 page_claim_popup = Page(FeatureList.claim_popup, check_kwargs={"threshold": 0.97}).link(_click_bottom_blank, page_main)

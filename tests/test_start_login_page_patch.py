@@ -135,7 +135,9 @@ class TestStartLoginPagePatch(unittest.TestCase):
                 method.get_frame.side_effect = [np.zeros_like(login), login]
                 features = Mock()
                 features.find_feature.side_effect = lambda frame, name, **kw: (
-                    [object()] if frame is login and name == FeatureList.login_setting.value else []
+                    [object()]
+                    if frame is login and name in (FeatureList.login_setting.value, FeatureList.login_bell.value)
+                    else []
                 )
                 controller, _, _, _ = self._build_controller_env(
                     connected=False, capture_method=method, feature_set=features, mock_ready=False
@@ -509,7 +511,9 @@ class TestStartLoginPagePatch(unittest.TestCase):
 
         feature_set = Mock()
         feature_set.find_feature.side_effect = lambda frame, name, **kwargs: (
-            [object()] if frame is login_frame and name == FeatureList.login_setting.value else []
+            [object()]
+            if frame is login_frame and name in (FeatureList.login_setting.value, FeatureList.login_bell.value)
+            else []
         )
 
         controller, device_manager, communicate, _ = self._build_controller_env(

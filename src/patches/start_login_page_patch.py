@@ -94,11 +94,11 @@ def _is_page_login_visible(frame, feature_set, page=None) -> bool:
         x1, y1, x2, y2 = target_page.relative_box
         box = relative_box(width, height, x1, y1, to_x=x2, to_y=y2)
 
-    for feature, check_kwargs in target_page.iter_checks(box):
-        feature_name = _resolve_feature_name(feature, width)
-        if feature_set.find_feature(frame, feature_name, limit=1, **check_kwargs):
-            return True
-    return False
+    def find(feature, **kwargs):
+        name = _resolve_feature_name(feature, width)
+        return bool(feature_set.find_feature(frame, name, limit=1, **kwargs))
+
+    return target_page.matches(find, box)
 
 
 @cache

@@ -82,7 +82,11 @@ def _title_point(task, frame):
     if page_login.relative_box is not None:
         x1, y1, x2, y2 = page_login.relative_box
         box = relative_box(width, height, x1, y1, to_x=x2, to_y=y2)
-    if any(task.find_feature(feature, frame=frame, **kwargs) for feature, kwargs in page_login.iter_checks(box)):
+
+    def find(feature, **kwargs):
+        return bool(task.find_feature(feature, frame=frame, **kwargs))
+
+    if page_login.matches(find, box):
         # Center of the title button used by the native page_login -> page_main transition.
         return round(0.5015 * width), round(0.8921 * height)
     return None

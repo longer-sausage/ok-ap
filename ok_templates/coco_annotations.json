@@ -1652,6 +1652,32 @@
       ],
       "area": 3930.0,
       "iscrowd": 0
+    },
+    {
+      "id": 225,
+      "image_id": 72,
+      "category_id": 225,
+      "bbox": [
+        1828.0,
+        619.0,
+        32.0,
+        37.0
+      ],
+      "area": 1184.0,
+      "iscrowd": 0
+    },
+    {
+      "id": 226,
+      "image_id": 3,
+      "category_id": 226,
+      "bbox": [
+        1850.0,
+        1014.0,
+        30.0,
+        24.0
+      ],
+      "area": 720.0,
+      "iscrowd": 0
     }
   ],
   "categories": [
@@ -2072,6 +2098,16 @@
     {
       "id": 224,
       "name": "login_journey_sans",
+      "supercategory": ""
+    },
+    {
+      "id": 225,
+      "name": "login_bell",
+      "supercategory": ""
+    },
+    {
+      "id": 226,
+      "name": "login_mj",
       "supercategory": ""
     }
   ]

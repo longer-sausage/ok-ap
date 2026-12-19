@@ -37,10 +37,13 @@ class UIMixin(TaskMixinBase):
     def _ui_page_appear_in_frame(self, page: Page | str, frame=None) -> bool:
         target_page = Page.get(page)
         box = self.box_of_screen(*target_page.relative_box) if target_page.relative_box is not None else None
-        kwargs = {"frame": frame} if frame is not None else {}
-        return any(
-            self.find_one(feature, **options, **kwargs) is not None for feature, options in target_page.iter_checks(box)
-        )
+
+        def find(feature, **kwargs):
+            if frame is not None:
+                kwargs["frame"] = frame
+            return self.find_one(feature, **kwargs) is not None
+
+        return target_page.matches(find, box)
 
     def ui_page_appear(self, page: Page | str) -> bool:
         """检查当前帧是否匹配指定页面的特征。"""
