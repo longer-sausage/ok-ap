@@ -1,0 +1,12 @@
+{
+  "file_name": "cloud_child",
+  "script_name": "子会话云游戏",
+  "version": "0.2.1",
+  "tasks": [],
+  "custom_tabs": [
+    [
+      "panel",
+      "CloudPanel"
+    ]
+  ]
+}
