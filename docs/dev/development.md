@@ -76,13 +76,14 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `scripts/` `tools/` | 语言同步、PO 修复、lang 类型桩生成、更新 CDN 下载、地图和家园资产提取等工具 |
 | `tools/extract_home.py` | 家园资产统一入口，选择区服、版本和输出目录，一次更新全部家园资产 |
 | `tools/home/` | 家园表解析、建筑和配方关联、订单和背包索引、纹理导出与文件发布 |
+| `tools/sync_game_text.py` | 按游戏 ID 核对国服、日服和台服文本，更新 gettext、地图名称和 OCR 回归样本 |
 | `tests/` | unittest 测试 |
 
 ## 页面导航与加载
 
 脚本拉起游戏后会先校验首帧和分辨率，再等待 `page_login`。
 `src/patches/start_login_page_patch.py` 在等待期间检查资源更新弹窗。只有确认按钮和
-弹窗正文同时匹配才点击。游戏已经打开时，也会检查设备校验的首帧是否有此弹窗。
+下载资源或因更新重启游戏的正文同时匹配才点击。游戏已经打开时，也会检查设备校验的首帧是否有此弹窗。
 确认后持续等待登录页出现，下载和校验不占用任务导航时间，用户可以随时取消启动。
 同一弹窗仍在时，至少间隔 5 秒才重试确认。
 
@@ -116,6 +117,11 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 两次取帧间隔达到 1.5 秒时重新计时，防止漏掉两帧之间的弹窗。
 小月卡通过卡框顶部的宝石识别。每帧先看“获得”弹窗，弹窗仍在就重试关闭。仅当小月卡仍可见时才补点卡框底部。
 动画自行结束时，导航也能直接识别“获得”弹窗。等待期间沿用导航的总超时。
+
+“牵绊提升”可能遮住任意页面。[识别器](../../src/image/bond_level_up.py)检查蓝色等级条、
+新旧等级之间的双箭头和底部关闭提示的笔画，不依赖区服文案、角色立绘或“前往查看”按钮。
+导航优先处理遮挡，只点底部空白处。新帧仍显示同类弹窗时至少间隔 0.5 秒重试，
+关闭后重新识别当前页面。超级队列也会在[成员异常后](super_queue.md#失败重试与跳过)检查这种弹窗。
 
 `src/patches/task_login_patch.py` 在执行器运行一次性任务前重置登录状态，并按任务的
 `should_ensure_main_on_start()` 自动执行 `ensure_main()` 完成登录、领取小月卡并回到主界面。
@@ -185,12 +191,22 @@ view = self.open_region_map(101000)  # 保持弗利斯城邦的区域地图打�
 
 地图和家园资产提取工具共用 `tools/game_cdn.py` 下载 PC 热更新资源，由 `tools/game_assets.py`
 解析清单、配置表和纹理。生成时不需要安装游戏，应用运行时只读仓库中的生成结果。
-默认使用 `RELEASES` 中已验证的国服资源版本，`--server jp` 选择日服。
-`--version` 接受相应区服的数字资源版本号。工具不会自动追踪新版本。
-同一次提取的字符串、数据表和纹理必须来自相同区服和版本。
+默认使用 `RELEASES` 中锁定的国服资源，`--server jp` 选择日服，`--server tw` 选择台服。
+地图和家园每次各从一个区服提取。三个区服分别使用 `chs`、`jp`、`cht` 语言表。
+台服 PC 的字符串池、配置表和纹理清单均锁定为 `3384957`，清单前缀为 `0release`。
+同包的 `en` 表含带 `[AI]` 标记的文本，繁中同步只读取 `cht`。
+字符串池和配置表共用 `--version`。若同次更新的纹理清单 `default_package` 单独编号，
+用 `--texture-version` 一起指定。试用未锁定的表版本时，省略纹理号会按表版本查找纹理，
+缺包时会报错。工具不会自动追踪新版本或回退到旧包。
+
+12 月 17 日的日服客户端使用表 `35107086` 和纹理 `3510739`。
+国服表已更新到 `35102511`。因国服本次纹理号尚未确认，显式锁定国服 `3403586`。
+家园和地图引用的 619 个纹理资源在新表中都能按原路径定位，
+且与新版日服对应资源的 SHA-256 逐项一致。
+此核对只覆盖项目用到的资源。
 
 清单按对应的 `.hash` 校验，按需下载包含所选资源的 `.r` 包，核对文件大小、CRC 和切片。
-缓存位于 `cache/game_cdn/<区服>/<版本>/<包名>/`，可用 `--cache` 改位置。
+缓存位于 `cache/game_cdn/<区服>/<实际包版本>/<包名>/`，可用 `--cache` 改位置。
 清单缺失或资源校验持续失败时，先确认区服和版本。要复查新版本，先用
 `--version` 和单独的 `--output` 目录试导出，核对产物后再更新 `RELEASES` 和回归测试。
 
@@ -199,7 +215,10 @@ view = self.open_region_map(101000)  # 保持弗利斯城邦的区域地图打�
 `--area-ids 200000` 可只更新指定区域。提取器按瓦片转换亮度并缩小到最长边 1536
 像素，传送点和投影继续使用原图的 8192 或 2048 像素坐标。
 `--verify-overlay tmp/map-preview` 可生成开发用坐标核对图。
-中、日文区域和点位名称的 OCR 对照保存在 `assets/lang/map_names.json`。
+台服默认输出到 `<缓存目录>/tw/<表版本>/map/`。国服和日服沿用 `assets/map/`，
+试提取日服地图时可用 `--output tmp/map_jp` 保留项目中的简中名称。
+简中、繁中和日文区域及点位名称的 OCR 对照保存在 `assets/lang/map_names.json`。
+更新各服译名只需[同步游戏文本](#同步游戏文本)，无需下载纹理。
 
 #### 家园配方和家园终端
 
@@ -210,13 +229,16 @@ view = self.open_region_map(101000)  # 保持弗利斯城邦的区域地图打�
 uv run --locked python tools/extract_home.py
 ```
 
-国服默认写入项目目录。日服默认写入 `<缓存目录>/jp/<版本>/home/`，保留家园终端用作
+国服默认写入项目目录。日服和台服默认写入 `<缓存目录>/<区服>/<表版本>/home/`，保留家园终端用作
 gettext 原文的中文名称。`--output` 指定四个子目录的共同父目录，`--csv` 可另存配方清单。
-以下命令分别演示导出国服核对数据、试提取日服资产和运行回归测试。
+以下命令演示导出国服核对数据、试提取日服和台服资产以及运行回归测试。
 
 ```powershell
 uv run --locked python tools/extract_home.py --output tmp/home_cn --csv tmp/home_recipes.csv
-uv run --locked python tools/extract_home.py --server jp --output tmp/home_jp
+uv run --locked python tools/extract_home.py --server jp `
+    --version 35107086 --texture-version 3510739 --output tmp/home_jp
+uv run --locked python tools/extract_home.py --server tw
+uv run --locked python tools/extract_maps.py --server tw
 uv run --locked python -m unittest discover -s tests -p "test_extract*.py"
 uv run --locked python -m unittest discover -s tests -p "test_home*.py"
 ```
@@ -264,7 +286,8 @@ uv run --locked python -m unittest discover -s tests -p "test_home*.py"
   `possible_outputs`（展开嵌套掉落表所得装备，含部位 `slot`、品质 `rarity`、
   套装 `set_id`/`set_name` 与万分比掉率 `weight_bps`）分别导出物品 `icon` 到 `items/`。
   两类配方均以 `seconds` 记录单次基础生产秒数
-  （`accessory_product` 的分钟耗时换算为秒）。
+  （`accessory_product` 的分钟耗时换算为秒）。`batch_limit` 记录单次生产上限（`numberLimit`），
+  `satiety_cost` 记录饱腹值消耗（`satietyScore`）。同组各品质的这三项数值必须一致。
 
 普通配方按 `recipe_id` 查询 `RECIPES_BY_ID`，锻造配方单独查询 `FORGING_RECIPES_BY_ID`。
 两个来源表各自编号。物品用 `(item_type, item_id)` 唯一标识，不同配方可以产出同一物品。
@@ -703,7 +726,7 @@ META = {"name": "到点等待", "scheduler": WaitScheduler}
 **随行奇波收回与切人策略。** 到点确认下坐骑后，`ShinyScheduler._recall_kibo()`
 优先检查目标锁定和战斗画面。发现目标时立即把当前帧交给索敌逻辑，不再等待召回。
 否则读取右下角的 `map_ui.kibo_recall`（「唤回奇波」「喚回奇波」「キボを呼び戻す」），
-命中后按 Z，等待提示变为 `map_ui.kibo_summon`（「召出奇波」「キボを召喚」）。
+命中后按 Z，等待提示变为 `map_ui.kibo_summon`（「召出奇波」「召喚出奇波」「キボを召喚」）。
 4 秒内每次重试前都为按键和下一次识别预留时间。读不到提示时静默跳过，
 按键后提示一直不变才记录超时警告，随后继续扫点。
 其它游戏语言需要往 `assets/lang/map_ui.json` 补对应提示文字；
@@ -1523,6 +1546,55 @@ python scripts/lang_fill_missing.py
 python tools/repair_po_locales.py --apply
 ```
 
+### 同步游戏文本
+
+在仓库根目录运行。默认核对三服，不修改项目文件。
+用 `--server cn`、`--server jp` 或 `--server tw` 选择一个区服。
+按需下载的字符串池和配置表保留在 `cache/game_cdn/`。
+
+```powershell
+uv run --locked python tools/sync_game_text.py
+uv run --locked python tools/sync_game_text.py --server jp --write
+uv run --locked python -m unittest discover -s tests -p test_game_text.py
+```
+
+第二条命令只写入日服数据。省略 `--server` 时，`--write` 会依次更新所有区服。
+试用新表时同时指定 `--server` 和 `--version`，确认后更新 `RELEASES` 并重新生成。
+
+国服提供项目使用的简中名称。工具按主表 ID 和字段取各服的语言表引用。
+`words` 按标题定位，保留完整的有符号文本 ID。
+缺少原文、装备引用变化或同一简中名对应不同译名时，先核对差异再同步。
+
+- UI 名称写入 `i18n/<语言>/LC_MESSAGES/ok.po` 并编译 `ok.mo`。保留配置键和简中原文。
+  配方和分品质成品分别对照。例如台服「奶香薯泥」的配方叫「乳香薯泥」，成品有「普通奶香薯泥」。
+  日服种子商店选项去掉「普通の」，背包中的种子保留完整品质名。
+- 地区、普通传送点和家园路牌分别使用 `world_area`、`world_filter_mark` 和 `world_borthpos`。
+  OCR 文件只自动写入 `assets/lang/map_names.json` 对应语言的 `string`。
+  其他 OCR 规则逐语言核对，遇到不匹配时会指出模块和键名。
+  手工修正规则时保留已验证的 OCR 字形。改动简中规则后重新运行 `tools/gen_lang_stubs.py`。
+- `tests/fixtures/{cn,jp,tw}_ocr.json` 记录版本及各服可见文本。动态提示填入示例数量和道具名，
+  按键提示去除按键标签。更换星结卡和资源完整性检查是不能自动确认的反例。
+  测试无需联网，本地有对应缓存时还会从原表重新核对名称和样本。
+
+### 源千代活动入口
+
+国服表 `35102511` 的 `game_events[60002]` 给出「刃鸣！狩猎盛典！」和序章任务
+`guideTaskId=900001`「开幕，狩猎盛典！」。文本同步工具按 `systemId` 核对
+`game_events_cul` 的角色 `104001`，并用活动名和任务名填入解锁提示。
+「花会缘结之约」与盛典共用列表图标，进入前需核对活动名所在行的选中状态。
+重置修行和离开盛典的弹窗也含活动名，均作为解锁提示的反例。
+
+国服资源包 `3403586` 的 `pageActivityScenarioMain` 中，`go_104001` 下的
+`btnStartCultivation` 包含直径 96 的圆钮和独立的重置键。画面缩放到 800×450 后，
+国服截图的启行圆心约为 (580, 289)，日服截图约为 (580, 319)。
+日服客户端切换简中后仍会沿用日服布局。
+[识别器](../../src/image/chiyo.py)按当前帧定位圆钮，首次引导也复用该坐标。
+以下命令可复验两种布局和三服文本。
+
+```powershell
+uv run --locked python -m unittest tests.test_chiyo_task tests.test_game_text
+```
+
 ### 每日委托名称的来源
 
 委托配置和账号覆盖保存国服关名。选关时，
@@ -1530,15 +1602,22 @@ python tools/repair_po_locales.py --apply
 OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 gettext
 目录中。待核实的语言节点留空。
 
-- 日服 20 项均来自日服客户端版本 `3273853` 的 `dungeon_material` 表。
-  多个难度共用一个关名，中日对应也经双语原文核对。
-  参见[日服客户端原文镜像][jp-client]和[中日对照语料][parallel-text]。
+- 「活动」单独走 F1 入口。「祖灵战歌」按 `ui_top_bar` 121 核对三服标题，
+  国服和日服另核对 `game_events` 10001 的列表名。活动配置只保存活动名。
+  从关卡详情读取选中章节、当前体力和单次消耗，到编队页再次核对章节。
+  活动副本的目标行和开箱体力位置与普通委托不同。结算后须确认仍为同一章节、
+  单次消耗相同且体力已下降，才能再次挑战。
+- 台服 20 项均按 `dungeon_material` 的关卡 ID 核对各难度。菜单显示「無懼的戰砧」「急熾之御」等原文，
+  OCR 另外接受「急熾之禦」和「千錘百錬」等字形。
+- 国服 `35102511` 和日服 `35107086` 的 20 项均按 `dungeon_material` 的关卡 ID 核对各难度。
+  日服 8 个武备关卡与 [`3273853` 版原文][jp-client]存在差异。
+  例如「长风之护」的菜单显示「大気の抱擁」，OCR 同时接受旧称「大気の護り」。
+  两种名称都要求整行匹配，避免选中带难度的锻造配方。
 - 日服「千錘百錬」在小字号截图中会被 OCR 读成「千鍾百錬」。
   仅该关的匹配规则接受这个字形，菜单显示客户端原文。
   [Game8 日服选关截图](https://img.game8.jp/13279998/6dcb93730b4c3103ded4366ade9ba055.webp/original)
 
 [jp-client]: https://github.com/KiboTL/text/blob/e2f4a7b7e076693e7c54ddc0cec5a2b29aaac31e/official/table/dungeon_material.jsonl
-[parallel-text]: https://github.com/Airbone2107/AzurPromiliaVietnameseTranslation/blob/42d7e7792dcca08037278ceaeddc1cae3f776dc4/cn_jp_vi_corpus.json
 
 ## 测试
 

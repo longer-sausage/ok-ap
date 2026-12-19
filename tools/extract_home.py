@@ -1,4 +1,4 @@
-"""从同一版本的 PC 热更新资源一次更新家园建筑、配方、订单和物品图标。"""
+"""从指定区服的 PC 热更新资源一次更新家园建筑、配方、订单和物品图标。"""
 
 import argparse
 import sys
@@ -10,7 +10,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.data.home_buildings import HOME_DIR
-from tools.game_cdn import GameResources, add_cdn_arguments
+from tools.game_cdn import GameResources, add_cdn_arguments, package_language
 from tools.home.buildings import BuildingCatalog
 from tools.home.orders import build_orders
 from tools.home.output import BUILDINGS, ORDERS, RECIPES, publish
@@ -23,14 +23,12 @@ def extract_home(resources: GameResources, output: Path, csv_path: Path | None =
     """从同一份资源表生成全部家园数据，纹理和可选的 CSV 校验完成后再发布。"""
     print(f"{resources.source} → {output}", flush=True)
     archive = resources.archive
-    if not archive.languages:
-        raise ValueError("资源表没有可用的本地化语言")
-    tables = HomeTables(archive, archive.languages[0])
+    tables = HomeTables(archive, package_language(resources.server, archive))
     buildings = BuildingCatalog(tables)
     recipes = RecipeCatalog(tables, buildings.production_groups).build()
     orders = build_orders(tables, recipes["recipes"], recipes["forging_recipes"])
 
-    release = {"server": resources.server, "version": resources.version}
+    release = {"server": resources.server, "version": resources.version, "texture_version": resources.texture_version}
     metadata = {**release, "language": tables.lang}
     textures = HomeTextures(resources)
     output.mkdir(parents=True, exist_ok=True)
@@ -63,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     add_cdn_arguments(parser)
     parser.add_argument(
-        "--output", type=Path, help="家园资产根目录，国服默认 assets/home，日服默认在对应版本的缓存目录下"
+        "--output", type=Path, help="家园资产根目录，国服默认 assets/home，日服和台服默认在对应版本的缓存目录下"
     )
     parser.add_argument("--csv", type=Path, help="另存便于人工核对的配方清单")
     args = parser.parse_args(argv)

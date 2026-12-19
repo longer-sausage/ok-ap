@@ -61,6 +61,10 @@ class RecipeCatalog:
     def _base(self, row, seconds: int, quality=None):
         if not isinstance(seconds, int) or isinstance(seconds, bool) or seconds <= 0:
             raise ValueError(f"配方 {row['id']} 的生产时间无效 {seconds}")
+        for field, minimum in (("numberLimit", 1), ("satietyScore", 0)):
+            value = row.get(field)
+            if type(value) is not int or value < minimum:
+                raise ValueError(f"配方 {row['id']} 的 {field} 无效 {value}")
         groups = ids(row["group"])
         buildings = [b for group in groups for b in self.production_groups.get(group, [])]
         quick = bool(row.get("isQuickProduct"))
@@ -72,6 +76,8 @@ class RecipeCatalog:
             "buildings": buildings,
             "portable": quick,
             "seconds": seconds,
+            "batch_limit": row["numberLimit"],
+            "satiety_cost": row["satietyScore"],
             "ingredients": self.ingredients(row, quality),
         }
 
@@ -105,6 +111,8 @@ class RecipeCatalog:
                     or recipe["tab_id"] != row["tabId"]
                     or recipe["portable"] != bool(row.get("isQuickProduct"))
                     or recipe["seconds"] != row["time"]
+                    or recipe["batch_limit"] != row["numberLimit"]
+                    or recipe["satiety_cost"] != row["satietyScore"]
                     or ("icon" in recipe and recipe["icon"] != self.tables.icon(output["type"], output["id"]))
                     or recipe["ingredients"] != self.ingredients(row, quality)
                 ):
@@ -184,6 +192,8 @@ def write_csv(data: dict, dest: Path) -> None:
                 "锻造难度",
                 "定向附加消耗",
                 "产出或可能掉落",
+                "单次生产上限",
+                "饱腹值消耗",
             ]
         )
         for table, recipes in (("products", data["recipes"]), ("accessory_product", data["forging_recipes"])):
@@ -204,5 +214,7 @@ def write_csv(data: dict, dest: Path) -> None:
                         r.get("difficulty", ""),
                         "、".join(map(label, r.get("targeting_cost", []))),
                         "、".join(map(label, r.get("outputs") or r["possible_outputs"])),
+                        r["batch_limit"],
+                        r["satiety_cost"],
                     ]
                 )

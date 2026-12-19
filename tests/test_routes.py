@@ -2619,11 +2619,13 @@ class TestHuntSequence(unittest.TestCase):
             [SimpleNamespace(name="唤回奇波")],
             [SimpleNamespace(name="喚回奇波")],
             [SimpleNamespace(name="召出奇波")],
+            [SimpleNamespace(name="召喚出奇波")],
             [],
         ]
         scheduler = ShinyScheduler(task, None)
         self.assertIs(scheduler._kibo_prompt(object()), True)
         self.assertIs(scheduler._kibo_prompt(object()), True)
+        self.assertIs(scheduler._kibo_prompt(object()), False)
         self.assertIs(scheduler._kibo_prompt(object()), False)
         self.assertIsNone(scheduler._kibo_prompt(object()))
 

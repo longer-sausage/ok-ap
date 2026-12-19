@@ -1,4 +1,4 @@
-"""从游戏热更新 CDN 获取同一版本的 YooAsset 清单及所需资源包。"""
+"""从游戏热更新 CDN 按锁定的表和纹理版本获取 YooAsset 清单及资源包。"""
 
 from __future__ import annotations
 
@@ -25,18 +25,37 @@ class Release:
     root: str
     prefix: str
     version: str
+    texture_version: str
+    language: str
 
 
 # 固定已经验证过的 PC 资源版本，避免一次导出跨越更新。--version 可验证新版本。
 RELEASES = {
-    "cn": Release("https://prod-patch-all-p3-cn.manjuu.com/project-3/chs/windows", "00", "3292500"),
-    "jp": Release("https://pjs-static.azurpromilia.jp/project-3/jp/windows", "0release", "3421686"),
+    # 国服本次纹理号待确认。3403586 中项目引用的 619 个资源与日服 3510739 逐项校验一致。
+    "cn": Release("https://prod-patch-all-p3-cn.manjuu.com/project-3/chs/windows", "00", "35102511", "3403586", "chs"),
+    "jp": Release("https://pjs-static.azurpromilia.jp/project-3/jp/windows", "0release", "35107086", "3510739", "jp"),
+    "tw": Release(
+        "https://l1-prod-patch-all-p3-cht.jimi-global.com/project-3/cht/windows",
+        "0release",
+        "3384957",
+        "3384957",
+        "cht",
+    ),
 }
+
+
+def package_language(server: str, archive: TableArchive, override: str | None = None) -> str:
+    # 台服还包含 en 表，语言在清单中的排列顺序不代表客户端默认语言。
+    lang = RELEASES[server].language if override is None else override
+    if lang not in archive.languages:
+        raise ValueError(f"{server} 资源表缺少语言 {lang!r}（可用: {', '.join(archive.languages)}）")
+    return lang
 
 
 def add_cdn_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--server", choices=RELEASES, default="cn", help="更新 CDN（默认国服）")
-    parser.add_argument("--version", help="覆盖该服锁定的 PC 资源版本号，例如 3292500")
+    parser.add_argument("--version", help="试用指定的 PC 资源版本号（字符串池和配置表）")
+    parser.add_argument("--texture-version", help="同次更新的 default_package 单独编号时，与 --version 一起指定")
     parser.add_argument("--cache", type=Path, default=CACHE, help="已校验的 CDN 缓存目录")
 
 
@@ -51,27 +70,40 @@ def _crc(path: Path) -> int:
 class GameResources:
     """Only the developer tools use the network. Runtime assets are self-contained."""
 
-    def __init__(self, server: str, version: str | None = None, cache: Path = CACHE):
+    def __init__(
+        self, server: str, version: str | None = None, cache: Path = CACHE, *, texture_version: str | None = None
+    ):
         self.release = RELEASES[server]
         self.server = server
+        if texture_version is not None and version is None:
+            raise ValueError("--texture-version 需要同时指定 --version")
         self.version = self.release.version if version is None else version
-        if not re.fullmatch(r"[0-9]+", self.version):
-            raise ValueError(f"无效的资源版本号 {self.version!r}")
-        self.directory = cache / server / self.version
+        # 仅锁定的表版本使用配套纹理号，试用其他版本时默认各包同号。
+        if texture_version is None and self.version == self.release.version:
+            texture_version = self.release.texture_version
+        self.texture_version = self.version if texture_version is None else texture_version
+        for number in (self.version, self.texture_version):
+            if not re.fullmatch(r"[0-9]+", number):
+                raise ValueError(f"无效的资源版本号 {number!r}")
+        self._server_cache = cache / server
+        self.directory = self._server_cache / self.version
         self._packs: dict[tuple[str, str], Path] = {}
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> GameResources:
-        return cls(args.server, args.version, args.cache)
+        return cls(args.server, args.version, args.cache, texture_version=args.texture_version)
 
     @property
     def source(self) -> str:
-        return f"{self.release.root} v{self.version}"
+        return f"{self.release.root} 表 v{self.version}，纹理 v{self.texture_version}"
+
+    def _package_version(self, package: str) -> str:
+        return self.texture_version if package == "default_package" else self.version
 
     def _download(self, package: str, name: str, valid: Callable[[Path], bool], *, compressed: bool = False) -> Path:
         if not re.fullmatch(r"[a-zA-Z0-9_]+\.[a-z]+", name):
             raise ValueError(f"资源文件名无效 {name!r}")
-        dest = self.directory / package / name
+        dest = self._server_cache / self._package_version(package) / package / name
         if dest.is_file() and valid(dest):
             return dest
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -105,7 +137,8 @@ class GameResources:
         raise AssertionError("unreachable")
 
     def manifest(self, package: str) -> YooManifest:
-        stem = f"{self.release.prefix}_{package}_{self.version}"
+        version = self._package_version(package)
+        stem = f"{self.release.prefix}_{package}_{version}"
         digest = (
             self._download(
                 package, f"{stem}.hash", lambda path: bool(re.fullmatch(rb"[0-9a-fA-F]{32}", path.read_bytes().strip()))
@@ -120,7 +153,7 @@ class GameResources:
                 return hashlib.file_digest(fp, "md5").hexdigest() == digest
 
         manifest = YooManifest(self._download(package, f"{stem}.bytes", valid, compressed=True))
-        if manifest.package_name != package or manifest.package_version != self.version:
+        if manifest.package_name != package or manifest.package_version != version:
             raise ValueError(f"清单与请求的包或版本不符 {stem}")
         return manifest
 

@@ -194,6 +194,10 @@ msgstr "执行每日收菜：邮件、惊喜盒子、日常/周常活跃、大�
 msgid "委托每日"
 msgstr "委托每日"
 
+#: src/tasks/onetime/commission_daily_task.py
+msgid "选择委托"
+msgstr "选择委托"
+
 msgid "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）"
 msgstr "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）"
 
@@ -3712,3 +3716,2079 @@ msgstr "浏览器路径"
 #: cloud/launcher.py
 msgid "留空则使用 Microsoft Edge"
 msgstr "留空则使用 Microsoft Edge"
+
+msgid "普通金麦种子"
+msgstr "普通金麦种子"
+
+msgid "优质金麦种子"
+msgstr "优质金麦种子"
+
+msgid "卓越金麦种子"
+msgstr "卓越金麦种子"
+
+msgid "完美金麦种子"
+msgstr "完美金麦种子"
+
+msgid "臻品金麦种子"
+msgstr "臻品金麦种子"
+
+msgid "普通丰盈玉米种子"
+msgstr "普通丰盈玉米种子"
+
+msgid "优质丰盈玉米种子"
+msgstr "优质丰盈玉米种子"
+
+msgid "卓越丰盈玉米种子"
+msgstr "卓越丰盈玉米种子"
+
+msgid "完美丰盈玉米种子"
+msgstr "完美丰盈玉米种子"
+
+msgid "臻品丰盈玉米种子"
+msgstr "臻品丰盈玉米种子"
+
+msgid "普通脆心红萝种子"
+msgstr "普通脆心红萝种子"
+
+msgid "优质脆心红萝种子"
+msgstr "优质脆心红萝种子"
+
+msgid "卓越脆心红萝种子"
+msgstr "卓越脆心红萝种子"
+
+msgid "完美脆心红萝种子"
+msgstr "完美脆心红萝种子"
+
+msgid "臻品脆心红萝种子"
+msgstr "臻品脆心红萝种子"
+
+msgid "普通新月薯种子"
+msgstr "普通新月薯种子"
+
+msgid "优质新月薯种子"
+msgstr "优质新月薯种子"
+
+msgid "卓越新月薯种子"
+msgstr "卓越新月薯种子"
+
+msgid "完美新月薯种子"
+msgstr "完美新月薯种子"
+
+msgid "臻品新月薯种子"
+msgstr "臻品新月薯种子"
+
+msgid "普通狼椒种子"
+msgstr "普通狼椒种子"
+
+msgid "优质狼椒种子"
+msgstr "优质狼椒种子"
+
+msgid "卓越狼椒种子"
+msgstr "卓越狼椒种子"
+
+msgid "完美狼椒种子"
+msgstr "完美狼椒种子"
+
+msgid "臻品狼椒种子"
+msgstr "臻品狼椒种子"
+
+msgid "普通红茄种子"
+msgstr "普通红茄种子"
+
+msgid "优质红茄种子"
+msgstr "优质红茄种子"
+
+msgid "卓越红茄种子"
+msgstr "卓越红茄种子"
+
+msgid "完美红茄种子"
+msgstr "完美红茄种子"
+
+msgid "臻品红茄种子"
+msgstr "臻品红茄种子"
+
+msgid "普通水灵瓜种子"
+msgstr "普通水灵瓜种子"
+
+msgid "优质水灵瓜种子"
+msgstr "优质水灵瓜种子"
+
+msgid "卓越水灵瓜种子"
+msgstr "卓越水灵瓜种子"
+
+msgid "完美水灵瓜种子"
+msgstr "完美水灵瓜种子"
+
+msgid "臻品水灵瓜种子"
+msgstr "臻品水灵瓜种子"
+
+msgid "普通糖心包菜种子"
+msgstr "普通糖心包菜种子"
+
+msgid "优质糖心包菜种子"
+msgstr "优质糖心包菜种子"
+
+msgid "卓越糖心包菜种子"
+msgstr "卓越糖心包菜种子"
+
+msgid "完美糖心包菜种子"
+msgstr "完美糖心包菜种子"
+
+msgid "臻品糖心包菜种子"
+msgstr "臻品糖心包菜种子"
+
+msgid "普通金沙南瓜种子"
+msgstr "普通金沙南瓜种子"
+
+msgid "优质金沙南瓜种子"
+msgstr "优质金沙南瓜种子"
+
+msgid "卓越金沙南瓜种子"
+msgstr "卓越金沙南瓜种子"
+
+msgid "完美金沙南瓜种子"
+msgstr "完美金沙南瓜种子"
+
+msgid "臻品金沙南瓜种子"
+msgstr "臻品金沙南瓜种子"
+
+msgid "普通派派种子"
+msgstr "普通派派种子"
+
+msgid "优质派派种子"
+msgstr "优质派派种子"
+
+msgid "卓越派派种子"
+msgstr "卓越派派种子"
+
+msgid "完美派派种子"
+msgstr "完美派派种子"
+
+msgid "臻品派派种子"
+msgstr "臻品派派种子"
+
+msgid "普通金麦"
+msgstr "普通金麦"
+
+msgid "优质金麦"
+msgstr "优质金麦"
+
+msgid "卓越金麦"
+msgstr "卓越金麦"
+
+msgid "完美金麦"
+msgstr "完美金麦"
+
+msgid "臻品金麦"
+msgstr "臻品金麦"
+
+msgid "普通新月薯"
+msgstr "普通新月薯"
+
+msgid "优质新月薯"
+msgstr "优质新月薯"
+
+msgid "卓越新月薯"
+msgstr "卓越新月薯"
+
+msgid "完美新月薯"
+msgstr "完美新月薯"
+
+msgid "臻品新月薯"
+msgstr "臻品新月薯"
+
+msgid "普通丰盈玉米"
+msgstr "普通丰盈玉米"
+
+msgid "优质丰盈玉米"
+msgstr "优质丰盈玉米"
+
+msgid "卓越丰盈玉米"
+msgstr "卓越丰盈玉米"
+
+msgid "完美丰盈玉米"
+msgstr "完美丰盈玉米"
+
+msgid "臻品丰盈玉米"
+msgstr "臻品丰盈玉米"
+
+msgid "普通脆心红萝"
+msgstr "普通脆心红萝"
+
+msgid "优质脆心红萝"
+msgstr "优质脆心红萝"
+
+msgid "卓越脆心红萝"
+msgstr "卓越脆心红萝"
+
+msgid "完美脆心红萝"
+msgstr "完美脆心红萝"
+
+msgid "臻品脆心红萝"
+msgstr "臻品脆心红萝"
+
+msgid "普通红茄"
+msgstr "普通红茄"
+
+msgid "优质红茄"
+msgstr "优质红茄"
+
+msgid "卓越红茄"
+msgstr "卓越红茄"
+
+msgid "完美红茄"
+msgstr "完美红茄"
+
+msgid "臻品红茄"
+msgstr "臻品红茄"
+
+msgid "普通糖心包菜"
+msgstr "普通糖心包菜"
+
+msgid "优质糖心包菜"
+msgstr "优质糖心包菜"
+
+msgid "卓越糖心包菜"
+msgstr "卓越糖心包菜"
+
+msgid "完美糖心包菜"
+msgstr "完美糖心包菜"
+
+msgid "臻品糖心包菜"
+msgstr "臻品糖心包菜"
+
+msgid "普通狼椒"
+msgstr "普通狼椒"
+
+msgid "优质狼椒"
+msgstr "优质狼椒"
+
+msgid "卓越狼椒"
+msgstr "卓越狼椒"
+
+msgid "完美狼椒"
+msgstr "完美狼椒"
+
+msgid "臻品狼椒"
+msgstr "臻品狼椒"
+
+msgid "普通水灵瓜"
+msgstr "普通水灵瓜"
+
+msgid "优质水灵瓜"
+msgstr "优质水灵瓜"
+
+msgid "卓越水灵瓜"
+msgstr "卓越水灵瓜"
+
+msgid "完美水灵瓜"
+msgstr "完美水灵瓜"
+
+msgid "臻品水灵瓜"
+msgstr "臻品水灵瓜"
+
+msgid "普通金沙南瓜"
+msgstr "普通金沙南瓜"
+
+msgid "优质金沙南瓜"
+msgstr "优质金沙南瓜"
+
+msgid "卓越金沙南瓜"
+msgstr "卓越金沙南瓜"
+
+msgid "完美金沙南瓜"
+msgstr "完美金沙南瓜"
+
+msgid "臻品金沙南瓜"
+msgstr "臻品金沙南瓜"
+
+msgid "普通派派"
+msgstr "普通派派"
+
+msgid "优质派派"
+msgstr "优质派派"
+
+msgid "卓越派派"
+msgstr "卓越派派"
+
+msgid "完美派派"
+msgstr "完美派派"
+
+msgid "臻品派派"
+msgstr "臻品派派"
+
+msgid "织造图谱"
+msgstr "织造图谱"
+
+msgid "普通金麦面粉"
+msgstr "普通金麦面粉"
+
+msgid "优质金麦面粉"
+msgstr "优质金麦面粉"
+
+msgid "卓越金麦面粉"
+msgstr "卓越金麦面粉"
+
+msgid "完美金麦面粉"
+msgstr "完美金麦面粉"
+
+msgid "臻品金麦面粉"
+msgstr "臻品金麦面粉"
+
+msgid "普通新月薯泥"
+msgstr "普通新月薯泥"
+
+msgid "优质新月薯泥"
+msgstr "优质新月薯泥"
+
+msgid "卓越新月薯泥"
+msgstr "卓越新月薯泥"
+
+msgid "完美新月薯泥"
+msgstr "完美新月薯泥"
+
+msgid "臻品新月薯泥"
+msgstr "臻品新月薯泥"
+
+msgid "普通狼椒粉"
+msgstr "普通狼椒粉"
+
+msgid "优质狼椒粉"
+msgstr "优质狼椒粉"
+
+msgid "卓越狼椒粉"
+msgstr "卓越狼椒粉"
+
+msgid "完美狼椒粉"
+msgstr "完美狼椒粉"
+
+msgid "臻品狼椒粉"
+msgstr "臻品狼椒粉"
+
+msgid "普通红茄酱"
+msgstr "普通红茄酱"
+
+msgid "优质红茄酱"
+msgstr "优质红茄酱"
+
+msgid "卓越红茄酱"
+msgstr "卓越红茄酱"
+
+msgid "完美红茄酱"
+msgstr "完美红茄酱"
+
+msgid "臻品红茄酱"
+msgstr "臻品红茄酱"
+
+msgid "普通玉米粉"
+msgstr "普通玉米粉"
+
+msgid "优质玉米粉"
+msgstr "优质玉米粉"
+
+msgid "卓越玉米粉"
+msgstr "卓越玉米粉"
+
+msgid "完美玉米粉"
+msgstr "完美玉米粉"
+
+msgid "臻品玉米粉"
+msgstr "臻品玉米粉"
+
+msgid "普通派派粉"
+msgstr "普通派派粉"
+
+msgid "优质派派粉"
+msgstr "优质派派粉"
+
+msgid "卓越派派粉"
+msgstr "卓越派派粉"
+
+msgid "完美派派粉"
+msgstr "完美派派粉"
+
+msgid "臻品派派粉"
+msgstr "臻品派派粉"
+
+msgid "普通金麦面包"
+msgstr "普通金麦面包"
+
+msgid "优质金麦面包"
+msgstr "优质金麦面包"
+
+msgid "卓越金麦面包"
+msgstr "卓越金麦面包"
+
+msgid "完美金麦面包"
+msgstr "完美金麦面包"
+
+msgid "臻品金麦面包"
+msgstr "臻品金麦面包"
+
+msgid "普通玉米煎饼"
+msgstr "普通玉米煎饼"
+
+msgid "优质玉米煎饼"
+msgstr "优质玉米煎饼"
+
+msgid "卓越玉米煎饼"
+msgstr "卓越玉米煎饼"
+
+msgid "完美玉米煎饼"
+msgstr "完美玉米煎饼"
+
+msgid "臻品玉米煎饼"
+msgstr "臻品玉米煎饼"
+
+msgid "普通惊奇爆谷"
+msgstr "普通惊奇爆谷"
+
+msgid "优质惊奇爆谷"
+msgstr "优质惊奇爆谷"
+
+msgid "卓越惊奇爆谷"
+msgstr "卓越惊奇爆谷"
+
+msgid "完美惊奇爆谷"
+msgstr "完美惊奇爆谷"
+
+msgid "臻品惊奇爆谷"
+msgstr "臻品惊奇爆谷"
+
+msgid "普通禽肉卷饼"
+msgstr "普通禽肉卷饼"
+
+msgid "优质禽肉卷饼"
+msgstr "优质禽肉卷饼"
+
+msgid "卓越禽肉卷饼"
+msgstr "卓越禽肉卷饼"
+
+msgid "完美禽肉卷饼"
+msgstr "完美禽肉卷饼"
+
+msgid "臻品禽肉卷饼"
+msgstr "臻品禽肉卷饼"
+
+msgid "普通大块头炭烤肉"
+msgstr "普通大块头炭烤肉"
+
+msgid "优质大块头炭烤肉"
+msgstr "优质大块头炭烤肉"
+
+msgid "卓越大块头炭烤肉"
+msgstr "卓越大块头炭烤肉"
+
+msgid "完美大块头炭烤肉"
+msgstr "完美大块头炭烤肉"
+
+msgid "臻品大块头炭烤肉"
+msgstr "臻品大块头炭烤肉"
+
+msgid "普通卷卷蛋饼"
+msgstr "普通卷卷蛋饼"
+
+msgid "优质卷卷蛋饼"
+msgstr "优质卷卷蛋饼"
+
+msgid "卓越卷卷蛋饼"
+msgstr "卓越卷卷蛋饼"
+
+msgid "完美卷卷蛋饼"
+msgstr "完美卷卷蛋饼"
+
+msgid "臻品卷卷蛋饼"
+msgstr "臻品卷卷蛋饼"
+
+msgid "普通奶香薯泥"
+msgstr "普通奶香薯泥"
+
+msgid "优质奶香薯泥"
+msgstr "优质奶香薯泥"
+
+msgid "卓越奶香薯泥"
+msgstr "卓越奶香薯泥"
+
+msgid "完美奶香薯泥"
+msgstr "完美奶香薯泥"
+
+msgid "臻品奶香薯泥"
+msgstr "臻品奶香薯泥"
+
+msgid "普通红茄汁"
+msgstr "普通红茄汁"
+
+msgid "优质红茄汁"
+msgstr "优质红茄汁"
+
+msgid "卓越红茄汁"
+msgstr "卓越红茄汁"
+
+msgid "完美红茄汁"
+msgstr "完美红茄汁"
+
+msgid "臻品红茄汁"
+msgstr "臻品红茄汁"
+
+msgid "普通茄红肉丸"
+msgstr "普通茄红肉丸"
+
+msgid "优质茄红肉丸"
+msgstr "优质茄红肉丸"
+
+msgid "卓越茄红肉丸"
+msgstr "卓越茄红肉丸"
+
+msgid "完美茄红肉丸"
+msgstr "完美茄红肉丸"
+
+msgid "臻品茄红肉丸"
+msgstr "臻品茄红肉丸"
+
+msgid "普通暖洋洋炖菜"
+msgstr "普通暖洋洋炖菜"
+
+msgid "优质暖洋洋炖菜"
+msgstr "优质暖洋洋炖菜"
+
+msgid "卓越暖洋洋炖菜"
+msgstr "卓越暖洋洋炖菜"
+
+msgid "完美暖洋洋炖菜"
+msgstr "完美暖洋洋炖菜"
+
+msgid "臻品暖洋洋炖菜"
+msgstr "臻品暖洋洋炖菜"
+
+msgid "普通红烩肉排"
+msgstr "普通红烩肉排"
+
+msgid "优质红烩肉排"
+msgstr "优质红烩肉排"
+
+msgid "卓越红烩肉排"
+msgstr "卓越红烩肉排"
+
+msgid "完美红烩肉排"
+msgstr "完美红烩肉排"
+
+msgid "臻品红烩肉排"
+msgstr "臻品红烩肉排"
+
+msgid "普通新月炖肉"
+msgstr "普通新月炖肉"
+
+msgid "优质新月炖肉"
+msgstr "优质新月炖肉"
+
+msgid "卓越新月炖肉"
+msgstr "卓越新月炖肉"
+
+msgid "完美新月炖肉"
+msgstr "完美新月炖肉"
+
+msgid "臻品新月炖肉"
+msgstr "臻品新月炖肉"
+
+msgid "普通狼牙月薯"
+msgstr "普通狼牙月薯"
+
+msgid "优质狼牙月薯"
+msgstr "优质狼牙月薯"
+
+msgid "卓越狼牙月薯"
+msgstr "卓越狼牙月薯"
+
+msgid "完美狼牙月薯"
+msgstr "完美狼牙月薯"
+
+msgid "臻品狼牙月薯"
+msgstr "臻品狼牙月薯"
+
+msgid "普通夏露露风味烤串"
+msgstr "普通夏露露风味烤串"
+
+msgid "优质夏露露风味烤串"
+msgstr "优质夏露露风味烤串"
+
+msgid "卓越夏露露风味烤串"
+msgstr "卓越夏露露风味烤串"
+
+msgid "完美夏露露风味烤串"
+msgstr "完美夏露露风味烤串"
+
+msgid "臻品夏露露风味烤串"
+msgstr "臻品夏露露风味烤串"
+
+msgid "普通甘味酱菜"
+msgstr "普通甘味酱菜"
+
+msgid "优质甘味酱菜"
+msgstr "优质甘味酱菜"
+
+msgid "卓越甘味酱菜"
+msgstr "卓越甘味酱菜"
+
+msgid "完美甘味酱菜"
+msgstr "完美甘味酱菜"
+
+msgid "臻品甘味酱菜"
+msgstr "臻品甘味酱菜"
+
+msgid "普通浓郁茄汁烩面"
+msgstr "普通浓郁茄汁烩面"
+
+msgid "优质浓郁茄汁烩面"
+msgstr "优质浓郁茄汁烩面"
+
+msgid "卓越浓郁茄汁烩面"
+msgstr "卓越浓郁茄汁烩面"
+
+msgid "完美浓郁茄汁烩面"
+msgstr "完美浓郁茄汁烩面"
+
+msgid "臻品浓郁茄汁烩面"
+msgstr "臻品浓郁茄汁烩面"
+
+msgid "普通红萝排骨汤"
+msgstr "普通红萝排骨汤"
+
+msgid "优质红萝排骨汤"
+msgstr "优质红萝排骨汤"
+
+msgid "卓越红萝排骨汤"
+msgstr "卓越红萝排骨汤"
+
+msgid "完美红萝排骨汤"
+msgstr "完美红萝排骨汤"
+
+msgid "臻品红萝排骨汤"
+msgstr "臻品红萝排骨汤"
+
+msgid "普通金麦腿扒千层"
+msgstr "普通金麦腿扒千层"
+
+msgid "优质金麦腿扒千层"
+msgstr "优质金麦腿扒千层"
+
+msgid "卓越金麦腿扒千层"
+msgstr "卓越金麦腿扒千层"
+
+msgid "完美金麦腿扒千层"
+msgstr "完美金麦腿扒千层"
+
+msgid "臻品金麦腿扒千层"
+msgstr "臻品金麦腿扒千层"
+
+msgid "普通蛋烧满味"
+msgstr "普通蛋烧满味"
+
+msgid "优质蛋烧满味"
+msgstr "优质蛋烧满味"
+
+msgid "卓越蛋烧满味"
+msgstr "卓越蛋烧满味"
+
+msgid "完美蛋烧满味"
+msgstr "完美蛋烧满味"
+
+msgid "臻品蛋烧满味"
+msgstr "臻品蛋烧满味"
+
+msgid "普通小份波波饼"
+msgstr "普通小份波波饼"
+
+msgid "优质小份波波饼"
+msgstr "优质小份波波饼"
+
+msgid "卓越小份波波饼"
+msgstr "卓越小份波波饼"
+
+msgid "完美小份波波饼"
+msgstr "完美小份波波饼"
+
+msgid "臻品小份波波饼"
+msgstr "臻品小份波波饼"
+
+msgid "普通清爽沙拉"
+msgstr "普通清爽沙拉"
+
+msgid "优质清爽沙拉"
+msgstr "优质清爽沙拉"
+
+msgid "卓越清爽沙拉"
+msgstr "卓越清爽沙拉"
+
+msgid "完美清爽沙拉"
+msgstr "完美清爽沙拉"
+
+msgid "臻品清爽沙拉"
+msgstr "臻品清爽沙拉"
+
+msgid "普通风拂麦田"
+msgstr "普通风拂麦田"
+
+msgid "优质风拂麦田"
+msgstr "优质风拂麦田"
+
+msgid "卓越风拂麦田"
+msgstr "卓越风拂麦田"
+
+msgid "完美风拂麦田"
+msgstr "完美风拂麦田"
+
+msgid "臻品风拂麦田"
+msgstr "臻品风拂麦田"
+
+msgid "普通丰获恩典"
+msgstr "普通丰获恩典"
+
+msgid "优质丰获恩典"
+msgstr "优质丰获恩典"
+
+msgid "卓越丰获恩典"
+msgstr "卓越丰获恩典"
+
+msgid "完美丰获恩典"
+msgstr "完美丰获恩典"
+
+msgid "臻品丰获恩典"
+msgstr "臻品丰获恩典"
+
+msgid "普通南瓜杰克蛋糕"
+msgstr "普通南瓜杰克蛋糕"
+
+msgid "优质南瓜杰克蛋糕"
+msgstr "优质南瓜杰克蛋糕"
+
+msgid "卓越南瓜杰克蛋糕"
+msgstr "卓越南瓜杰克蛋糕"
+
+msgid "完美南瓜杰克蛋糕"
+msgstr "完美南瓜杰克蛋糕"
+
+msgid "臻品南瓜杰克蛋糕"
+msgstr "臻品南瓜杰克蛋糕"
+
+msgid "普通浮浮云朵糖"
+msgstr "普通浮浮云朵糖"
+
+msgid "优质浮浮云朵糖"
+msgstr "优质浮浮云朵糖"
+
+msgid "卓越浮浮云朵糖"
+msgstr "卓越浮浮云朵糖"
+
+msgid "完美浮浮云朵糖"
+msgstr "完美浮浮云朵糖"
+
+msgid "臻品浮浮云朵糖"
+msgstr "臻品浮浮云朵糖"
+
+msgid "普通秋日田园派"
+msgstr "普通秋日田园派"
+
+msgid "优质秋日田园派"
+msgstr "优质秋日田园派"
+
+msgid "卓越秋日田园派"
+msgstr "卓越秋日田园派"
+
+msgid "完美秋日田园派"
+msgstr "完美秋日田园派"
+
+msgid "臻品秋日田园派"
+msgstr "臻品秋日田园派"
+
+msgid "普通圆滚滚南瓜包"
+msgstr "普通圆滚滚南瓜包"
+
+msgid "优质圆滚滚南瓜包"
+msgstr "优质圆滚滚南瓜包"
+
+msgid "卓越圆滚滚南瓜包"
+msgstr "卓越圆滚滚南瓜包"
+
+msgid "完美圆滚滚南瓜包"
+msgstr "完美圆滚滚南瓜包"
+
+msgid "臻品圆滚滚南瓜包"
+msgstr "臻品圆滚滚南瓜包"
+
+msgid "普通双色派派糖"
+msgstr "普通双色派派糖"
+
+msgid "优质双色派派糖"
+msgstr "优质双色派派糖"
+
+msgid "卓越双色派派糖"
+msgstr "卓越双色派派糖"
+
+msgid "完美双色派派糖"
+msgstr "完美双色派派糖"
+
+msgid "臻品双色派派糖"
+msgstr "臻品双色派派糖"
+
+msgid "普通璐璐卡营养餐"
+msgstr "普通璐璐卡营养餐"
+
+msgid "优质璐璐卡营养餐"
+msgstr "优质璐璐卡营养餐"
+
+msgid "卓越璐璐卡营养餐"
+msgstr "卓越璐璐卡营养餐"
+
+msgid "完美璐璐卡营养餐"
+msgstr "完美璐璐卡营养餐"
+
+msgid "臻品璐璐卡营养餐"
+msgstr "臻品璐璐卡营养餐"
+
+msgid "普通星临者素肉丸"
+msgstr "普通星临者素肉丸"
+
+msgid "优质星临者素肉丸"
+msgstr "优质星临者素肉丸"
+
+msgid "卓越星临者素肉丸"
+msgstr "卓越星临者素肉丸"
+
+msgid "完美星临者素肉丸"
+msgstr "完美星临者素肉丸"
+
+msgid "臻品星临者素肉丸"
+msgstr "臻品星临者素肉丸"
+
+msgid "普通红茄蜜"
+msgstr "普通红茄蜜"
+
+msgid "优质红茄蜜"
+msgstr "优质红茄蜜"
+
+msgid "卓越红茄蜜"
+msgstr "卓越红茄蜜"
+
+msgid "完美红茄蜜"
+msgstr "完美红茄蜜"
+
+msgid "臻品红茄蜜"
+msgstr "臻品红茄蜜"
+
+msgid "普通汁汁炖肉"
+msgstr "普通汁汁炖肉"
+
+msgid "优质汁汁炖肉"
+msgstr "优质汁汁炖肉"
+
+msgid "卓越汁汁炖肉"
+msgstr "卓越汁汁炖肉"
+
+msgid "完美汁汁炖肉"
+msgstr "完美汁汁炖肉"
+
+msgid "臻品汁汁炖肉"
+msgstr "臻品汁汁炖肉"
+
+msgid "普通派派酥"
+msgstr "普通派派酥"
+
+msgid "优质派派酥"
+msgstr "优质派派酥"
+
+msgid "卓越派派酥"
+msgstr "卓越派派酥"
+
+msgid "完美派派酥"
+msgstr "完美派派酥"
+
+msgid "臻品派派酥"
+msgstr "臻品派派酥"
+
+msgid "普通珍珠薯泥"
+msgstr "普通珍珠薯泥"
+
+msgid "优质珍珠薯泥"
+msgstr "优质珍珠薯泥"
+
+msgid "卓越珍珠薯泥"
+msgstr "卓越珍珠薯泥"
+
+msgid "完美珍珠薯泥"
+msgstr "完美珍珠薯泥"
+
+msgid "臻品珍珠薯泥"
+msgstr "臻品珍珠薯泥"
+
+msgid "普通跑得快"
+msgstr "普通跑得快"
+
+msgid "优质跑得快"
+msgstr "优质跑得快"
+
+msgid "卓越跑得快"
+msgstr "卓越跑得快"
+
+msgid "完美跑得快"
+msgstr "完美跑得快"
+
+msgid "臻品跑得快"
+msgstr "臻品跑得快"
+
+msgid "普通蜜汁新月薯"
+msgstr "普通蜜汁新月薯"
+
+msgid "优质蜜汁新月薯"
+msgstr "优质蜜汁新月薯"
+
+msgid "卓越蜜汁新月薯"
+msgstr "卓越蜜汁新月薯"
+
+msgid "完美蜜汁新月薯"
+msgstr "完美蜜汁新月薯"
+
+msgid "臻品蜜汁新月薯"
+msgstr "臻品蜜汁新月薯"
+
+msgid "普通隔夜金麦"
+msgstr "普通隔夜金麦"
+
+msgid "优质隔夜金麦"
+msgstr "优质隔夜金麦"
+
+msgid "卓越隔夜金麦"
+msgstr "卓越隔夜金麦"
+
+msgid "完美隔夜金麦"
+msgstr "完美隔夜金麦"
+
+msgid "臻品隔夜金麦"
+msgstr "臻品隔夜金麦"
+
+msgid "普通火辣辣辣红果"
+msgstr "普通火辣辣辣红果"
+
+msgid "优质火辣辣辣红果"
+msgstr "优质火辣辣辣红果"
+
+msgid "卓越火辣辣辣红果"
+msgstr "卓越火辣辣辣红果"
+
+msgid "完美火辣辣辣红果"
+msgstr "完美火辣辣辣红果"
+
+msgid "臻品火辣辣辣红果"
+msgstr "臻品火辣辣辣红果"
+
+msgid "普通谷仓满溢"
+msgstr "普通谷仓满溢"
+
+msgid "优质谷仓满溢"
+msgstr "优质谷仓满溢"
+
+msgid "卓越谷仓满溢"
+msgstr "卓越谷仓满溢"
+
+msgid "完美谷仓满溢"
+msgstr "完美谷仓满溢"
+
+msgid "臻品谷仓满溢"
+msgstr "臻品谷仓满溢"
+
+msgid "普通友爱团子"
+msgstr "普通友爱团子"
+
+msgid "优质友爱团子"
+msgstr "优质友爱团子"
+
+msgid "卓越友爱团子"
+msgstr "卓越友爱团子"
+
+msgid "完美友爱团子"
+msgstr "完美友爱团子"
+
+msgid "臻品友爱团子"
+msgstr "臻品友爱团子"
+
+msgid "普通幸运甜糕"
+msgstr "普通幸运甜糕"
+
+msgid "优质幸运甜糕"
+msgstr "优质幸运甜糕"
+
+msgid "卓越幸运甜糕"
+msgstr "卓越幸运甜糕"
+
+msgid "完美幸运甜糕"
+msgstr "完美幸运甜糕"
+
+msgid "臻品幸运甜糕"
+msgstr "臻品幸运甜糕"
+
+msgid "普通红茄烘蛋"
+msgstr "普通红茄烘蛋"
+
+msgid "优质红茄烘蛋"
+msgstr "优质红茄烘蛋"
+
+msgid "卓越红茄烘蛋"
+msgstr "卓越红茄烘蛋"
+
+msgid "完美红茄烘蛋"
+msgstr "完美红茄烘蛋"
+
+msgid "臻品红茄烘蛋"
+msgstr "臻品红茄烘蛋"
+
+msgid "普通蜂蜜松饼"
+msgstr "普通蜂蜜松饼"
+
+msgid "优质蜂蜜松饼"
+msgstr "优质蜂蜜松饼"
+
+msgid "卓越蜂蜜松饼"
+msgstr "卓越蜂蜜松饼"
+
+msgid "完美蜂蜜松饼"
+msgstr "完美蜂蜜松饼"
+
+msgid "臻品蜂蜜松饼"
+msgstr "臻品蜂蜜松饼"
+
+msgid "普通金麦奶早餐"
+msgstr "普通金麦奶早餐"
+
+msgid "优质金麦奶早餐"
+msgstr "优质金麦奶早餐"
+
+msgid "卓越金麦奶早餐"
+msgstr "卓越金麦奶早餐"
+
+msgid "完美金麦奶早餐"
+msgstr "完美金麦奶早餐"
+
+msgid "臻品金麦奶早餐"
+msgstr "臻品金麦奶早餐"
+
+msgid "元素石炉"
+msgstr "元素石炉"
+
+msgid "孵化桩"
+msgstr "孵化桩"
+
+msgid "武器台"
+msgstr "武器台"
+
+msgid "防具台"
+msgstr "防具台"
+
+msgid "防具铺"
+msgstr "防具铺"
+
+msgid "奇波餐桌"
+msgstr "奇波餐桌"
+
+msgid "旱田"
+msgstr "旱田"
+
+msgid "耕作小屋"
+msgstr "耕作小屋"
+
+msgid "良田"
+msgstr "良田"
+
+msgid "汁石木船"
+msgstr "汁石木船"
+
+msgid "篝火柱"
+msgstr "篝火柱"
+
+msgid "火盆"
+msgstr "火盆"
+
+msgid "木板车"
+msgstr "木板车"
+
+msgid "祭灵之鼓"
+msgstr "祭灵之鼓"
+
+msgid "夏露露特色鱼肉摊"
+msgstr "夏露露特色鱼肉摊"
+
+msgid "「紫丁花」盆栽"
+msgstr "「紫丁花」盆栽"
+
+msgid "「储备粮」"
+msgstr "「储备粮」"
+
+msgid "小木马"
+msgstr "小木马"
+
+msgid "「笔直」的灯柱"
+msgstr "「笔直」的灯柱"
+
+msgid "「木桩开会」"
+msgstr "「木桩开会」"
+
+msgid "鸮面图腾"
+msgstr "鸮面图腾"
+
+msgid "狼神礼赞"
+msgstr "狼神礼赞"
+
+msgid "「蜜粉花」盆栽"
+msgstr "「蜜粉花」盆栽"
+
+msgid "「野山团」盆栽"
+msgstr "「野山团」盆栽"
+
+msgid "「倾斜」的灯柱"
+msgstr "「倾斜」的灯柱"
+
+msgid "「弯曲」的灯柱"
+msgstr "「弯曲」的灯柱"
+
+msgid "蘑菇树桩"
+msgstr "蘑菇树桩"
+
+msgid "奇波神龛"
+msgstr "奇波神龛"
+
+msgid "野外采集派驻"
+msgstr "野外采集派驻"
+
+msgid "夏露露风宿舍"
+msgstr "夏露露风宿舍"
+
+msgid "弗利斯风宿舍"
+msgstr "弗利斯风宿舍"
+
+msgid "交易站"
+msgstr "交易站"
+
+msgid "元素星楔"
+msgstr "元素星楔"
+
+msgid "林果园"
+msgstr "林果园"
+
+msgid "风铜矿场"
+msgstr "风铜矿场"
+
+msgid "星辉矿场"
+msgstr "星辉矿场"
+
+msgid "元素祭坛"
+msgstr "元素祭坛"
+
+msgid "投食点"
+msgstr "投食点"
+
+msgid "奇波展示台"
+msgstr "奇波展示台"
+
+msgid "闪锡矿场"
+msgstr "闪锡矿场"
+
+msgid "镜铁矿场"
+msgstr "镜铁矿场"
+
+msgid "空铁矿场"
+msgstr "空铁矿场"
+
+msgid "炽烈图腾"
+msgstr "炽烈图腾"
+
+msgid "风语图腾"
+msgstr "风语图腾"
+
+msgid "磐岩图腾"
+msgstr "磐岩图腾"
+
+msgid "翠生图腾"
+msgstr "翠生图腾"
+
+msgid "霜冻图腾"
+msgstr "霜冻图腾"
+
+msgid "浮波图腾"
+msgstr "浮波图腾"
+
+msgid "惊霆图腾"
+msgstr "惊霆图腾"
+
+msgid "流光图腾"
+msgstr "流光图腾"
+
+msgid "幽邃图腾"
+msgstr "幽邃图腾"
+
+msgid "活力图腾"
+msgstr "活力图腾"
+
+msgid "地元素微粒"
+msgstr "地元素微粒"
+
+msgid "水元素微粒"
+msgstr "水元素微粒"
+
+msgid "火元素微粒"
+msgstr "火元素微粒"
+
+msgid "风元素微粒"
+msgstr "风元素微粒"
+
+msgid "冰元素微粒"
+msgstr "冰元素微粒"
+
+msgid "雷元素微粒"
+msgstr "雷元素微粒"
+
+msgid "木元素微粒"
+msgstr "木元素微粒"
+
+msgid "光元素微粒"
+msgstr "光元素微粒"
+
+msgid "暗元素微粒"
+msgstr "暗元素微粒"
+
+msgid "见习猎人短刀"
+msgstr "见习猎人短刀"
+
+msgid "见习猎人轻甲"
+msgstr "见习猎人轻甲"
+
+msgid "见习猎人下装"
+msgstr "见习猎人下装"
+
+msgid "见习猎人耳饰"
+msgstr "见习猎人耳饰"
+
+msgid "见习猎人之戒"
+msgstr "见习猎人之戒"
+
+msgid "游历者之剑"
+msgstr "游历者之剑"
+
+msgid "游历者之铠"
+msgstr "游历者之铠"
+
+msgid "游历者之裳"
+msgstr "游历者之裳"
+
+msgid "游历者耳饰"
+msgstr "游历者耳饰"
+
+msgid "游历者之戒"
+msgstr "游历者之戒"
+
+msgid "巡林者之刃"
+msgstr "巡林者之刃"
+
+msgid "巡林者之披"
+msgstr "巡林者之披"
+
+msgid "巡林者之裤"
+msgstr "巡林者之裤"
+
+msgid "巡林者耳饰"
+msgstr "巡林者耳饰"
+
+msgid "巡林者之戒"
+msgstr "巡林者之戒"
+
+msgid "拉加野猪鞍具"
+msgstr "拉加野猪鞍具"
+
+msgid "炎灼角羊鞍具"
+msgstr "炎灼角羊鞍具"
+
+msgid "焰翎龙鞍具"
+msgstr "焰翎龙鞍具"
+
+msgid "叶冠驼鞍具"
+msgstr "叶冠驼鞍具"
+
+msgid "哈加鞍具"
+msgstr "哈加鞍具"
+
+msgid "加杜鞍具"
+msgstr "加杜鞍具"
+
+msgid "火烈鹰鞍具"
+msgstr "火烈鹰鞍具"
+
+msgid "霜刃狼鞍具"
+msgstr "霜刃狼鞍具"
+
+msgid "碧羽灵龙鞍具"
+msgstr "碧羽灵龙鞍具"
+
+msgid "风剪鹰鞍具"
+msgstr "风剪鹰鞍具"
+
+msgid "角斗蜥鞍具"
+msgstr "角斗蜥鞍具"
+
+msgid "烈焰角牛鞍具"
+msgstr "烈焰角牛鞍具"
+
+msgid "河狸大师鞍具"
+msgstr "河狸大师鞍具"
+
+msgid "萝冠灵狐鞍具"
+msgstr "萝冠灵狐鞍具"
+
+msgid "雾球蛙鞍具"
+msgstr "雾球蛙鞍具"
+
+msgid "烈豹鞍具"
+msgstr "烈豹鞍具"
+
+msgid "水岩卫鞍具"
+msgstr "水岩卫鞍具"
+
+msgid "星鳐鞍具"
+msgstr "星鳐鞍具"
+
+msgid "驮驮龙鞍具"
+msgstr "驮驮龙鞍具"
+
+msgid "帕莫拉鞍具"
+msgstr "帕莫拉鞍具"
+
+msgid "雷冠牦鞍具"
+msgstr "雷冠牦鞍具"
+
+msgid "森彩灵蝶鞍具"
+msgstr "森彩灵蝶鞍具"
+
+msgid "重岩蹄鞍具"
+msgstr "重岩蹄鞍具"
+
+msgid "浮云鞍具"
+msgstr "浮云鞍具"
+
+msgid "库库尔克鞍具"
+msgstr "库库尔克鞍具"
+
+msgid "夜猫鸮鞍具"
+msgstr "夜猫鸮鞍具"
+
+msgid "音霸蛙鞍具"
+msgstr "音霸蛙鞍具"
+
+msgid "飞信雀鞍具"
+msgstr "飞信雀鞍具"
+
+msgid "铁鬃霸主鞍具"
+msgstr "铁鬃霸主鞍具"
+
+msgid "环影猴鞍具"
+msgstr "环影猴鞍具"
+
+msgid "森境鹿鞍具"
+msgstr "森境鹿鞍具"
+
+msgid "钻山蜥鞍具"
+msgstr "钻山蜥鞍具"
+
+msgid "风翼狮鹫鞍具"
+msgstr "风翼狮鹫鞍具"
+
+msgid "熔岩犰鞍具"
+msgstr "熔岩犰鞍具"
+
+msgid "霆羽兽鞍具"
+msgstr "霆羽兽鞍具"
+
+msgid "笑面蝠鞍具"
+msgstr "笑面蝠鞍具"
+
+msgid "利牙虎鞍具"
+msgstr "利牙虎鞍具"
+
+msgid "猎燃狂鲨鞍具"
+msgstr "猎燃狂鲨鞍具"
+
+msgid "洛伊莱鞍具"
+msgstr "洛伊莱鞍具"
+
+msgid "绒绒云鞍具"
+msgstr "绒绒云鞍具"
+
+msgid "怯影之翼鞍具"
+msgstr "怯影之翼鞍具"
+
+msgid "盖娅鞍具"
+msgstr "盖娅鞍具"
+
+msgid "燎焰炽龙鞍具"
+msgstr "燎焰炽龙鞍具"
+
+msgid "火岩卫鞍具"
+msgstr "火岩卫鞍具"
+
+msgid "雷雷云鞍具"
+msgstr "雷雷云鞍具"
+
+msgid "星语果树"
+msgstr "星语果树"
+
+msgid "因子果树"
+msgstr "因子果树"
+
+msgid "源脉果树"
+msgstr "源脉果树"
+
+msgid "每日委托-基础材料"
+msgstr "每日委托-基础材料"
+
+msgid "每日委托-首领挑战"
+msgstr "每日委托-首领挑战"
+
+msgid "每日委托-武备获取"
+msgstr "每日委托-武备获取"
+
+msgid "银光闪闪"
+msgstr "银光闪闪"
+
+msgid "结晶萃取"
+msgstr "结晶萃取"
+
+msgid "千锤百炼"
+msgstr "千锤百炼"
+
+msgid "无惧之战砧"
+msgstr "无惧之战砧"
+
+msgid "凋零的挽歌"
+msgstr "凋零的挽歌"
+
+msgid "温和的雷鸣"
+msgstr "温和的雷鸣"
+
+msgid "深巢梦魇"
+msgstr "深巢梦魇"
+
+msgid "林间幻梦"
+msgstr "林间幻梦"
+
+msgid "吞噬之渊"
+msgstr "吞噬之渊"
+
+msgid "焚灼之域"
+msgstr "焚灼之域"
+
+msgid "新芽山谷"
+msgstr "新芽山谷"
+
+msgid "狼嚎平原·星脉节点"
+msgstr "狼嚎平原·星脉节点"
+
+msgid "倚风林地·星脉节点"
+msgstr "倚风林地·星脉节点"
+
+msgid "雾叶密林·星脉节点"
+msgstr "雾叶密林·星脉节点"
+
+msgid "缘岩山地·星脉节点"
+msgstr "缘岩山地·星脉节点"
+
+msgid "迹影崖谷·星脉节点"
+msgstr "迹影崖谷·星脉节点"
+
+msgid "灰石遗迹·简易节点"
+msgstr "灰石遗迹·简易节点"
+
+msgid "残迹深涧·简易节点"
+msgstr "残迹深涧·简易节点"
+
+msgid "沐风小径·简易节点"
+msgstr "沐风小径·简易节点"
+
+msgid "风障山坞·简易节点"
+msgstr "风障山坞·简易节点"
+
+msgid "唤雷遗迹·简易节点"
+msgstr "唤雷遗迹·简易节点"
+
+msgid "帝那图姆·简易节点"
+msgstr "帝那图姆·简易节点"
+
+msgid "幽湾白陵·简易节点"
+msgstr "幽湾白陵·简易节点"
+
+msgid "夏露露村"
+msgstr "夏露露村"
+
+msgid "弗利斯城邦"
+msgstr "弗利斯城邦"
+
+msgid "日渡尘影·日渡塔遗迹"
+msgstr "日渡尘影·日渡塔遗迹"
+
+msgid "巨刺凶鸟"
+msgstr "巨刺凶鸟"
+
+msgid "铁鬃霸主"
+msgstr "铁鬃霸主"
+
+msgid "角斗蜥"
+msgstr "角斗蜥"
+
+msgid "森彩灵蝶"
+msgstr "森彩灵蝶"
+
+msgid "怯影之翼"
+msgstr "怯影之翼"
+
+msgid "融冬湖·星脉节点"
+msgstr "融冬湖·星脉节点"
+
+msgid "弗利斯城·星脉节点"
+msgstr "弗利斯城·星脉节点"
+
+msgid "迷迹森林·星脉节点"
+msgstr "迷迹森林·星脉节点"
+
+msgid "终战之痕·星脉节点"
+msgstr "终战之痕·星脉节点"
+
+msgid "贡多洛镇·简易节点"
+msgstr "贡多洛镇·简易节点"
+
+msgid "护林员之家·简易节点"
+msgstr "护林员之家·简易节点"
+
+msgid "缤纷巡游团·简易节点"
+msgstr "缤纷巡游团·简易节点"
+
+msgid "花林幽境·简易节点"
+msgstr "花林幽境·简易节点"
+
+msgid "壬阳关·简易节点"
+msgstr "壬阳关·简易节点"
+
+msgid "执言者祭坛·简易节点"
+msgstr "执言者祭坛·简易节点"
+
+msgid "融冬飞瀑·简易节点"
+msgstr "融冬飞瀑·简易节点"
+
+msgid "瀑布湖·简易节点"
+msgstr "瀑布湖·简易节点"
+
+msgid "丰饶谷地·简易节点"
+msgstr "丰饶谷地·简易节点"
+
+msgid "委托·弗利斯城邦"
+msgstr "委托·弗利斯城邦"
+
+msgid "雷冠牦"
+msgstr "雷冠牦"
+
+msgid "炎鬃霸主"
+msgstr "炎鬃霸主"
+
+msgid "幻域兽·柯瑞夏"
+msgstr "幻域兽·柯瑞夏"
+
+msgid "幻域兽·阿玛尔蒂亚"
+msgstr "幻域兽·阿玛尔蒂亚"
+
+msgid "夏露露村·星脉节点"
+msgstr "夏露露村·星脉节点"
+
+msgid "委托·夏露露村"
+msgstr "委托·夏露露村"
+
+msgid "家园"
+msgstr "家园"
+
+msgid "牧场"
+msgstr "牧场"
+
+msgid "主宅"
+msgstr "主宅"
+
+msgid "景观区"
+msgstr "景观区"
+
+msgid "中央广场"
+msgstr "中央广场"
+
+#: src/core/base_mixin/runtime_mixin.py
+msgid "safe_back 超时（{time_out}s），目标未出现"
+msgstr "safe_back 超时（{time_out}s），目标未出现"
+
+#: src/gui/account_config_tab.py
+msgid ""
+"按账号和任务配置独立参数。先选账号，再选任务，下面会自动出现该任务的属性控件。账号页只需要填写账号名，无需填写密码。系统兼容旧格式 `账号,密码` "
+"但不会保存密码。"
+msgstr ""
+"按账号和任务配置独立参数。先选账号，再选任务，下面会自动出现该任务的属性控件。账号页只需要填写账号名，无需填写密码。系统兼容旧格式 `账号,密码` "
+"但不会保存密码。"
+
+#: src/gui/account_config_tab.py
+msgid ""
+"账号A\n"
+"账号B"
+msgstr ""
+"账号A\n"
+"账号B"
+
+#: src/gui/account_config_tab.py
+msgid "从账号列表或已有覆盖中选择"
+msgstr "从账号列表或已有覆盖中选择"
+
+#: src/tasks/daily/account_mixin.py
+msgid "多账户模式"
+msgstr "多账户模式"
+
+#: src/tasks/daily/account_mixin.py
+msgid "多账户独立配置"
+msgstr "多账户独立配置"
+
+#: src/tasks/daily/account_mixin.py
+msgid "开启后按账号列表逐个切换账号执行"
+msgstr "开启后按账号列表逐个切换账号执行"
+
+#: src/tasks/daily/account_mixin.py
+msgid ""
+"开启后同一任务可为不同账号使用不同参数\n"
+"在「账号配置」页为每个账号设置要覆盖的项"
+msgstr ""
+"开启后同一任务可为不同账号使用不同参数\n"
+"在「账号配置」页为每个账号设置要覆盖的项"
+
+#: src/tasks/daily/account_mixin.py
+msgid "每行一个账号，切换顺序即执行顺序"
+msgstr "每行一个账号，切换顺序即执行顺序"
+
+#: src/tasks/onetime/claim_daily_task.py
+msgid "按顺序领取邮件、每日惊喜盒子、日常活跃、周常活跃、大月卡任务、大月卡奖励。"
+msgstr "按顺序领取邮件、每日惊喜盒子、日常活跃、周常活跃、大月卡任务、大月卡奖励。"
+
+#: src/tasks/onetime/daily_task.py
+msgid "一键日常"
+msgstr "一键日常"
+
+#: src/tasks/onetime/daily_task.py
+msgid "日常任务编排：多账户 + 任务清单 + 汇总报告"
+msgstr "日常任务编排：多账户 + 任务清单 + 汇总报告"
+
+#: src/tasks/onetime/daily_task.py
+msgid "生成汇总文件"
+msgstr "生成汇总文件"
+
+#: src/tasks/onetime/daily_task.py
+msgid "自动打开汇总文件"
+msgstr "自动打开汇总文件"
+
+#: src/tasks/onetime/daily_task.py
+msgid "生成汇总后自动用系统默认程序打开它"
+msgstr "生成汇总后自动用系统默认程序打开它"
+
+#: src/tasks/onetime/home_hatch_task.py
+msgid "自动孵化"
+msgstr "自动孵化"
+
+#: src/tasks/onetime/home_hatch_task.py
+msgid "目前仅支持收取"
+msgstr "目前仅支持收取"
+
+#: src/tasks/test/test_interaction_task.py
+msgid "输入方式测试"
+msgstr "输入方式测试"
+
+#: src/tasks/test/test_interaction_task.py
+msgid "测试不同输入方式点击 account_switch"
+msgstr "测试不同输入方式点击 account_switch"
+
+#: src/tasks/test/test_interaction_task.py
+msgid "点击方式"
+msgstr "点击方式"
+
+#: src/tasks/test/test_screenshot_task.py
+msgid "截取当前画面并记录截图路径，用于调试"
+msgstr "截取当前画面并记录截图路径，用于调试"
+
+#: src/tasks/test/test_screenshot_task.py
+msgid "截图延迟(秒)"
+msgstr "截图延迟(秒)"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "颜色带检测"
+msgstr "颜色带检测"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "HSV+连通域检测开锁颜色带，实时在覆盖层画红框（绿=检测区，蓝=被过滤）"
+msgstr "HSV+连通域检测开锁颜色带，实时在覆盖层画红框（绿=检测区，蓝=被过滤）"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "_运行时长(秒)"
+msgstr "_运行时长(秒)"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "V 下限"
+msgstr "V 下限"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "S 上限"
+msgstr "S 上限"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "最小高度"
+msgstr "最小高度"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "最大宽度"
+msgstr "最大宽度"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "最小长宽比"
+msgstr "最小长宽比"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "显示被过滤候选"
+msgstr "显示被过滤候选"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "自动开启覆盖层"
+msgstr "自动开启覆盖层"
+
+#: src/tasks/test/test_treasure_band_task.py
+msgid "结束时保存截图"
+msgstr "结束时保存截图"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "UI导航测试"
+msgstr "UI导航测试"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "测试通过 UI 路由拓扑导航前往指定的 UI 界面"
+msgstr "测试通过 UI 路由拓扑导航前往指定的 UI 界面"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "目标界面"
+msgstr "目标界面"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "超时时间(秒)"
+msgstr "超时时间(秒)"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "防抖等待(秒)"
+msgstr "防抖等待(秒)"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "选择需要导航前往的目标 UI 界面"
+msgstr "选择需要导航前往的目标 UI 界面"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "UI 导航的最大超时时间（秒）"
+msgstr "UI 导航的最大超时时间（秒）"
+
+#: src/tasks/test/test_ui_navigate_task.py
+msgid "每次页面切换动作后的防抖等待时间（秒）"
+msgstr "每次页面切换动作后的防抖等待时间（秒）"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红条检测灵敏度百分比。数值越高，要求红色越纯，可减少场景红色特效造成的误触发；100 为原设定。"
+msgstr "红条检测灵敏度百分比。数值越高，要求红色越纯，可减少场景红色特效造成的误触发；100 为原设定。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "入战判定时血条色带需要横贯的比例百分比。数值越高，越能排除零散红色像素；55 为原设定。"
+msgstr "入战判定时血条色带需要横贯的比例百分比。数值越高，越能排除零散红色像素；55 为原设定。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "关闭后不再通过战斗倒计时数字进入战斗，可减少倒计时残留画面导致的误触发。"
+msgstr "关闭后不再通过战斗倒计时数字进入战斗，可减少倒计时残留画面导致的误触发。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid ""
+"默认关闭。开启后，按下 E/R 任一技能键会强制进入自动战斗：任务未启用时会先自动启用，并在技能演出遮挡 HUD "
+"期间保持战斗状态。注意这会在你没主动开启任务时也接管按键。"
+msgstr ""
+"默认关闭。开启后，按下 E/R 任一技能键会强制进入自动战斗：任务未启用时会先自动启用，并在技能演出遮挡 HUD "
+"期间保持战斗状态。注意这会在你没主动开启任务时也接管按键。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "脱战判定时红条检测灵敏度。数值越低越宽松，血条更暗淡也算仍在战斗；70 为默认，调到 100 与入战同样严格。"
+msgstr "脱战判定时红条检测灵敏度。数值越低越宽松，血条更暗淡也算仍在战斗；70 为默认，调到 100 与入战同样严格。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "脱战判定时血条色带需要横贯的比例百分比。低于 55 可能把角色特效误判成血条，不建议调低；55 为默认。"
+msgstr "脱战判定时血条色带需要横贯的比例百分比。低于 55 可能把角色特效误判成血条，不建议调低；55 为默认。"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红条灵敏度 (%)"
+msgstr "红条灵敏度 (%)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "红条填充要求 (%)"
+msgstr "红条填充要求 (%)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "启用倒计时检测"
+msgstr "启用倒计时检测"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "按 E/R 强制进入战斗"
+msgstr "按 E/R 强制进入战斗"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "脱战红条灵敏度 (%)"
+msgstr "脱战红条灵敏度 (%)"
+
+#: src/tasks/trigger/auto_combat_task.py
+msgid "脱战红条填充要求 (%)"
+msgstr "脱战红条填充要求 (%)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "连续两次冲刺按键的目标间隔（毫秒）。"
+msgstr "连续两次冲刺按键的目标间隔（毫秒）。"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "连续两次切换角色的目标间隔（毫秒），单人时不生效。"
+msgstr "连续两次切换角色的目标间隔（毫秒），单人时不生效。"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。"
+msgstr "切换角色后，等待多久再按第一次 Shift（毫秒）；仅多名角色时生效。"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "开启后，长按 Shift 开始连续闪避的那一刻会彻底关闭自动战斗并清除其状态，避免手动躲技能时自动战斗仍在攻击。关闭则两者互不影响。"
+msgstr "开启后，长按 Shift 开始连续闪避的那一刻会彻底关闭自动战斗并清除其状态，避免手动躲技能时自动战斗仍在攻击。关闭则两者互不影响。"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "Shift 连按间隔 (ms)"
+msgstr "Shift 连按间隔 (ms)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "切换角色间隔 (ms)"
+msgstr "切换角色间隔 (ms)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "切人后首次冲刺延迟 (ms)"
+msgstr "切人后首次冲刺延迟 (ms)"
+
+#: src/tasks/trigger/auto_sprint_task.py
+msgid "长按 Shift 时关闭自动战斗"
+msgstr "长按 Shift 时关闭自动战斗"
+
+#: src/tasks/trigger/skip_dialog_task.py
+msgid "确认提示弹窗"
+msgstr "确认提示弹窗"
+
+#: src/tasks/trigger/skip_dialog_task.py
+msgid "识别到带「取消 / 确认」按钮的系统提示框时自动点击确认；弹窗上有「本次登录不再提示」时一并勾选。"
+msgstr "识别到带「取消 / 确认」按钮的系统提示框时自动点击确认；弹窗上有「本次登录不再提示」时一并勾选。"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "检测绿色"
+msgstr "检测绿色"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "检测黄色"
+msgstr "检测黄色"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "检测红色"
+msgstr "检测红色"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "要求环形"
+msgstr "要求环形"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "_最小面积"
+msgstr "_最小面积"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "_连续命中帧数"
+msgstr "_连续命中帧数"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "_点击冷却(秒)"
+msgstr "_点击冷却(秒)"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "_按下时长(秒)"
+msgstr "_按下时长(秒)"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "_点击后等待(秒)"
+msgstr "_点击后等待(秒)"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "记录点击日志"
+msgstr "记录点击日志"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "按 E 开关星结"
+msgstr "按 E 开关星结"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid ""
+"任务启用后默认待机，需在星结识别状态下按物理 E 键才会真正启动自动点击；已启动时再按 E 会关闭任务的 UI "
+"开关（彻底禁用）。关闭后必须先到任务列表重新启用，E 键无法从禁用状态恢复。关闭本项后只能通过任务列表开关控制。"
+msgstr ""
+"任务启用后默认待机，需在星结识别状态下按物理 E 键才会真正启动自动点击；已启动时再按 E 会关闭任务的 UI "
+"开关（彻底禁用）。关闭后必须先到任务列表重新启用，E 键无法从禁用状态恢复。关闭本项后只能通过任务列表开关控制。"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "只认圆环形 / 弧形的彩色光效（可射击标识）；关掉后退回「最大彩色团块」模式，可匹配实心提示。"
+msgstr "只认圆环形 / 弧形的彩色光效（可射击标识）；关掉后退回「最大彩色团块」模式，可匹配实心提示。"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "光效像素数下限，按 1920x1080 为基准，随分辨率自动缩放。"
+msgstr "光效像素数下限，按 1920x1080 为基准，随分辨率自动缩放。"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "连续多少帧命中才点击，用于过滤淡入淡出的过渡帧。"
+msgstr "连续多少帧命中才点击，用于过滤淡入淡出的过渡帧。"
+
+#: src/tasks/trigger/star_link_assist_task.py
+msgid "两次点击之间的最短间隔，防止一次提示被点成连击。"
+msgstr "两次点击之间的最短间隔，防止一次提示被点成连击。"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_检测间隔(秒)"
+msgstr "_检测间隔(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_校准稳定帧数"
+msgstr "_校准稳定帧数"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_校准位置容差"
+msgstr "_校准位置容差"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_校准超时(秒)"
+msgstr "_校准超时(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_消失确认时长(秒)"
+msgstr "_消失确认时长(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_消失确认超时(秒)"
+msgstr "_消失确认超时(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_条带存在阈值"
+msgstr "_条带存在阈值"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_完成确认时长(秒)"
+msgstr "_完成确认时长(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_点击重试上限"
+msgstr "_点击重试上限"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_钥匙丢失超时(秒)"
+msgstr "_钥匙丢失超时(秒)"
+
+#: src/tasks/trigger/treasure_unlock_task.py
+msgid "_单次运行时长上限(秒)"
+msgstr "_单次运行时长上限(秒)"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动源千代活动"
+msgstr "自动源千代活动"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+msgstr "自动参加狩猎盛典，完成修行、游历和出征，领取结局与任务奖励。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "已解锁结局"
+msgstr "已解锁结局"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动奖励已全部领取。"
+msgstr "源千代活动奖励已全部领取。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "源千代活动画面未能确认，已停止操作。"
+msgstr "源千代活动画面未能确认，已停止操作。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "本轮结局评分"
+msgstr "本轮结局评分"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼开放倒计时"
+msgstr "心眼开放倒计时"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+msgstr "心眼尚未开放，当前可领取的活动奖励已领完。开放后请再次运行。"
+
+#: src/tasks/onetime/chiyo_task.py
+msgid "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+msgstr "试炼结算后仍有未完成的奖励，请核对试炼记录。"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动"
+msgstr "活动"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "祖灵战歌"
+msgstr "祖灵战歌"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "活动委托会挑战游戏中当前选中的关卡，请先三星通关。"
+msgstr "活动委托会挑战游戏中当前选中的关卡，请先三星通关。"
+
+#: src/tasks/onetime/commission_daily_task.py
+msgid "未能确认活动入口、关卡或体力，已停止委托。"
+msgstr "未能确认活动入口、关卡或体力，已停止委托。"
+
+msgid "全部分类"
+msgstr "全部分类"
+
+msgid "全部建筑"
+msgstr "全部建筑"
+
+msgid "全部稀有度"
+msgstr "全部稀有度"
+
+msgid "料理"
+msgstr "料理"
+
+msgid "收藏品"
+msgstr "收藏品"
+
+msgid "养成材料"
+msgstr "养成材料"
+
+msgid "素材"
+msgstr "素材"
+
+msgid "药剂"
+msgstr "药剂"
+
+msgid "蓝色"
+msgstr "蓝色"
+
+msgid "紫色"
+msgstr "紫色"
+
+msgid "金色"
+msgstr "金色"
+
+msgid "无套装效果"
+msgstr "无套装效果"
+
+msgid "白色"
+msgstr "白色"
+
+msgid "绿色"
+msgstr "绿色"

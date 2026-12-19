@@ -30,7 +30,7 @@
       "pattern": "(?i)(?=.*star(?:bond|link)card)(?=.*(?:hatch|incubat))(?=.*(?:use|spend|consum|cost))"
     },
     "ja_JP": {
-      "pattern": "(?=.*星[結絆]カード)(?=.*(?:孵化|ふ化))(?=.*(?:消費|使用))"
+      "pattern": "(?=.*ステラカード)(?=.*消費)(?=.*(?:孵化|ふ化)を確定)|(?=.*星[結絆]カード)(?=.*(?:孵化|ふ化))(?=.*(?:消費|使用))"
     },
     "ko_KR": {
       "pattern": "(?=.*(?:별인연|성결)카드)(?=.*부화)(?=.*(?:소모|사용))"
@@ -64,7 +64,7 @@
       "pattern": "(?:优先低品质食材|优先低星(?:级)?食材)"
     },
     "zh_TW": {
-      "pattern": "(?:优先低品质食材|优先低星(?:级)?食材)"
+      "pattern": "(?:優先低品質食材|優先低星(?:級)?食材)"
     },
     "en_US": {
       "pattern": "(?:(?:prefer|prioritize|prioritise)low(?:er)?[-－]?qualityingredients|low(?:er)?[-－]?qualityingredientsfirst)"
@@ -84,7 +84,7 @@
       "pattern": "(?:优先高品质食材|优先高星(?:级)?食材)"
     },
     "zh_TW": {
-      "pattern": "(?:优先高品质食材|优先高星(?:级)?食材)"
+      "pattern": "(?:優先高品質食材|優先高星(?:級)?食材)"
     },
     "en_US": {
       "pattern": "(?:(?:prefer|prioritize|prioritise)high(?:er)?[-－]?qualityingredients|high(?:er)?[-－]?qualityingredientsfirst)"

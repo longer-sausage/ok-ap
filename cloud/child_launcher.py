@@ -118,10 +118,9 @@ class ChildCloudRuntime:
             try:
                 cloud.connect(check_cancelled)
             except Exception:
-                self.cloud = None
                 if not cloud.disconnect():
-                    self.cloud = cloud
                     raise RuntimeError("云游戏会话清理失败，请重试。") from None
+                self.cloud = None
                 raise
             self.install(manager)
             return cloud

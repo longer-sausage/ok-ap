@@ -78,6 +78,8 @@ class _Recipe:
     group_ids: tuple[int, ...]
     portable: bool
     seconds: int
+    batch_limit: int | None
+    satiety_cost: int | None
     ingredients: tuple[IngredientSlot, ...]
 
 
@@ -170,6 +172,8 @@ class _RecipeLoader:
             "group_ids": tuple(row["groups"]),
             "portable": row["portable"],
             "seconds": row["seconds"],
+            "batch_limit": row.get("batch_limit"),
+            "satiety_cost": row.get("satiety_cost"),
             "ingredients": tuple(self.slot(material) for material in row["ingredients"]),
         }
 

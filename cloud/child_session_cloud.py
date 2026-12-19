@@ -385,12 +385,10 @@ class ChildSessionCloud:
                     check_cancelled()
                     self._state = STATE_CONNECTING
                     block_child_session_game_autolaunch(True)
-                    if not self._close_local_game():
+                    if not self._close_local_game(check_cancelled):
                         raise RuntimeError("子会话里的本地游戏没有退出。")
                     check_cancelled()
-                    # A partial shutdown still requires cleanup before releasing exclusivity.
-                    self._edge_owned = True
-                    if not self._close_edge(wait=True):
+                    if not self._close_edge(wait=True, check_cancelled=check_cancelled):
                         raise RuntimeError("子会话里的旧 Edge 没有退出。")
                     if not self._configure(EDGE_SPEC):
                         raise RuntimeError("无法配置子会话的窗口目标。")
@@ -429,16 +427,17 @@ class ChildSessionCloud:
                 # A previous Edge is still shutting down. Clean it up and confirm it
                 # is really gone before the single retry.
                 check_cancelled()
-                if not self._close_edge(wait=True):
+                if not self._close_edge(wait=True, check_cancelled=check_cancelled):
                     return False
                 if not self._configure(EDGE_SPEC):
                     return False
         return False
 
-    def _close_local_game(self) -> bool:
+    def _close_local_game(self, check_cancelled) -> bool:
         """Mutual exclusion: stop the local game and confirm its processes exited."""
         if not self._configure(GAME_SPEC):
             return False
+        check_cancelled()
         result = self._kill_game()
         if result is KillResult.FAILED:
             return False
@@ -447,10 +446,14 @@ class ChildSessionCloud:
         # kill_game swallows per-process errors, so always verify by process list.
         return self._wait_processes_gone(GAME_EXE_NAMES, GAME_EXIT_TIMEOUT)
 
-    def _close_edge(self, wait: bool) -> bool:
+    def _close_edge(self, wait: bool, *, check_cancelled=None) -> bool:
         """Stop the Edge window; with wait, confirm the processes really exited."""
         if not self._configure(EDGE_SPEC):
             return False
+        if check_cancelled is not None:
+            check_cancelled()
+        # Only take responsibility for cleanup once shutdown has actually begun.
+        self._edge_owned = True
         result = self._kill_game()
         if result is KillResult.FAILED:
             return False

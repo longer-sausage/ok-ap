@@ -19,7 +19,7 @@ if __package__ in (None, ""):
 
 from src.data.game_map import MapProjection
 from tools.game_assets import LrgbRow, PackageAsset, TableArchive, UnityPyModule, configure_unitypy, decode_texture2d
-from tools.game_cdn import GameResources, add_cdn_arguments
+from tools.game_cdn import GameResources, add_cdn_arguments, package_language
 
 REFERENCE_MAX_SIDE = 1536
 MINIMAP_ASSET_PREFIX = "Assets/ResourcesAssets/"
@@ -522,11 +522,7 @@ def extract_maps(
     t0 = time.perf_counter()
     unitypy = configure_unitypy()
     archive = resources.archive
-    if not archive.languages:
-        raise RuntimeError("table_data.bytes 中未找到任何本地化语言表")
-    chosen_lang = lang if lang is not None else archive.languages[0]
-    if chosen_lang not in archive.lang_index:
-        raise ValueError(f"语言 {chosen_lang!r} 不存在（可用: {', '.join(archive.languages)}）")
+    chosen_lang = package_language(resources.server, archive, lang)
 
     minimap_assets = resources.assets_by_prefix(f"{MINIMAP_ASSET_PREFIX}UI/Texture/MiniMap/")
     candidates = collect_target_areas(
@@ -637,13 +633,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         type=Path,
-        default=DEFAULT_OUTPUT_DIR,
-        help=f"输出根目录，每张地图保存至 <output>/<area_id>/（默认: {DEFAULT_OUTPUT_DIR}）",
+        help="地图根目录，台服默认在对应版本的缓存目录下，国服和日服沿用 assets/map",
     )
     parser.add_argument(
         "--lang",
         default=None,
-        help="覆盖表数据本地化语言代码（如 chs / jp），默认自动使用客户端内置语言",
+        help="覆盖表数据本地化语言代码（如 chs / jp / cht），默认使用对应区服的语言",
     )
     parser.add_argument(
         "--include-all-areas",
@@ -674,9 +669,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    resources = GameResources.from_args(args)
+    output = args.output or (resources.directory / "map" if resources.server == "tw" else DEFAULT_OUTPUT_DIR)
     extract_maps(
-        GameResources.from_args(args),
-        args.output,
+        resources,
+        output,
         lang=args.lang,
         include_all_areas=args.include_all_areas,
         include_hidden=args.include_hidden,

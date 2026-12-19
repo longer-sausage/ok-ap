@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import cv2
 import numpy as np
 import polib
-from ok import WaitFailedException
+from ok import Box, WaitFailedException
 from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
@@ -204,6 +204,25 @@ class HomeIncubateTests(unittest.TestCase):
         with self.assertRaises(WaitFailedException):
             self.inc._queue(after_start=4)
         self.click.assert_not_called()
+
+    def test_japanese_card_confirmation_excludes_card_replacement(self):
+        # ui_eggSelectCard_tip_text_1 和 _2 都包含「孵化」「ステラカード」「消費」。
+        for lines, expected in (
+            (("今回の孵化には", "普通のステラカード×1を消費します。", "孵化を確定しますか？"), True),
+            (
+                (
+                    "選択していたステラカードはゲーム内ですべて消費されました。",
+                    "今回の孵化に使用するステラカードを変更しますか？",
+                ),
+                False,
+            ),
+            (("今回の孵化には普通のステラカード×1を消費します。",), False),
+            (("孵化を確定しますか？",), False),
+        ):
+            with self.subTest(lines=lines):
+                self.task.ocr = Mock(return_value=[Box(0, 0, 1, 1, name=line) for line in lines])
+                action = self.inc._card_action(self.checked)
+                self.assertEqual(getattr(action, "name", None), FeatureList.confirm_button_2 if expected else None)
 
     def test_confirmation_requires_fresh_check_and_pending_start(self):
         self.replay(self.checked)

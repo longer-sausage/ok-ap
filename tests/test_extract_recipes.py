@@ -29,8 +29,12 @@ class RecipeDataTests(unittest.TestCase):
     def test_snapshot_includes_every_output_and_its_sources(self):
         self.assertNotIn("buildings", self.data)
         self.assertNotIn("recipes", self.building_data)
-        for key in ("server", "version", "language"):
+        orders = json.loads((HOME_DIR / "orders/orders.json").read_text(encoding="utf-8"))
+        for key in ("server", "version", "texture_version"):
             self.assertEqual(self.building_data[key], self.data[key])
+            self.assertEqual(orders[key], self.data[key])
+        self.assertEqual(self.building_data["language"], self.data["language"])
+        self.assertEqual(self.data["texture_version"], RELEASES["cn"].texture_version)
         self.assertEqual(
             (self.data["server"], self.data["version"], self.data["language"]), ("cn", RELEASES["cn"].version, "chs")
         )
@@ -213,7 +217,9 @@ class RecipeDataTests(unittest.TestCase):
                 rows = list(csv.reader(file))
         self.assertEqual(len(rows), 267)
         self.assertIn("软木×1 / 硬木×1", next(r for r in rows if r[1] == "301002"))
+        self.assertEqual(next(r for r in rows if r[1] == "400101")[-2], "500")
         self.assertEqual(rows[-1][0], "accessory_product")
+        self.assertEqual(rows[-1][-2:], ["1", "20"])
 
 
 def _test_image(size=ICON_SIZE):
@@ -231,7 +237,16 @@ class RecipeExtractorTests(unittest.TestCase):
         shared = "UI/Icon/Item/shared.png"
         building = "UI/Icon/HomeBuilding/managed.png"
         sheet = "UI/Texture/FrameTexture/sheet.png"
-        product = {"group": "0", "type": 1, "tabId": 1, "material": "3#1#1", "materialSelect": "", "time": 60}
+        product = {
+            "group": "0",
+            "type": 1,
+            "tabId": 1,
+            "material": "3#1#1",
+            "materialSelect": "",
+            "time": 60,
+            "numberLimit": 50,
+            "satietyScore": 3,
+        }
         bag_item = {"bagType": 3, "subType": 1, "itemGrade": 0, "rarity": 0}
         tables = {
             "reward_type": [{"id": 3, "tableName": "common_item"}],
@@ -253,7 +268,7 @@ class RecipeExtractorTests(unittest.TestCase):
             ],
             "home_exchange_order": [{"orderID": 4, "orderLevel": 2, "orderNeedMaterials": "3#3#1"}],
         }
-        resources = Mock(server="cn", version="test", source="test")
+        resources = Mock(server="cn", version="test", texture_version="test", source="test")
         resources.archive.languages = ["chs"]
         resources.assets_by_prefix.return_value = {
             "Assets/Arts/" + item: item,
@@ -379,7 +394,15 @@ class RecipeExtractorTests(unittest.TestCase):
             list(catalog.drop_items(1))
 
     def test_durations_convert_forging_minutes_and_validate_consistency(self):
-        base: dict[str, object] = {"group": "21", "type": 1, "tabId": 1, "material": "3#1#1", "materialSelect": ""}
+        base: dict[str, object] = {
+            "group": "21",
+            "type": 1,
+            "tabId": 1,
+            "material": "3#1#1",
+            "materialSelect": "",
+            "numberLimit": 50,
+            "satietyScore": 3,
+        }
         first = {**base, "id": 101, "rewardId": "3#1#1", "time": 20}
         second = {**base, "id": 102, "rewardId": "3#2#1", "time": 20}
         forging = {
@@ -426,10 +449,21 @@ class RecipeExtractorTests(unittest.TestCase):
             self.assertEqual(built["forging_recipes"][0]["icon"], "UI/Icon/Item/forge.png")
             self.assertEqual(built["forging_recipes"][0]["possible_outputs"][0]["icon"], "UI/Icon/EquipmentItem/eq.png")
 
-            second["time"] = 25
-            with self.assertRaisesRegex(ValueError, "不同品质的配方结构不一致"):
-                RecipeCatalog(source, groups).build()
-            second["time"] = 20
+            for field in ("time", "numberLimit", "satietyScore"):
+                with (
+                    self.subTest(field=field),
+                    patch.dict(second, {field: 25}),
+                    self.assertRaisesRegex(ValueError, "不同品质的配方结构不一致"),
+                ):
+                    RecipeCatalog(source, groups).build()
+
+            for field, bad in (("numberLimit", 0), ("satietyScore", -1), ("numberLimit", True)):
+                with (
+                    self.subTest(field=field, bad=bad),
+                    patch.dict(first, {field: bad}),
+                    self.assertRaisesRegex(ValueError, field),
+                ):
+                    RecipeCatalog(source, groups).build()
 
             for row, saved, bad in ((first, 20, 0), (forging, 3, 0), (forging, 3, -1)):
                 row["time"] = bad

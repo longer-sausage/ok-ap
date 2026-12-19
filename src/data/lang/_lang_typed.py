@@ -19,6 +19,43 @@ else:
     _LangModuleBaseT = object
 
 
+class ChiyoModule(_LangModuleBaseT):
+    """chiyo — OCR 语言节点（值取自 zh_CN）"""
+
+    event: re.Pattern[str]
+    """刃鸣|狩猎盛典"""
+
+    quest_prompt: re.Pattern[str]
+    """解锁活动|完成任务|立即前往"""
+
+    opening: re.Pattern[str]
+    """开幕.{0,3}狩猎|狩猎盛典"""
+
+    activity_menu: re.Pattern[str]
+    """活动"""
+
+    skip_scene: re.Pattern[str]
+    """跳过|略过"""
+
+    leave_map: re.Pattern[str]
+    """行动力|游历"""
+
+    formation_button: re.Pattern[str]
+    """^\\s*编\\s*队\\s*$"""
+
+    shop_unavailable: re.Pattern[str]
+    """售罄|已达到每日购买上限"""
+
+    claim: re.Pattern[str]
+    """^\\s*领[取収]\\s*$"""
+
+    milestone_complete: re.Pattern[str]
+    """已完成|已领取"""
+
+    claimed: re.Pattern[str]
+    """已领取"""
+
+
 class CloudRouteModule(_LangModuleBaseT):
     """cloud_route — OCR 语言节点（值取自 zh_CN）"""
 
@@ -37,6 +74,15 @@ class CommissionModule(_LangModuleBaseT):
 
     reward_objective: re.Pattern[str]
     """宝箱|领取任务奖励"""
+
+    event_menu: str
+    """活动"""
+
+    event_view: str
+    """前往查看"""
+
+    ancestral_war_song: str
+    """祖灵战歌"""
 
     silver_glimmer: str
     """银光闪闪"""
@@ -142,7 +188,7 @@ class LoginModule(_LangModuleBaseT):
     """login — OCR 语言节点（值取自 zh_CN）"""
 
     resource_update: re.Pattern[str]
-    """需要更新.*游戏资源|游戏资源.*需要更新"""
+    """需要更新.*游戏资源|游戏资源.*需要更新|检测到更新内容[，,]?游戏即将重启|检测到游戏更新[，,]?(?:需要|请)重启游戏完成更新"""
 
 
 class MapNamesModule(_LangModuleBaseT):
@@ -345,6 +391,13 @@ class MapUiModule(_LangModuleBaseT):
     """前往中央广场"""
 
 
+class NavigationModule(_LangModuleBaseT):
+    """navigation — OCR 语言节点（值取自 zh_CN）"""
+
+    panel_exit: re.Pattern[str]
+    """^(?:返回|关闭)$"""
+
+
 class ResourceGatheringModule(_LangModuleBaseT):
     """resource_gathering — OCR 语言节点（值取自 zh_CN）"""
 
@@ -355,7 +408,7 @@ class ResourceGatheringModule(_LangModuleBaseT):
     """(?i)^\\s*(?:GET|获得)\\s*[!！]?\\s*$"""
 
     blocked_label: re.Pattern[str]
-    """伐木[场場]|元素祭[坛壇]|[寻尋][觅覓][潜潛][影景]|修[复復]|坐[骑騎]挑[战戰]|奇波[变變]身|建造|星[辉輝][矿礦][场場]|[采採]石[场場]|[采採]集小屋|[调調][查査]|商店|小[铺鋪舖]|[阅閱][读讀]|互[动動]|前往|[层層]|[触觸]摸花瓣|推[动動]|按[压壓]|[开開][启啟]玩法|[采採][矿礦][场場]|[对對][话話]|投食[点點]|[开開]始|看[书書]|深藏器中[·・•‧]?[乌烏]咪|藏在[这這][里裡裏]|堆[叠疊]抱枕|[继繼][续續]前[进進]|下一[阶階]段|[结結]束教程|退出副本"""
+    """伐木[场場]|元素祭[坛壇]|[寻尋][觅覓][潜潛][影景]|修[复復]|坐[骑騎]挑[战戰]|奇波[变變]身|建造|星[辉輝][矿礦][场場]|[采採]石[场場]|[采採]集小屋|[调調][查査]|商店|小[铺鋪舖]|[阅閱][读讀]|互[动動]|前往|(?<!千)[层層]|[触觸]摸花瓣|推[动動]|按[压壓]|[开開][启啟](?:玩法|挑[战戰]|祖[灵靈][试試][炼煉])|[进進]入[试試][炼煉]|[双雙]人交互|[采採][矿礦][场場]|[对對][话話]|投食[点點]|[开開]始|看[书書]|深藏器中[·・•‧]?[乌烏]咪|藏在[这這][里裡裏]|堆[叠疊]抱枕|[继繼][续續]前[进進]|下一[阶階]段|[结結]束教程|退出副本"""
 
 
 class SkipDialogModule(_LangModuleBaseT):
@@ -368,6 +421,7 @@ class SkipDialogModule(_LangModuleBaseT):
 class _LangAccessorTyped:
     """self.lang 的类型化声明（仅类型提示，运行时由 __getattr__ 动态加载）"""
 
+    chiyo: ChiyoModule
     cloud_route: CloudRouteModule
     commission: CommissionModule
     example: ExampleModule
@@ -376,5 +430,6 @@ class _LangAccessorTyped:
     login: LoginModule
     map_names: MapNamesModule
     map_ui: MapUiModule
+    navigation: NavigationModule
     resource_gathering: ResourceGatheringModule
     skip_dialog: SkipDialogModule

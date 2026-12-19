@@ -90,6 +90,48 @@ class RuntimeTests(unittest.TestCase):
         client.call.assert_not_called()
         client.try_call.assert_called_once_with("ping")
 
+    def test_cancellation_during_target_configuration_never_kills_that_target(self):
+        from cloud import child_session_cloud as backend
+
+        for target in (backend.GAME_SPEC, backend.EDGE_SPEC):
+            cloud = backend.ChildSessionCloud(MagicMock(), Path("p"), threading.Event())
+            cancelled = threading.Event()
+
+            def configure(spec):
+                if spec == target:
+                    cancelled.set()
+                return True
+
+            def check():
+                if cancelled.is_set():
+                    raise child_launcher.StartCancelled
+
+            with (
+                self.subTest(target=target),
+                patch.object(backend, "edge_path", return_value="msedge.exe"),
+                patch.object(backend, "block_child_session_game_autolaunch"),
+                patch.object(cloud, "_configure", side_effect=configure),
+                patch.object(cloud, "_wait_processes_gone", return_value=True),
+                patch.object(cloud, "_kill_game", return_value=backend.KillResult.NONE) as kill,
+            ):
+                with self.assertRaises(child_launcher.StartCancelled):
+                    cloud.connect(check)
+                self.assertTrue(cloud.disconnect())
+                self.assertEqual(kill.call_count, 0 if target == backend.GAME_SPEC else 1)
+
+    def test_connect_and_cleanup_exceptions_preserve_stop_retry(self):
+        runtime = child_launcher.ChildCloudRuntime(Path("p"))
+        with patch.object(child_launcher, "og") as og, patch.object(child_launcher, "ChildSessionCloud") as factory:
+            og.executor = None
+            cloud = factory.return_value
+            cloud.connect.side_effect = RuntimeError("connection")
+            cloud.disconnect.side_effect = [RuntimeError("cleanup"), True]
+            with self.assertRaisesRegex(RuntimeError, "cleanup"):
+                runtime.ensure_started()
+            self.assertIs(runtime.cloud, cloud)
+            self.assertTrue(runtime.stop())
+            self.assertIsNone(runtime.cloud)
+
     def test_failed_edge_shutdown_keeps_exclusivity_until_retry(self):
         from cloud import child_session_cloud as backend
 
@@ -98,7 +140,12 @@ class RuntimeTests(unittest.TestCase):
             patch.object(backend, "edge_path", return_value="msedge.exe"),
             patch.object(backend, "block_child_session_game_autolaunch") as block,
             patch.object(cloud, "_close_local_game", return_value=True),
-            patch.object(cloud, "_close_edge", side_effect=[False, False, True]) as close,
+            patch.object(
+                cloud,
+                "_kill_game",
+                side_effect=[backend.KillResult.FAILED, backend.KillResult.FAILED, backend.KillResult.NONE],
+            ) as close,
+            patch.object(cloud, "_wait_processes_gone", return_value=True),
             patch.object(cloud, "_configure", return_value=True),
             patch.object(cloud, "_launch_edge") as launch,
         ):

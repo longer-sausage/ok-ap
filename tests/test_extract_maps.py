@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from cryptography.hazmat.primitives import padding as crypto_padding
@@ -69,6 +70,19 @@ class _StubVStringPool:
 
 
 class TestExtractMapsAlgorithms(unittest.TestCase):
+    @patch("tools.extract_maps.extract_maps")
+    def test_tw_map_export_keeps_the_chinese_source_names(self, extract):
+        with tempfile.TemporaryDirectory() as tmp:
+            em.main(["--server", "tw", "--cache", tmp])
+            resources, output = extract.call_args.args
+            self.assertEqual(output, Path(tmp) / "tw" / resources.version / "map")
+            em.main(["--server", "tw", "--output", tmp])
+            self.assertEqual(extract.call_args.args[1], Path(tmp))
+            em.main([])
+            self.assertEqual(extract.call_args.args[1], MAP_DIR)
+            em.main(["--server", "jp"])
+            self.assertEqual(extract.call_args.args[1], MAP_DIR)
+
     def test_base38_and_hash128_decoding(self) -> None:
         self.assertEqual(formats.decode_base38_u64(0), "")
         part1 = "l6id5lhgpsn"

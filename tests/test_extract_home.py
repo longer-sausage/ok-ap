@@ -27,7 +27,7 @@ SHEET = "UI/Texture/FrameTexture/workshop.png"
 
 def _resources():
     item = {"bagType": 3, "subType": 1, "itemGrade": 0, "rarity": 0}
-    recipe = {"group": "7", "material": "3#2#4", "materialSelect": ""}
+    recipe = {"group": "7", "material": "3#2#4", "materialSelect": "", "numberLimit": 500, "satietyScore": 1}
     tables = {
         "reward_type": [
             {"id": 3, "tableName": "common_item"},
@@ -76,6 +76,8 @@ def _resources():
                 "locateCost": "3#5#1",
                 "dropId": 1,
                 "time": 1,
+                "numberLimit": 1,
+                "satietyScore": 20,
                 "pic": f"{FORGE_CARD},UI/Texture/AccessoryProduct/forge_bg.png",
             }
         ],
@@ -85,7 +87,7 @@ def _resources():
     assets = {
         "Assets/Arts/" + name: name for name in (SHARED, ORDER, FORGE_CARD, FORGE_COST, PARTICLE, EQUIPMENT, BUILDING)
     }
-    game = Mock(server="cn", version="42", source="fixture", _assets=assets)
+    game = Mock(server="cn", version="42", texture_version="41", source="fixture", _assets=assets)
     game.archive.languages = ["chs"]
     game.archive.get_table.side_effect = lambda table: SimpleNamespace(rows=tables.get(table, []))
     game.archive.get_localized_field.return_value = "示例"
@@ -140,14 +142,16 @@ class HomeExtractorTests(unittest.TestCase):
             for name in ("recipes", "buildings", "orders")
         ]
         for data in (recipes, buildings, orders):
-            self.assertEqual((data["server"], data["version"]), ("cn", "42"))
+            self.assertEqual((data["server"], data["version"], data["texture_version"]), ("cn", "42", "41"))
         ordinary = recipes["recipes"][0]
         self.assertEqual(ordinary["icon"], "shared.webp")
         self.assertEqual(ordinary["seconds"], 60)
+        self.assertEqual((ordinary["batch_limit"], ordinary["satiety_cost"]), (500, 1))
         self.assertNotIn("icon", ordinary["ingredients"][0])
         self.assertNotIn("icon", ordinary["outputs"][0])
         forging = recipes["forging_recipes"][0]
         self.assertEqual(forging["seconds"], 60)
+        self.assertEqual((forging["batch_limit"], forging["satiety_cost"]), (1, 20))
         self.assertEqual(forging["icon"], "forge_set.webp")
         self.assertEqual(forging["ingredients"][0]["icon"], "particle.webp")
         self.assertEqual([o["icon"] for o in forging["ingredients"][1]["options"]], ["shared.webp", "particle.webp"])
@@ -314,5 +318,12 @@ class HomeExtractorTests(unittest.TestCase):
         main(["--server", "jp", "--version", "123", "--cache", str(self.root)])
         resources, output, _ = run.call_args.args
         self.assertEqual((resources.server, resources.version, output), ("jp", "123", self.root / "jp/123/home"))
+        self.assertEqual(resources.texture_version, "123")
+        main(["--server", "jp", "--version", "124", "--texture-version", "123"])
+        resources, _, _ = run.call_args.args
+        self.assertEqual((resources.version, resources.texture_version), ("124", "123"))
         main(["--server", "jp", "--output", str(self.home), "--csv", str(self.csv)])
         self.assertEqual(run.call_args.args[1:], (self.home, self.csv))
+        main(["--server", "tw", "--cache", str(self.root)])
+        resources, output, _ = run.call_args.args
+        self.assertEqual(output, self.root / "tw" / resources.version / "home")
