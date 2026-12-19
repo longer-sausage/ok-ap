@@ -83,6 +83,12 @@
     "ja_JP": "クールダウン（秒）",
     "ko_KR": "재사용 대기(초)"
   },
+  "出发前调至最低世界等级": {
+    "zh_TW": "出發前調至最低世界等級",
+    "en_US": "Use the lowest world level before departure",
+    "ja_JP": "出発前に世界レベルを最低にする",
+    "ko_KR": "출발 전 최저 월드 레벨로 변경"
+  },
   "参数覆盖（JSON）": {
     "zh_TW": "參數覆蓋（JSON）",
     "en_US": "Overrides (JSON)",
@@ -346,6 +352,12 @@
     "en_US": "Recent events",
     "ja_JP": "最近の履歴",
     "ko_KR": "최근 기록"
+  },
+  "未能确认最低世界等级，已取消本次出发。": {
+    "zh_TW": "未能確認最低世界等級，已取消本次出發。",
+    "en_US": "Could not verify the lowest world level. Departure cancelled.",
+    "ja_JP": "最低世界レベルを確認できないため、出発を中止しました。",
+    "ko_KR": "최저 월드 레벨을 확인할 수 없어 출발을 취소했습니다."
   },
   "正在复核": {
     "zh_TW": "正在複覈",
