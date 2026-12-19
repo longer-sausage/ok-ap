@@ -1,3 +1,4 @@
+import sys
 import threading
 import unittest
 from contextlib import chdir
@@ -26,17 +27,18 @@ class TestManualScreenshot(unittest.TestCase):
         self.method = Mock(hwnd_window=self.window)
         self.method.get_frame.return_value = self.pixels
         self.device = SimpleNamespace(capture_method=self.method, hwnd_window=self.window)
-        self.enterContext(patch.object(game_window.win32gui, "GetForegroundWindow", side_effect=lambda: self.front))
-        self.enterContext(patch.object(game_window.win32gui, "IsWindow", side_effect=lambda hwnd: hwnd in (73, 74)))
-        self.enterContext(patch.object(game_window.win32gui, "IsIconic", side_effect=lambda _: self.minimized))
-        self.show = self.enterContext(patch.object(game_window.win32gui, "ShowWindow"))
-        self.activate = self.enterContext(patch.object(game_window.win32gui, "SetForegroundWindow"))
+        self.enterContext(patch.object(game_window, "get_foreground_window", side_effect=lambda: self.front))
+        self.enterContext(patch.object(game_window, "is_window", side_effect=lambda hwnd: hwnd in (73, 74)))
+        self.enterContext(patch.object(game_window, "is_window_iconic", side_effect=lambda _: self.minimized))
+        self.show = self.enterContext(patch("src.platform.window.show_window_no_activate"))
+        self.activate = self.enterContext(patch("src.platform.window.activate_window"))
 
     def tearDown(self):
         self.window.bring_to_front.assert_not_called()
         self.show.assert_not_called()
         self.activate.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_only_window_capture_backends_are_configured(self):
         self.assertEqual(config["windows"]["capture_method"], ["WGC", "BitBlt_RenderFull"])
 
@@ -86,6 +88,7 @@ class TestManualScreenshot(unittest.TestCase):
                 self.window.hwnd = 73
                 self.minimized = False
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_lookup_prefers_the_selected_game_window_and_filters_other_processes(self):
         def enumerate_windows(callback, data):
             for handle in (12, 73, 99):

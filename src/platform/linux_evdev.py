@@ -374,11 +374,17 @@ class LinuxKeyMonitor:
         with self._lock:
             return self._hotkeys.pop(int(hotkey_id), None) is not None
 
-    def poll_hotkey(self) -> int | None:
+    def poll_hotkey(self, allowed_ids: set[int] | frozenset[int] | None = None) -> int | None:
         with self._lock:
             if not self._hotkey_queue:
                 return None
-            return self._hotkey_queue.popleft()
+            if allowed_ids is None:
+                return self._hotkey_queue.popleft()
+            for hid in self._hotkey_queue:
+                if hid in allowed_ids:
+                    self._hotkey_queue.remove(hid)
+                    return hid
+            return None
 
     def _scan_devices(self) -> None:
         try:

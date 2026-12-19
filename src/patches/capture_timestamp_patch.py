@@ -10,6 +10,8 @@ from functools import wraps
 from threading import local
 from typing import Protocol, cast
 
+from src.platform import IS_WINDOWS
+
 _INSTALLED = False
 
 
@@ -26,6 +28,9 @@ class _PatchableWgcMethod(Protocol):
 def install_capture_timestamp_patch():
     global _INSTALLED
     if _INSTALLED:
+        return
+    if not IS_WINDOWS:
+        _INSTALLED = True
         return
     from ok.capture.windows.python_wgc import PythonWGCSession
     from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod

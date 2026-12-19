@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import sys
 import threading
 import unittest
 from contextlib import ExitStack
@@ -112,7 +113,10 @@ class TestStartLoginPagePatch(unittest.TestCase):
         self.stack.enter_context(patch.object(start_controller, "Handler"))
         self.stack.enter_context(patch.object(start_controller, "is_admin", return_value=True))
         self.stack.enter_context(patch.object(start_controller, "communicate", communicate))
-        self.stack.enter_context(patch.object(os, "startfile"))
+        if sys.platform == "win32":
+            self.stack.enter_context(patch.object(os, "startfile"))
+        else:
+            self.stack.enter_context(patch("ok.util.process.subprocess.Popen"))
 
         exit_event = threading.Event()
         # 启动闸门本身可以无限等待。回归时若一直未识别到登录页，让测试及时失败。
@@ -125,6 +129,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
             self.stack.enter_context(patch.object(controller, "check_device_error", return_value=None))
         return controller, device_manager, communicate, exit_event
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_startup_reads_both_backends_without_activating_or_restoring_game(self):
         login = _load_login_source_frame()
         for backend in (BitBltCaptureMethod, WindowsGraphicsCaptureMethod):
@@ -146,6 +151,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
                 self.assertIs(features.find_feature.call_args.args[0], login)
                 method.hwnd_window.bring_to_front.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_invalid_window_is_not_recentered_for_the_first_frame(self):
         method = Mock(spec=BitBltCaptureMethod)
         method.hwnd_window = Mock(hwnd=73, pos_valid=False)
@@ -266,6 +272,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
         executor.enqueue_onetime_task.assert_called_once_with(task)
         executor.start.assert_called_once_with()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_already_connected_game_does_not_wait_for_page_login(self):
         splash_frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         capture_method = Mock(spec=BitBltCaptureMethod)

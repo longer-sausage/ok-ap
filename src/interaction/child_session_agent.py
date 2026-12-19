@@ -100,6 +100,8 @@ _ES_DISPLAY_REQUIRED = 0x00000002
 
 def _set_session_awake(awake: bool) -> None:
     """Prevent Windows from idling/locking the child session desktop while the agent runs."""
+    if sys.platform != "win32":
+        return
     flags = _ES_CONTINUOUS | _ES_SYSTEM_REQUIRED | _ES_DISPLAY_REQUIRED if awake else _ES_CONTINUOUS
     with suppress(Exception):
         ctypes.windll.kernel32.SetThreadExecutionState(flags)
@@ -667,6 +669,8 @@ def install_agent_enhancements() -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if sys.platform != "win32":
+        return 1
     args = list(sys.argv[1:] if argv is None else argv)
     _bootstrap(_parse_project_arg(args))
 

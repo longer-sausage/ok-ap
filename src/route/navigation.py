@@ -10,8 +10,6 @@ from threading import Event, Lock, Thread, Timer
 from typing import TYPE_CHECKING
 
 import numpy as np
-import win32api
-import win32gui
 from ok import TaskDisabledException
 from ok.task.exceptions import CaptureBusyException
 
@@ -23,6 +21,7 @@ from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, mi
 from src.image.team_portraits import read_team_hud
 from src.interaction.child_session import child_session_window_id, is_child_session_window
 from src.interaction.key_mapping import key_mapping
+from src.platform.window import get_async_key_state, get_foreground_window
 from src.route.store import POINT_RADIUS, Route, RoutePose
 
 if TYPE_CHECKING:
@@ -469,7 +468,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
         last_fix = self.active_time()
         last_position = None
         had_focus = self.hwnd.is_foreground()
-        jump_down = had_focus and bool(win32api.GetAsyncKeyState(key_mapping.recording_vk("space")) & 0x8000)
+        jump_down = had_focus and bool(get_async_key_state(key_mapping.recording_vk("space")) & 0x8000)
         landing = saving_since = None
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             control.check()
@@ -493,11 +492,11 @@ class RouteNavigationMixin(_RouteNavigationBase):
             descending = steering = False
             focused = self.hwnd.is_foreground()
             if focused:
-                key = win32api.GetAsyncKeyState(key_mapping.recording_vk("space"))
+                key = get_async_key_state(key_mapping.recording_vk("space"))
                 if not had_focus:
                     key &= 0x8000  # Ignore the previous-press bit left by another window.
-                descending = bool(win32api.GetAsyncKeyState(key_mapping.recording_vk("ctrl")) & 0x8000)
-                steering = any(win32api.GetAsyncKeyState(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
+                descending = bool(get_async_key_state(key_mapping.recording_vk("ctrl")) & 0x8000)
+                steering = any(get_async_key_state(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
             had_focus = focused
             position = locator.locate(frame, radius=42 if first else 24)
             if first and (position is None or not route.can_start(index, position)):
@@ -607,7 +606,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
             return bool(self.hwnd.exists and self.hwnd.is_foreground())
         hwnd = getattr(self.hwnd, "hwnd", None)
         return bool(hwnd) and (
-            hwnd == win32gui.GetForegroundWindow()
+            hwnd == get_foreground_window()
             or hwnd == getattr(getattr(self.executor, "interaction", None), "background_route_hwnd", None)
         )
 

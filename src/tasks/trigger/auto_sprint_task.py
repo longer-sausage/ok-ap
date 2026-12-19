@@ -8,17 +8,27 @@ from functools import partial
 from time import monotonic
 from typing import ClassVar
 
-import win32con
-import win32gui
 from ok import Handler, Logger, TriggerTask
-from pynput import keyboard
-from pynput.keyboard import Controller, Key
 
 from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.interaction.game_interaction import keyboard_key
 from src.interaction.key_mapping import key_mapping
+from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform.window import get_foreground_window
 from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint, set_sprint_suppression
+
+if IS_WINDOWS:
+    import win32con
+    import win32gui
+    from pynput import keyboard
+    from pynput.keyboard import Controller, Key
+else:
+    win32con = None  # type: ignore[assignment]
+    win32gui = None  # type: ignore[assignment]
+    keyboard = None  # type: ignore[assignment]
+    Controller = None  # type: ignore[assignment]
+    Key = None  # type: ignore[assignment]
 
 logger = Logger.get_logger(__name__)
 
@@ -37,10 +47,55 @@ INTERVALS = {
 }
 KEY_DOWN_SECONDS = 0.02
 
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
-KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP)
-SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT)
-INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if IS_WINDOWS else (0x0100, 0x0104)
+KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP) if IS_WINDOWS else (0x0101, 0x0105)
+SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT) if IS_WINDOWS else (0x10, 0xA0, 0xA1)
+INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if IS_WINDOWS else (0x10 | 0x02)
+
+
+class _LinuxKeySubscription:
+    """将 LinuxKeyMonitor.subscribe 适配为与 pynput Listener 一致的启停接口（见 docs/INTERFACE_LINUX.md §5）。"""
+
+    def __init__(self, callback):
+        self._callback = callback
+        self._unsubscribe = None
+        self._alive = False
+
+    def start(self) -> None:
+        if self._alive:
+            return
+        from src.platform.linux_evdev import get_key_monitor
+
+        monitor = get_key_monitor()
+        monitor.start()
+        self._unsubscribe = monitor.subscribe(self._callback)
+        self._alive = True
+
+    def wait(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self._alive = False
+        unsubscribe, self._unsubscribe = self._unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
+
+    def is_alive(self) -> bool:
+        return self._alive
+
+
+class _LinuxSprintKeyboard:
+    """将自动冲刺按键输出路由至 LinuxInputBackend（见 docs/INTERFACE_LINUX.md §1.4）。"""
+
+    def press(self, key: str) -> None:
+        from src.platform.linux_uinput import get_linux_input
+
+        get_linux_input().key_down(key)
+
+    def release(self, key: str) -> None:
+        from src.platform.linux_uinput import get_linux_input
+
+        get_linux_input().key_up(key)
 
 
 @dataclass
@@ -82,9 +137,38 @@ class _SprintInput:
         self._held_shifts: set[Key] = set()
         self._hold: _ShiftHold | None = None
         self._closed = False
-        self._keyboard = Controller()
-        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        if IS_LINUX:
+            self._keyboard = _LinuxSprintKeyboard()
+            self.listener = _LinuxKeySubscription(self._on_linux_key)
+        else:
+            self._keyboard = Controller()
+            self.listener = keyboard.Listener(win32_event_filter=self._filter)
         self._handler = Handler(task.executor.exit_event, name="auto-sprint", daemon=True)
+
+    def _on_linux_key(self, event) -> None:
+        if event.vk not in SHIFT_VKS:
+            return
+        key = "rshift" if event.vk == 0xA1 else "shift"
+        with self._lock:
+            if self._closed:
+                return
+            allowed = self.task.can_sprint()
+            hold = self._hold
+            if hold and not allowed:
+                hold.released.set()
+            if event.down:
+                if not self._held_shifts and allowed:
+                    self._hold = _ShiftHold()
+                    self._handler.post(partial(self._step, self._hold), delay=HOLD_SECONDS)
+                elif hold is not None and hold.owned_shifts is not None and key not in self._held_shifts:
+                    hold.owned_shifts.add(key)
+                self._held_shifts.add(key)
+            else:
+                self._held_shifts.discard(key)
+                if not self._held_shifts and hold:
+                    hold.released.set()
+                    self._hold = None
+                    set_sprint_suppression(False)
 
     def start(self) -> None:
         self.listener.start()
@@ -259,7 +343,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
             and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and executor.interaction is not None
             and hwnd
-            and win32gui.GetForegroundWindow() == hwnd
+            and get_foreground_window() == hwnd
         )
 
     def _sync_input(self):

@@ -1,15 +1,20 @@
 import logging
 import os
 
-from ok.util.GlobalConfig import (
+from src.patches.linux_patch import install_linux_patch
+
+# 见 docs/INTERFACE_LINUX.md §1.1
+install_linux_patch()
+
+from ok.util.GlobalConfig import (  # noqa: E402
     CREATE_DESKTOP_SHORTCUT,
     CREATE_START_MENU_SHORTCUT,
     create_basic_options,
     is_portable_install,
 )
 
-from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options
-from src.config import config
+from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options  # noqa: E402
+from src.config import config  # noqa: E402
 
 
 def main(*, debug=False, cloud_profile=None, cloud_browser=None):

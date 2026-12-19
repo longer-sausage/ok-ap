@@ -13,11 +13,11 @@ from threading import RLock
 from urllib.parse import urljoin, urlsplit
 
 import requests
-import win32crypt
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from src.core.user_data import WORKSHOP_DIR
+from src.platform.crypto import protect_secret, unprotect_secret
 from src.workshop.package import MAX_ARCHIVE
 
 DEFAULT_ORIGIN = "https://ok-ap-workshop.longersausage.com"
@@ -104,14 +104,19 @@ def verify_release(release: dict, key: bytes, work_id: int, version_id: int) -> 
 
 
 class WorkshopClient:
-    def __init__(self, origin: str | None = None, directory: Path = WORKSHOP_DIR):
+    def __init__(
+        self,
+        origin: str | None = None,
+        directory: Path = WORKSHOP_DIR,
+        session: Path | str | None = None,
+    ):
         self.origin = _origin(origin or os.getenv("OK_AP_WORKSHOP_URL") or DEFAULT_ORIGIN, local=True)
         self.local = urlsplit(self.origin).hostname in {"127.0.0.1", "localhost", "::1"}
         mirror = os.getenv("OK_AP_WORKSHOP_MIRROR")
         self.mirror = _origin(mirror, local=self.local) if mirror else None
         identity = hashlib.sha256(self.origin.encode()).hexdigest()
         self.account = directory / "accounts" / identity
-        self.session = self.account / "login.dpapi"
+        self.session = Path(session) if session is not None else self.account / "login.dpapi"
         self.pin = self.account / "ed25519.pub"
         self.art = directory / "cache" / "covers" / identity
         self._art_lock = RLock()
@@ -152,12 +157,12 @@ class WorkshopClient:
             encrypted = self.session.read_bytes()
         except FileNotFoundError:
             return None
-        return win32crypt.CryptUnprotectData(encrypted, self.origin.encode(), None, None, 1)[1].decode()
+        return unprotect_secret(encrypted, self.origin.encode()).decode()
 
     def save_login(self, token: str):
         if not token or not token.isascii() or any(char.isspace() for char in token):
             raise WorkshopError("Invalid workshop login response")
-        encrypted = win32crypt.CryptProtectData(token.encode(), "OK-AP", self.origin.encode(), None, None, 1)
+        encrypted = protect_secret(token.encode(), self.origin.encode(), description="OK-AP")
         _write(self.session, encrypted)
         self.invalidate()
 

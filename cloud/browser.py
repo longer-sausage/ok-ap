@@ -3,6 +3,8 @@
 import asyncio
 import json
 import logging
+import os
+import shutil
 import threading
 import time
 from concurrent.futures import CancelledError
@@ -12,8 +14,6 @@ from secrets import token_hex
 
 import cv2
 import psutil
-import win32gui
-import win32process
 from ok import og
 from ok.device.capture_methods.browser import FAKE_POINTER_LOCK_JS, FRAME_SOURCE_TIMEOUT, BrowserCaptureMethod
 from ok.device.capture_methods.browser_webrtc import TAP_JS, WebRtcFrameReceiver
@@ -21,6 +21,44 @@ from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import async_playwright
 
 from cloud.browser_input import BrowserInput
+from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import config as platform_config
+from src.platform.window import find_windows_by_pid, get_foreground_window, is_window_iconic
+
+
+def find_linux_browser(explicit: str | Path | None = None) -> Path | None:
+    """查找 Linux 下可用的 Chromium 内核浏览器（见 docs/INTERFACE_LINUX.md §2）。"""
+    if explicit is not None:
+        raw = str(explicit).strip()
+        if not raw:
+            return None
+        candidate_path = Path(raw).expanduser()
+        if candidate_path.is_file() and os.access(candidate_path, os.X_OK):
+            return candidate_path
+        if os.sep not in raw:
+            found = shutil.which(raw)
+            if found:
+                return Path(found)
+        return None
+
+    candidates: list[str] = []
+    env_browser = os.environ.get("OK_AP_CLOUD_BROWSER", "").strip()
+    if env_browser:
+        candidates.append(env_browser)
+    for item in platform_config.LINUX_BROWSER_CANDIDATES:
+        if item and item not in candidates:
+            candidates.append(item)
+
+    for candidate in candidates:
+        candidate_path = Path(candidate).expanduser()
+        if candidate_path.is_file() and os.access(candidate_path, os.X_OK):
+            return candidate_path
+        found = shutil.which(candidate)
+        if found:
+            resolved = Path(found)
+            if resolved.is_file() and os.access(resolved, os.X_OK):
+                return resolved
+    return None
 
 HERE = Path(__file__).resolve().parent
 PROFILE = HERE.parent / "cache/playwright"
@@ -222,12 +260,17 @@ class BrowserSession(BrowserCaptureMethod):
             "--window-size=1920,1080",
         ]
         # An explicit Edge path still needs to keep the same process and Playwright pipe.
-        if self.browser_executable is None or self.browser_executable.name.lower() == "msedge.exe":
+        executable = self.browser_executable
+        if IS_LINUX and executable is None:
+            executable = find_linux_browser()
+            if executable is None:
+                raise FileNotFoundError("未找到可用的 Linux Chromium 内核浏览器，请通过 OK_AP_CLOUD_BROWSER 指定。")
+        if IS_WINDOWS and (executable is None or executable.name.lower() == "msedge.exe"):
             args.append("--edge-skip-compat-layer-relaunch")
         self.browser = await self.playwright.chromium.launch_persistent_context(
             str(self.profile),
-            channel=None if self.browser_executable else "msedge",
-            executable_path=str(self.browser_executable) if self.browser_executable else None,
+            channel=None if (executable or IS_LINUX) else "msedge",
+            executable_path=str(executable) if executable else None,
             headless=False,
             ignore_default_args=True,
             viewport={"width": SIZE[0], "height": SIZE[1]},
@@ -337,6 +380,25 @@ class BrowserSession(BrowserCaptureMethod):
 
     @staticmethod
     async def _window_for(pid):
+        if IS_LINUX:
+            last_candidate = 0
+            for attempt in range(50):
+                windows = find_windows_by_pid(pid)
+                if len(windows) == 1:
+                    wid = windows[0]
+                    last_candidate = wid
+                    if is_window_iconic(wid) and get_foreground_window() != wid:
+                        return wid
+                    if attempt >= 10:
+                        return wid
+                await asyncio.sleep(0.05)
+            if last_candidate:
+                return last_candidate
+            raise RuntimeError("无法确定云游戏专用浏览器窗口")
+
+        import win32gui
+        import win32process
+
         def collect(hwnd, found):
             if (
                 win32gui.GetClassName(hwnd) == "Chrome_WidgetWin_1"

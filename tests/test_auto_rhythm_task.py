@@ -601,7 +601,7 @@ class TestRhythmTiming(unittest.TestCase):
 
 class TestRhythmTaskLifecycle(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("win32gui.GetForegroundWindow", return_value=123))
+        self.enterContext(patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=123))
 
     def test_partial_chord_retries_only_while_the_note_is_still_requested(self):
         task = task_harness()
@@ -715,7 +715,7 @@ class TestRhythmTaskLifecycle(unittest.TestCase):
                 if reason == "stop":
                     task.executor.exit_event.set()
                 with patch(
-                    "win32gui.GetForegroundWindow",
+                    "src.core.base_mixin.runtime_mixin.get_foreground_window",
                     return_value=0 if reason == "focus" else 123,
                 ):
                     task._watch_input(threading.Event(), 123)

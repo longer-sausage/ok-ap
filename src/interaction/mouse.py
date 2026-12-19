@@ -1,21 +1,31 @@
 # ===== device layer =====
 import contextlib
 import ctypes
-import ctypes.wintypes
 import math
 import sys
 import time
 from collections.abc import Callable
 from functools import wraps
 
-import win32api
-import win32con
-import win32gui
+from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import config as platform_config
+from src.platform import window as platform_window
+
+if IS_WINDOWS:
+    import ctypes.wintypes
+
+    import win32api
+    import win32con
+    import win32gui
+else:
+    win32api = None  # type: ignore[assignment]
+    win32con = None  # type: ignore[assignment]
+    win32gui = None  # type: ignore[assignment]
 
 
-def _load_user32() -> ctypes.CDLL:
+def _load_user32():
     if sys.platform != "win32":
-        raise OSError("Windows mouse input requires user32")
+        return None
     return ctypes.windll.user32
 
 
@@ -27,6 +37,18 @@ MOUSEEVENTF_MOVE = 0x0001
 # 子会话与云游戏无操作时的安全停靠点（客户区右下角内缩 8px，避开界面控件与云游戏浮窗）
 IDLE_CURSOR_MARGIN = 8
 IDLE_CURSOR_RESTORE_DELAY = 0.1
+
+
+def _linux_x11():
+    from src.platform.linux_x11 import get_default_x11_backend
+
+    return get_default_x11_backend()
+
+
+def _linux_input(x11=None):
+    from src.platform.linux_uinput import get_linux_input
+
+    return get_linux_input() if x11 is None else get_linux_input(x11=x11)
 
 
 def idle_cursor_pos(width: int, height: int) -> tuple[int, int] | None:
@@ -58,9 +80,28 @@ class InputFocusError(RuntimeError):
 
 
 def ensure_foreground(hwnd, *, activate=True) -> bool:
-    """仅在输入前切换窗口。Windows 可能在 SetForegroundWindow 返回之后才完成切换。"""
+    """仅在输入前切换窗口。见 docs/INTERFACE_LINUX.md §2。"""
     if not hwnd:
         return False
+    if IS_LINUX:
+        if platform_window.get_foreground_window() == hwnd:
+            return True
+        if not activate or not platform_window.is_window(hwnd):
+            return False
+        try:
+            platform_window.activate_window(hwnd)
+            deadline = time.monotonic() + platform_config.FOCUS_ACTIVATE_TIMEOUT_SECONDS
+            while True:
+                if platform_window.get_foreground_window() == hwnd:
+                    time.sleep(platform_config.FOCUS_SETTLE_DELAY_SECONDS)
+                    return platform_window.get_foreground_window() == hwnd
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(platform_config.FOCUS_POLL_INTERVAL_SECONDS)
+        except Exception as exc:
+            _safe_print(f"窗口激活失败 {hwnd}: {exc}")
+        return False
+
     if win32gui.GetForegroundWindow() == hwnd:
         return True
     if not activate or not win32gui.IsWindow(hwnd):
@@ -101,6 +142,17 @@ def require_foreground(hwnd, *, activate=False):
 def require_pointer_target(hwnd, point):
     """真实鼠标事件还要防止置顶窗口遮挡和等待期间光标被移走。"""
     require_foreground(hwnd)
+    if IS_LINUX:
+        x11 = _linux_x11()
+        if not x11.is_window(hwnd):
+            return
+        actual = x11.get_cursor_pos()
+        target = x11.window_from_point(actual[0], actual[1])
+        near = abs(actual[0] - point[0]) <= 1 and abs(actual[1] - point[1]) <= 1
+        if not near or not (target == hwnd or target in x11.get_child_windows(hwnd)):
+            raise InputFocusError("鼠标未指向目标游戏位置，已取消输入")
+        return
+
     # Unity 锁定视角时，光标可能落在偶数尺寸客户区中心左上方一像素。
     actual = win32api.GetCursorPos()
     target = win32gui.WindowFromPoint(actual)
@@ -125,9 +177,14 @@ def smooth_drag(
         end: 客户区终点 (x, y)
         duration: 本次拖动耗时
     """
-
-    sx, sy = win32gui.ClientToScreen(hwnd, start)
-    ex, ey = win32gui.ClientToScreen(hwnd, end)
+    if IS_LINUX:
+        x11 = _linux_x11()
+        inp = _linux_input()
+        sx, sy = x11.client_to_screen(hwnd, start)
+        ex, ey = x11.client_to_screen(hwnd, end)
+    else:
+        sx, sy = win32gui.ClientToScreen(hwnd, start)
+        ex, ey = win32gui.ClientToScreen(hwnd, end)
 
     distance = math.hypot(ex - sx, ey - sy)
 
@@ -143,7 +200,10 @@ def smooth_drag(
         y = round(sy + (ey - sy) * t)
 
         require_foreground(hwnd)
-        user32.SetCursorPos(x, y)
+        if IS_LINUX:
+            inp.mouse_move_abs(x, y)
+        else:
+            user32.SetCursorPos(x, y)
 
         if sleep_time > 0:
             time.sleep(sleep_time)
@@ -195,11 +255,20 @@ def click_down(hwnd, x, y, key="left"):
     """
     在指定窗口内模拟鼠标按下事件。
     """
+    require_foreground(hwnd, activate=True)
+    if IS_LINUX:
+        x11 = _linux_x11()
+        inp = _linux_input()
+        screen_x, screen_y = x11.client_to_screen(hwnd, (int(x), int(y)))
+        inp.mouse_move_abs(screen_x, screen_y)
+        require_pointer_target(hwnd, (screen_x, screen_y))
+        if key in ("left", "right", "middle"):
+            inp.mouse_down(key)
+        return
 
     MOUSEEVENTF_LEFTDOWN = 0x0002
     MOUSEEVENTF_RIGHTDOWN = 0x0008
 
-    require_foreground(hwnd, activate=True)
     # 坐标转换
     screen_x, screen_y = win32gui.ClientToScreen(hwnd, (x, y))
 
@@ -218,6 +287,10 @@ def click_up(hwnd, key="left"):
     """
     在指定窗口内模拟鼠标抬起事件。
     """
+    if IS_LINUX:
+        if key in ("left", "right", "middle"):
+            _linux_input().mouse_up(key)
+        return
 
     MOUSEEVENTF_LEFTUP = 0x0004
     MOUSEEVENTF_RIGHTUP = 0x0010
@@ -268,6 +341,8 @@ def active_and_send_mouse_delta(
         base_dy = dy // abs_steps
         remain_dy = dy % abs_steps
 
+        inp = _linux_input() if IS_LINUX else None
+
         for _i in range(abs_steps):
             move_dx = base_dx
             move_dy = base_dy
@@ -286,15 +361,21 @@ def active_and_send_mouse_delta(
                 move_dy -= 1
                 remain_dy += 1
 
-            if win32gui.GetForegroundWindow() != hwnd:
-                return False
-            user32.mouse_event(
-                MOUSEEVENTF_MOVE,
-                move_dx,
-                move_dy,
-                0,
-                0,
-            )
+            if IS_LINUX:
+                assert inp is not None
+                if platform_window.get_foreground_window() != hwnd:
+                    return False
+                inp.mouse_move_rel(move_dx, move_dy)
+            else:
+                if win32gui.GetForegroundWindow() != hwnd:
+                    return False
+                user32.mouse_event(
+                    MOUSEEVENTF_MOVE,
+                    move_dx,
+                    move_dy,
+                    0,
+                    0,
+                )
 
             if delay > 0:
                 time.sleep(delay)
@@ -371,6 +452,24 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
     """
 
     require_foreground(hwnd, activate=True)
+    if IS_LINUX:
+        x11 = _linux_x11()
+        inp = _linux_input()
+        original = x11.get_cursor_pos()
+        try:
+            screen_x, screen_y = x11.client_to_screen(hwnd, (int(x), int(y)))
+            inp.mouse_move_abs(screen_x, screen_y)
+            time.sleep(sleep_time)
+
+            require_pointer_target(hwnd, (screen_x, screen_y))
+            func(*args, **kwargs)
+
+            time.sleep(sleep_time)
+        finally:
+            if platform_window.get_foreground_window() == hwnd:
+                inp.mouse_move_abs(original[0], original[1])
+        return
+
     # 获取当前鼠标位置
     pt = ctypes.wintypes.POINT()
     user32.GetCursorPos(ctypes.byref(pt))
@@ -396,6 +495,22 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
 
 @_window_input
 def run_in_window(hwnd, func, *args, **kwargs):
+    if IS_LINUX:
+        prev = platform_window.get_foreground_window()
+        need_restore = prev != hwnd
+        try:
+            require_foreground(hwnd, activate=True)
+            return func(*args, **kwargs)
+        finally:
+            if (
+                need_restore
+                and prev
+                and platform_window.get_foreground_window() == hwnd
+                and platform_window.is_window(prev)
+            ):
+                with contextlib.suppress(Exception):
+                    platform_window.activate_window(prev)
+
     prev = win32gui.GetForegroundWindow()
     need_restore = prev != hwnd
 

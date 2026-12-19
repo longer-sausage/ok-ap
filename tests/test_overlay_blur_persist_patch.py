@@ -1,5 +1,6 @@
 """Exercise ok-script's real GDI state and blur worker, without a desktop or game."""
 
+import sys
 import threading
 import unittest
 from tempfile import TemporaryDirectory
@@ -19,6 +20,7 @@ def area(width, height):
     return [Box(1, height - 2, width // 2, 2)]
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestUidOverlayPersistence(unittest.TestCase):
     def setUp(self):
         # Restore global framework methods after each test (other suites also use them).

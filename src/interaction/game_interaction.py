@@ -1,24 +1,61 @@
 """本机游戏输入。发送前核对前台窗口，失焦后仍允许释放已按下的键和鼠标按钮。"""
 
+import contextlib
 import ctypes
 import logging
 import time
 from functools import wraps
 from threading import RLock
 
-import pywintypes
-import win32api
-import win32con
-import win32gui
 from ok.device.interaction import BaseInteraction, PostMessageInteraction
-from pynput.keyboard import Controller, Key, KeyCode
 
 from src.interaction.key_mapping import KEYS, key_mapping, normalize_key
 from src.interaction.mouse import require_foreground, require_pointer_target
+from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import window as platform_window
+
+if IS_WINDOWS:
+    import pywintypes
+    import win32api
+    import win32con
+    import win32gui
+    from pynput.keyboard import Controller, Key, KeyCode
+else:
+    pywintypes = None  # type: ignore[assignment]
+    win32api = None  # type: ignore[assignment]
+    win32con = None  # type: ignore[assignment]
+    win32gui = None  # type: ignore[assignment]
+    Controller = None  # type: ignore[assignment]
+    Key = None  # type: ignore[assignment]
+    KeyCode = None  # type: ignore[assignment]
 
 # 真实鼠标事件标志（pywin32 未提供常量）
 MOUSEEVENTF_MIDDLEDOWN = 0x0020
 MOUSEEVENTF_MIDDLEUP = 0x0040
+
+_LINUX_SHIFT_CHAR_MAP: dict[str, str] = {
+    "!": "1",
+    "@": "2",
+    "#": "3",
+    "$": "4",
+    "%": "5",
+    "^": "6",
+    "&": "7",
+    "*": "8",
+    "(": "9",
+    ")": "0",
+    "_": "-",
+    "+": "=",
+    "{": "[",
+    "}": "]",
+    "|": "\\",
+    ":": ";",
+    '"': "'",
+    "<": ",",
+    ">": ".",
+    "?": "/",
+    "~": "`",
+}
 
 
 def _serialized_input(method):
@@ -30,24 +67,41 @@ def _serialized_input(method):
     return locked
 
 
-_SPECIAL_KEYS = {
-    "shift": Key.shift_l,
-    "rshift": Key.shift_r,
-    "ctrl": Key.ctrl_l,
-    "rctrl": Key.ctrl_r,
-    "alt": Key.alt_l,
-    "ralt": Key.alt_r,
-    "pageup": Key.page_up,
-    "pagedown": Key.page_down,
-    "capslock": Key.caps_lock,
-    "numlock": Key.num_lock,
-    "scrolllock": Key.scroll_lock,
-    "printscreen": Key.print_screen,
-}
+def _linux_x11():
+    from src.platform.linux_x11 import get_default_x11_backend
+
+    return get_default_x11_backend()
+
+
+def _linux_input(x11=None):
+    from src.platform.linux_uinput import get_linux_input
+
+    return get_linux_input() if x11 is None else get_linux_input(x11=x11)
+
+
+if IS_WINDOWS:
+    _SPECIAL_KEYS = {
+        "shift": Key.shift_l,
+        "rshift": Key.shift_r,
+        "ctrl": Key.ctrl_l,
+        "rctrl": Key.ctrl_r,
+        "alt": Key.alt_l,
+        "ralt": Key.alt_r,
+        "pageup": Key.page_up,
+        "pagedown": Key.page_down,
+        "capslock": Key.caps_lock,
+        "numlock": Key.num_lock,
+        "scrolllock": Key.scroll_lock,
+        "printscreen": Key.print_screen,
+    }
+else:
+    _SPECIAL_KEYS = {}
 
 
 def keyboard_key(name: str, *, use_vk: bool = True):
     """录入的键和冲刺切人按虚拟键发送。未映射的普通字符沿用 pynput 的布局转换。"""
+    if IS_LINUX:
+        return normalize_key(name)
     if len(name) == 1 and not use_vk:
         return name
     special = _SPECIAL_KEYS.get(name, getattr(Key, name, None))
@@ -60,21 +114,55 @@ def keyboard_key(name: str, *, use_vk: bool = True):
     return name
 
 
-class GameInteraction(PostMessageInteraction):
+_GAME_INTERACTION_BASE = BaseInteraction if IS_LINUX else PostMessageInteraction
+
+
+class GameInteraction(_GAME_INTERACTION_BASE):
+    """本机键鼠交互层；Linux 实现契约见 docs/INTERFACE_LINUX.md §1.4 与任务书 §2.1。"""
+
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+        if IS_LINUX:
+            capture = args[0] if len(args) >= 1 else kwargs.get("capture")
+            hwnd_window = args[1] if len(args) >= 2 else kwargs.get("hwnd_window")
+            BaseInteraction.__init__(self, capture)
+            self.hwnd_window = hwnd_window
+            self.mouse_pos = (0, 0)
+            monitors = getattr(hwnd_window, "visible_monitors", None)
+            if isinstance(monitors, list):
+                monitors.append(self)
+            self._linux_input = None
+            self.keyboard = None
+        else:
+            super().__init__(*args, **kwargs)
+            self.keyboard = Controller()
         self.input_lock = RLock()
         self._pressed_keys: dict[str, tuple[str, int]] = {}  # 逻辑键 -> (按下时的实际键, 持有次数)
         self._pending_key_releases: set[str] = set()
         self._held_outputs = {}  # 同一实际键可能被多个逻辑键共用，松开时复用首次发送的对象。
-        self.keyboard = Controller()
         self._held_buttons = {}
         self._restore_position = None
+
+    def _get_linux_input(self, x11=None):
+        if self._linux_input is not None:
+            return self._linux_input
+        return _linux_input(x11=x11)
+
+    if IS_LINUX:
+
+        @property
+        def hwnd(self):
+            top = getattr(self.hwnd_window, "top_hwnd", 0)
+            return top if top else getattr(self.hwnd_window, "hwnd", 0)
+
+        def on_visible(self, visible):
+            pass
 
     def try_activate(self, force=False):
         require_foreground(self.hwnd_window.hwnd, activate=not self._held_buttons)
 
     def post(self, message, wParam, lParam, hwnd=None):
+        if IS_LINUX:
+            return
         # 同时覆盖框架继承的滚轮、移动和逐字符输入。抬起必须发回按下时的窗口。
         if message not in (win32con.WM_LBUTTONUP, win32con.WM_RBUTTONUP):
             require_foreground(self.hwnd_window.hwnd)
@@ -83,21 +171,87 @@ class GameInteraction(PostMessageInteraction):
     @_serialized_input
     def move(self, x, y, down_btn=0):
         self.try_activate()
+        if IS_LINUX:
+            x11 = _linux_x11()
+            sx, sy = x11.client_to_screen(self.hwnd_window.hwnd, (int(x), int(y)))
+            self._get_linux_input().mouse_move_abs(sx, sy)
+            self.mouse_pos = (int(x), int(y))
+            return self.mouse_pos
         # Unity 拖拽会读取系统光标，单独投递 WM_MOUSEMOVE 无法移动地图。
         win32api.SetCursorPos(win32gui.ClientToScreen(self.hwnd_window.hwnd, (x, y)))
         return super().move(x, y, down_btn)
 
     @_serialized_input
     def swipe(self, x1, y1, x2, y2, duration=500, settle_time=0):
+        if IS_LINUX:
+            from ok.device.interaction_methods.drag import perform_drag
+
+            perform_drag(
+                x1,
+                y1,
+                x2,
+                y2,
+                duration / 1000,
+                settle_time=settle_time,
+                move=lambda x, y: self.move(x, y),
+                move_held=lambda x, y: self.move(x, y, down_btn=1),
+                down=lambda x, y: self.mouse_down(x, y),
+                up=lambda _x, _y: self.mouse_up(),
+            )
+            return None
         return super().swipe(x1, y1, x2, y2, duration, settle_time)
 
     @_serialized_input
     def scroll(self, x, y, scroll_amount):
+        if IS_LINUX:
+            hwnd = self.hwnd_window.hwnd
+            self.try_activate()
+            x11 = _linux_x11()
+            inp = self._get_linux_input()
+            if x >= 0 and y >= 0:
+                sx, sy = x11.client_to_screen(hwnd, (int(x), int(y)))
+                inp.mouse_move_abs(sx, sy)
+                self.mouse_pos = (int(x), int(y))
+            inp.mouse_wheel(int(scroll_amount))
+            return None
         return super().scroll(x, y, scroll_amount)
 
     @_serialized_input
     def input_text(self, text, activate=True):
-        require_foreground(self.hwnd_window.hwnd, activate=activate)
+        hwnd = self.hwnd_window.hwnd
+        require_foreground(hwnd, activate=activate)
+        if IS_LINUX:
+            from src.platform.linux_uinput import KEY_TO_EVDEV
+
+            inp = self._get_linux_input()
+            for ch in str(text):
+                require_foreground(hwnd, activate=False)
+                if ch == "\n":
+                    key_name, need_shift = "enter", False
+                elif ch == "\t":
+                    key_name, need_shift = "tab", False
+                elif ch == " ":
+                    key_name, need_shift = "space", False
+                elif ch in _LINUX_SHIFT_CHAR_MAP:
+                    key_name, need_shift = _LINUX_SHIFT_CHAR_MAP[ch], True
+                elif "A" <= ch <= "Z":
+                    key_name, need_shift = ch.lower(), True
+                elif ch.lower() in KEY_TO_EVDEV:
+                    key_name, need_shift = ch.lower(), False
+                else:
+                    logging.getLogger(__name__).warning("Linux input_text skipping unsupported char %r", ch)
+                    continue
+
+                if need_shift:
+                    inp.key_down("shift")
+                try:
+                    inp.key_down(key_name)
+                    inp.key_up(key_name)
+                finally:
+                    if need_shift:
+                        inp.key_up("shift")
+                time.sleep(0.01)
+            return None
         return super().input_text(text, activate=False)
 
     def right_click(self, x=-1, y=-1, move_back=False, name=None):
@@ -121,6 +275,30 @@ class GameInteraction(PostMessageInteraction):
         hwnd = self.hwnd_window.hwnd
         self.try_activate()
         position = x >= 0 and y >= 0
+
+        if IS_LINUX:
+            x11 = _linux_x11()
+            inp = self._get_linux_input()
+            if not position:
+                _, _, width, height = x11.get_client_rect(hwnd)
+                x, y = width // 2, height // 2
+            try:
+                point = None
+                if position or key == "middle":
+                    if position and self._restore_position is None:
+                        self._restore_position = x11.get_cursor_pos()
+                    point = x11.client_to_screen(hwnd, (int(x), int(y)))
+                    inp.mouse_move_abs(point[0], point[1])
+                    time.sleep(0.001)
+                if key == "middle" and point is not None:
+                    require_pointer_target(hwnd, point)
+                self.mouse_pos = (int(x), int(y))
+                inp.mouse_down(key)
+                self._held_buttons[key] = hwnd
+                return True
+            finally:
+                self._restore_cursor()
+
         if not position:
             _, _, width, height = win32gui.GetClientRect(hwnd)
             x, y = width // 2, height // 2
@@ -151,6 +329,11 @@ class GameInteraction(PostMessageInteraction):
         if not self._held_buttons and self._restore_position is not None:
             point, self._restore_position = self._restore_position, None
             time.sleep(0.1)
+            if IS_LINUX:
+                if platform_window.get_foreground_window() == self.hwnd_window.hwnd:
+                    with contextlib.suppress(Exception):
+                        self._get_linux_input().mouse_move_abs(point[0], point[1])
+                return
             if win32gui.GetForegroundWindow() == self.hwnd_window.hwnd:
                 try:
                     win32api.SetCursorPos(point)
@@ -161,6 +344,11 @@ class GameInteraction(PostMessageInteraction):
     def mouse_up(self, key="left", name=None):
         target = self._held_buttons.get(key)
         if target is None:
+            return
+        if IS_LINUX:
+            self._get_linux_input().mouse_up(key)
+            del self._held_buttons[key]
+            self._restore_cursor()
             return
         if key == "middle":
             ctypes.windll.user32.mouse_event(MOUSEEVENTF_MIDDLEUP, 0, 0, 0, 0)
@@ -182,7 +370,7 @@ class GameInteraction(PostMessageInteraction):
 
     @_serialized_input
     def send_key_down(self, key, activate=True):
-        """发送按键按下。所有按键统一走 pynput，需要窗口处于前台。"""
+        """发送按键按下。需要窗口处于前台。"""
         hwnd = self.hwnd_window.hwnd
         if activate:
             self.try_activate()
@@ -190,6 +378,17 @@ class GameInteraction(PostMessageInteraction):
         if source in self._pending_key_releases:
             self.send_key_up(source)
         target, count = self._pressed_keys.get(source) or (key_mapping.resolve(source), 0)
+        if IS_LINUX:
+            output = self._held_outputs.get(target) or target
+            if activate:
+                require_foreground(hwnd)
+            elif not hwnd or platform_window.get_foreground_window() != hwnd:
+                return False
+            self._get_linux_input().key_down(output)
+            self._held_outputs[target] = output
+            self._pressed_keys[source] = target, count + 1
+            return True
+
         output = self._held_outputs.get(target) or keyboard_key(target, use_vk=target != source)
         if activate:
             require_foreground(hwnd)
@@ -212,7 +411,10 @@ class GameInteraction(PostMessageInteraction):
             return
         if not any(k != source and held == target for k, (held, _) in self._pressed_keys.items()):
             try:
-                self.keyboard.release(self._held_outputs[target])
+                if IS_LINUX:
+                    self._get_linux_input().key_up(self._held_outputs[target])
+                else:
+                    self.keyboard.release(self._held_outputs[target])
             except Exception:
                 self._pending_key_releases.add(source)
                 raise

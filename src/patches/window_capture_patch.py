@@ -3,26 +3,37 @@
 import ctypes
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
-from ctypes import wintypes
 from typing import Protocol, cast
 
 import numpy as np
-import win32gui
 from ok import Logger
-from ok.device.capture_methods import bitblt, bitblt_utils, update
 from ok.task.exceptions import CaptureBusyException
 from ok.util import window
 
 from src.patches.capture_timestamp_patch import install_capture_timestamp_patch
+from src.platform import IS_WINDOWS
 
 logger = Logger.get_logger(__name__)
 
-_print_window = ctypes.WinDLL("user32", use_last_error=True).PrintWindow
-_print_window.argtypes = (wintypes.HWND, wintypes.HDC, wintypes.UINT)
-_print_window.restype = wintypes.BOOL
-_get_bits = ctypes.WinDLL("gdi32", use_last_error=True).GetBitmapBits
-_get_bits.argtypes = (wintypes.HBITMAP, wintypes.LONG, ctypes.c_void_p)
-_get_bits.restype = wintypes.LONG
+if IS_WINDOWS:
+    from ctypes import wintypes
+
+    import win32gui
+    from ok.device.capture_methods import bitblt, bitblt_utils, update
+
+    _print_window = ctypes.WinDLL("user32", use_last_error=True).PrintWindow
+    _print_window.argtypes = (wintypes.HWND, wintypes.HDC, wintypes.UINT)
+    _print_window.restype = wintypes.BOOL
+    _get_bits = ctypes.WinDLL("gdi32", use_last_error=True).GetBitmapBits
+    _get_bits.argtypes = (wintypes.HBITMAP, wintypes.LONG, ctypes.c_void_p)
+    _get_bits.restype = wintypes.LONG
+else:
+    win32gui = None  # type: ignore[assignment]
+    bitblt = None  # type: ignore[assignment]
+    bitblt_utils = None  # type: ignore[assignment]
+    update = None  # type: ignore[assignment]
+    _print_window = None
+    _get_bits = None
 
 
 class _BitmapHandle(Protocol):
@@ -73,6 +84,8 @@ def _capture_render_full(context, hwnd, width, height, x, y, render_full_content
 
 def reset_restored_wgc(hwnd):
     """最小化后旧帧池可能不再回调。仅重建输入操作刚恢复的窗口的 WGC 会话。"""
+    if not IS_WINDOWS:
+        return
     from ok import og
     from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 
@@ -91,6 +104,8 @@ def reset_restored_wgc(hwnd):
 
 
 def install_window_capture_patch():
+    if not IS_WINDOWS:
+        return
     install_capture_timestamp_patch()
     # OK 初始化时会先过滤截图选项，必须在构造 OK 之前安装。设备连接还会再检查一次。
     if window.WGC_MIN_BUILD <= window.WINDOWS_BUILD_NUMBER < window.WGC_NO_BORDER_MIN_BUILD:

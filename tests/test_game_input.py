@@ -1,15 +1,21 @@
 """本机输入的前台检查。所有系统输入均替换为 mock。"""
 
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-import pywintypes
-import win32con
-
 from src.interaction import game_interaction, mouse
 
+if sys.platform == "win32":
+    import pywintypes
+    import win32con
+else:
+    pywintypes = None  # type: ignore[assignment]
+    win32con = None  # type: ignore[assignment]
 
+
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class GameInputTest(unittest.TestCase):
     def setUp(self):
         self.fg = self.mock(mouse.win32gui, "GetForegroundWindow", return_value=42)

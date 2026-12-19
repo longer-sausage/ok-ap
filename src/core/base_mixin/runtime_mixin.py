@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import contextlib
-import ctypes
 import gc
 import time
 from enum import Enum
 
 import numpy as np
-import win32gui
 from ok import Box, FinishedException, TaskDisabledException
 
 from src.config import config as app_config
@@ -38,17 +35,22 @@ from src.interaction.mouse import (
 from src.interaction.mouse import (
     move_to_target_once as move_to_target_once_impl,
 )
+from src.platform.window import (
+    activate_window,
+    find_child_window_by_class,
+    get_foreground_window,
+)
+from src.platform.window import (
+    find_window_by_class as _platform_find_window_by_class,
+)
 from src.yolo.loader import YoloModelLoader
 
 feature_values = [f.value for f in fL]
 
-_user32 = ctypes.windll.user32
-
 
 def _find_window_by_class(class_name: str) -> int | None:
     """按类名查找窗口，返回 HWND 或 None。"""
-    hwnd = _user32.FindWindowW(class_name, None)
-    return hwnd if hwnd else None
+    return _platform_find_window_by_class(class_name)
 
 
 class RuntimeMixin(TaskMixinBase):
@@ -87,17 +89,7 @@ class RuntimeMixin(TaskMixinBase):
         game_hwnd = self.get_game_hwnd()
         if not game_hwnd:
             return 0
-        result = [0]
-
-        def enum_child(hwnd, _):
-            if win32gui.GetClassName(hwnd) == tool_class:
-                result[0] = hwnd
-                return False
-            return True
-
-        with contextlib.suppress(Exception):
-            win32gui.EnumChildWindows(game_hwnd, enum_child, None)
-        return result[0]
+        return find_child_window_by_class(game_hwnd, tool_class)
 
     # ── 坐标 / 窗口 ────────────────────────────────────
 
@@ -124,7 +116,7 @@ class RuntimeMixin(TaskMixinBase):
         window = self.hwnd
         if is_child_session_window(window):
             return child_session_window_id(window) == hwnd and bool(window.is_foreground())
-        return getattr(window, "hwnd", None) == hwnd and win32gui.GetForegroundWindow() == hwnd
+        return getattr(window, "hwnd", None) == hwnd and get_foreground_window() == hwnd
 
     def normalize_pos(self, pos):
         """
@@ -172,7 +164,7 @@ class RuntimeMixin(TaskMixinBase):
         game_hwnd = self.get_game_hwnd()
         target_hwnd = _find_window_by_class(class_name)
         if target_hwnd:
-            _user32.SetForegroundWindow(target_hwnd)
+            activate_window(target_hwnd)
         return game_hwnd
 
     def switch_to_tool_window(self, class_name: str = "Qt5152QWindowToolSaveBits") -> int | None:
@@ -185,7 +177,7 @@ class RuntimeMixin(TaskMixinBase):
             self.ensure_in_front()
             return
         if game_hwnd:
-            _user32.SetForegroundWindow(game_hwnd)
+            activate_window(game_hwnd)
         else:
             self.ensure_in_front()
 

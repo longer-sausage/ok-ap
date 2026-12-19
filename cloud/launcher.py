@@ -3,8 +3,6 @@
 import threading
 import time
 
-import win32con
-import win32gui
 from ok import OK, ConfigOption, og
 from ok.core.events import communicate
 from ok.core.notifications import alert_error
@@ -13,6 +11,8 @@ from ok.device.DeviceManager import DeviceManager
 from ok.util.file import get_relative_path, read_json_file
 
 from src.interaction.cloud_game import CloudCapture, CloudInteraction
+from src.platform import IS_WINDOWS
+from src.platform.window import show_window_no_activate
 
 # ok-script creates its named EventSignal attributes when the event bus starts.
 _devices_updated = communicate.adb_devices  # ty: ignore[missing-attribute]
@@ -25,7 +25,7 @@ cloud_options = ConfigOption(
     CLOUD_BROWSER_OPTION_NAME,
     {CLOUD_BROWSER_KEY: ""},
     description="所选程序将以 ok-ap 的权限运行。请只选择可信的 Chromium 内核浏览器。",
-    config_type={CLOUD_BROWSER_KEY: {"type": "file_selector", "filter": "*.exe"}},
+    config_type={CLOUD_BROWSER_KEY: {"type": "file_selector", "filter": "*.exe" if IS_WINDOWS else "*"}},
     config_description={CLOUD_BROWSER_KEY: "留空则使用 Microsoft Edge"},
 )
 
@@ -241,7 +241,7 @@ class WindowDevices(DeviceManager):
         self.capture_method = CloudCapture(window, self.exit_event, session)
         self.interaction = CloudInteraction(self.capture_method, window)
         # Show the newly selected game once. Refreshing a minimized game leaves it minimized.
-        win32gui.ShowWindow(session.hwnd, win32con.SW_SHOWNOACTIVATE)
+        show_window_no_activate(session.hwnd)
 
     def _disconnect_cloud(self):
         if self._session is None:

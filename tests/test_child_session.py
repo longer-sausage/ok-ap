@@ -1,18 +1,22 @@
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
 import unittest
-import winreg
 from contextlib import ExitStack
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
+if sys.platform == "win32":
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
+
 import numpy as np
 from ok import og
-from ok.child_session import agent_input, agent_server, host, win_api
 from ok.child_session.client import AgentClient
 from ok.child_session.protocol import AgentError
 from ok.core import start_controller
@@ -20,6 +24,14 @@ from ok.device import DeviceManager as device_manager_module
 from ok.device.capture_methods.child_session import ChildSessionCaptureMethod, ChildSessionWindow
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 from ok.task.TaskExecutor import TaskExecutor
+
+if sys.platform == "win32":
+    from ok.child_session import agent_input, agent_server, host, win_api
+else:
+    agent_input = None  # type: ignore[assignment]
+    agent_server = None  # type: ignore[assignment]
+    host = None  # type: ignore[assignment]
+    win_api = None  # type: ignore[assignment]
 
 from src.combat.combat import Combat
 from src.combat.flash_defense import CombatFlashDefense, FlashDefenseSettings
@@ -108,6 +120,7 @@ class _FakeChildWindow:
         return self.bring_succeeds
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionConfig(unittest.TestCase):
     def test_app_config_enables_child_session(self):
         cs_cfg = app_config.get("child_session")
@@ -141,6 +154,7 @@ class TestChildSessionConfig(unittest.TestCase):
             self.assertIn("child_session", app_config)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestGameChildSessionInteraction(unittest.TestCase):
     def setUp(self):
         self.saved_mapping = dict(key_mapping._bindings)
@@ -333,6 +347,7 @@ class TestGameChildSessionInteraction(unittest.TestCase):
         )
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionAgentEnhancements(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -685,6 +700,7 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.assertEqual(mock_fit.call_count, 2)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionHostPatch(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -906,6 +922,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
             self.assertEqual(len([c for c, _ in client.calls if c == "launch"]), 1)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionCoreAndTasks(unittest.TestCase):
     def _make_runtime_task(self, *, foreground=True, exists=True):
         client = _FakeChildClient()
@@ -1109,6 +1126,7 @@ class TestChildSessionCoreAndTasks(unittest.TestCase):
         self.assertEqual(seen_hwnds, [9001])
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionStartupPatches(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
@@ -1230,6 +1248,7 @@ class TestChildSessionStartupPatches(unittest.TestCase):
         mock_fg.assert_called_once_with(device, method)
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestChildSessionLogonGuard(unittest.TestCase):
     def _make_fake_registry(
         self,

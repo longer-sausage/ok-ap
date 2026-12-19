@@ -30,6 +30,7 @@ from src.interaction.child_session import (
     is_child_session_window,
     recover_stale_logon_guard,
 )
+from src.platform import IS_WINDOWS
 
 logger = Logger.get_logger(__name__)
 
@@ -78,6 +79,9 @@ class _PatchableDeviceManager(Protocol):
 def install_child_session_patch() -> None:
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
+        return
+    if not IS_WINDOWS:
+        _PATCH_INSTALLED = True
         return
 
     from ok.child_session import host

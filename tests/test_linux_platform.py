@@ -1,0 +1,486 @@
+"""Linux 平台适配层与主体接入专项单测（见 docs/INTERFACE_LINUX.md §1–§5）。"""
+
+from __future__ import annotations
+
+import ast
+import ctypes
+import importlib
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock, patch
+
+from src.platform import IS_LINUX
+
+if IS_LINUX:
+    from evdev import ecodes
+
+
+@unittest.skipUnless(IS_LINUX, "Linux-only test suite")
+class TestLinuxPatchIntegration(unittest.TestCase):
+    def test_install_linux_patch_and_six_ok_modules_without_global_pollution(self):
+        from src.patches.linux_patch import install_linux_patch
+
+        self.assertTrue(install_linux_patch())
+        self.assertTrue(install_linux_patch())
+
+        for module_name in (
+            "ok.ui.qt.shell.run_bar",
+            "ok.ui.qt.debug.diagnosis_page",
+            "ok.ui.qt.debug.OverlayWidget",
+            "ok.ui.qt.tasks.RecordScript",
+            "ok.device.capture_methods.browser",
+            "ok.device.capture_methods.windows_graphics",
+        ):
+            mod = importlib.import_module(module_name)
+            self.assertIsNotNone(mod)
+
+        self.assertFalse(hasattr(ctypes, "windll"))
+        for forbidden in ("win32gui", "win32con", "win32api", "win32ui", "win32process", "win32crypt", "pywintypes"):
+            self.assertNotIn(forbidden, sys.modules)
+
+    def test_framework_attachment_points_and_device_manager_windows_config(self):
+        import ok.core.start_controller as start_controller
+        import ok.device.capture_methods as capture_methods
+        import ok.device.DeviceManager as dm_module
+        import ok.util.window as ok_window
+
+        from src.patches.linux_patch import install_linux_patch
+        from src.platform.linux_ok_backend import LinuxHwndWindow, LinuxWindowBackend, linux_update_capture_method
+
+        install_linux_patch()
+        self.assertIs(ok_window._native_backend(), LinuxWindowBackend)
+        self.assertIs(capture_methods.HwndWindow, LinuxHwndWindow)
+        self.assertIs(dm_module.HwndWindow, LinuxHwndWindow)
+        self.assertIs(capture_methods.update_capture_method, linux_update_capture_method)
+        self.assertIs(dm_module.update_capture_method, linux_update_capture_method)
+        self.assertTrue(start_controller.is_admin())
+
+        exit_event = threading.Event()
+        with (
+            patch.object(dm_module, "Config", side_effect=lambda _, defaults: defaults.copy()),
+            patch.object(dm_module, "Handler"),
+            patch.object(dm_module, "HwndWindow") as fake_hwnd_cls,
+        ):
+            app_cfg = {
+                "windows": {"exe": ["AzurPromilia.exe"], "capture_method": ["X11Shm"]},
+                "child_session": {"resolution": (1920, 1080)},
+            }
+            dm = dm_module.DeviceManager(app_cfg, exit_event=exit_event)
+            self.assertIsNotNone(dm.windows_capture_config)
+            self.assertEqual(dm.windows_capture_config["exe"], ["AzurPromilia.exe"])
+            self.assertIsNone(dm.child_session_config)
+            self.assertFalse(dm.in_child_session)
+            fake_hwnd_cls.assert_called_once()
+
+    def test_run_bar_f11_hotkey_and_self_injection_filter(self):
+        from ok.ui.qt.shell import run_bar
+
+        from src.patches.linux_patch import install_linux_patch
+        from src.platform import config as platform_config
+        from src.platform.linux_evdev import get_key_monitor
+
+        install_linux_patch()
+        monitor = get_key_monitor()
+        run_bar.RunBar._rebind_hotkey("F11")
+        try:
+            # Drain any leftover hotkey events
+            while monitor.poll_hotkey(allowed_ids={run_bar.HOTKEY_ID}) is not None:
+                pass
+
+            # Self-injected virtual uinput device must be ignored
+            monitor.feed_event(ecodes.KEY_F11, 1, device_name=f"{platform_config.UINPUT_NAME_PREFIX}keyboard")
+            msg = run_bar.wintypes.MSG()
+            self.assertEqual(run_bar.windll.user32.PeekMessageW(run_bar.byref(msg), None, 0, 0, 1), 0)
+
+            # Physical keyboard event must trigger WM_HOTKEY for HOTKEY_ID
+            monitor.feed_event(ecodes.KEY_F11, 1, device_name="physical-keyboard")
+            monitor.feed_event(ecodes.KEY_F11, 0, device_name="physical-keyboard")
+            self.assertEqual(run_bar.windll.user32.PeekMessageW(run_bar.byref(msg), None, 0, 0, 1), 1)
+            self.assertEqual(msg.message, 0x0312)
+            self.assertEqual(msg.wParam, run_bar.HOTKEY_ID)
+        finally:
+            run_bar.windll.user32.UnregisterHotKey(None, run_bar.HOTKEY_ID)
+
+    def test_entrypoints_config_startup_patches_and_zero_top_level_win32_imports(self):
+        import main
+        import main_cloud
+        import main_debug
+        import src.config as app_config
+        from src.interaction import child_session
+
+        self.assertIsNotNone(main)
+        self.assertIsNotNone(main_debug)
+        self.assertIsNotNone(main_cloud)
+        self.assertEqual(app_config.config["windows"]["capture_method"], ["X11Shm"])
+        self.assertNotIn("child_session", app_config.config)
+
+        # Run install_startup_patches() in a clean subprocess so global framework hooks
+        # do not interfere with other unit tests that assert single-wrap patch behavior.
+        repo_root = Path(__file__).resolve().parent.parent
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import ctypes, sys; "
+                    "import main, main_debug, main_cloud, src.config; "
+                    "from src.patches.startup_patches import install_startup_patches; "
+                    "install_startup_patches(); "
+                    "assert not hasattr(ctypes, 'windll'); "
+                    "assert 'win32gui' not in sys.modules"
+                ),
+            ],
+            cwd=str(repo_root),
+            env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(repo_root)},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+        self.assertFalse(child_session.is_child_session_window(SimpleNamespace(is_child_session=True)))
+        self.assertFalse(child_session.is_child_session_interaction(object()))
+        self.assertFalse(child_session.device_uses_child_session(SimpleNamespace(uses_child_session=lambda: True)))
+        self.assertFalse(child_session.recover_stale_logon_guard())
+
+        win_mods = {
+            "win32gui",
+            "win32api",
+            "win32con",
+            "win32process",
+            "win32crypt",
+            "win32ui",
+            "win32com",
+            "win32service",
+            "pywintypes",
+            "winreg",
+        }
+        for path in [
+            *repo_root.glob("main*.py"),
+            *(repo_root / "src").rglob("*.py"),
+            *(repo_root / "cloud").rglob("*.py"),
+        ]:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertNotIn(alias.name.split(".")[0], win_mods, f"{path}:{node.lineno}")
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    self.assertNotIn(node.module.split(".")[0], win_mods, f"{path}:{node.lineno}")
+
+    def test_linux_kill_exe_matches_cmdline_process(self):
+        import ok.util.process as ok_process
+
+        from src.patches.linux_patch import install_linux_patch
+
+        install_linux_patch()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            marker_script = Path(tmpdir) / "ok_ap_dummy_target.py"
+            marker_script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+            proc = subprocess.Popen([sys.executable, str(marker_script)])
+            try:
+                time.sleep(0.15)
+                self.assertIsNone(proc.poll())
+                ok_process.kill_exe(abs_path=str(marker_script))
+                proc.wait(timeout=3.0)
+                self.assertIsNotNone(proc.poll())
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+
+
+@unittest.skipUnless(IS_LINUX, "Linux-only test suite")
+class TestLinuxGameInteractionAndMouse(unittest.TestCase):
+    def setUp(self):
+        from src.interaction import game_interaction, mouse
+
+        self.mouse = mouse
+        self.gi_mod = game_interaction
+        self.fg_hwnd = 1001
+        self.cursor = (500, 400)
+        self.x11 = MagicMock()
+        self.x11.get_foreground_window.side_effect = lambda: self.fg_hwnd
+        self.x11.is_window.side_effect = lambda wid: wid == 1001
+        self.x11.activate_window.return_value = True
+        self.x11.get_cursor_pos.side_effect = lambda: self.cursor
+        self.x11.window_from_point.return_value = 1001
+        self.x11.get_child_windows.return_value = []
+        self.x11.get_client_rect.return_value = (0, 0, 1920, 1080)
+        self.x11.client_to_screen.side_effect = lambda _wid, pt: (int(pt[0]), int(pt[1]))
+
+        self.fake_input = MagicMock()
+
+        def _move_abs(x, y, **_kw):
+            self.cursor = (x, y)
+            return True
+
+        self.fake_input.mouse_move_abs.side_effect = _move_abs
+        self.fake_input.mouse_move_rel.return_value = True
+        self.fake_input.mouse_down.return_value = True
+        self.fake_input.mouse_up.return_value = True
+        self.fake_input.mouse_wheel.return_value = True
+        self.fake_input.key_down.return_value = True
+        self.fake_input.key_up.return_value = True
+
+        self.enterContext(patch("src.platform.linux_x11.get_default_x11_backend", return_value=self.x11))
+        self.enterContext(patch.object(mouse, "_linux_x11", return_value=self.x11))
+        self.enterContext(patch.object(mouse, "_linux_input", return_value=self.fake_input))
+        self.enterContext(patch.object(mouse.time, "sleep"))
+        self.enterContext(patch.object(game_interaction, "_linux_x11", return_value=self.x11))
+        self.enterContext(patch.object(game_interaction, "_linux_input", return_value=self.fake_input))
+        self.enterContext(patch.object(game_interaction.time, "sleep"))
+
+        self.window = SimpleNamespace(hwnd=1001, top_hwnd=0, visible_monitors=[])
+        self.device = game_interaction.GameInteraction(Mock(), self.window)
+
+    def test_unfocused_window_rejects_injection_and_allows_release(self):
+        self.assertTrue(self.device.send_key_down("w", activate=False))
+        self.fg_hwnd = 9999
+
+        self.assertFalse(self.device.send_key_down("a", activate=False))
+        with self.assertRaises(self.mouse.InputFocusError):
+            self.mouse.require_foreground(1001, activate=False)
+        self.assertFalse(self.mouse.active_and_send_mouse_delta(1001, 10, 0, activate=False))
+
+        # Releasing previously held key still works after focus loss
+        self.device.send_key_up("w")
+        self.fake_input.key_down.assert_called_once_with("w")
+        self.fake_input.key_up.assert_called_once_with("w")
+
+    def test_mouse_click_right_click_middle_scroll_move_and_input_text(self):
+        self.assertTrue(self.device.click(120, 240, down_time=0.0))
+        self.assertTrue(self.device.right_click(130, 250))
+        self.assertTrue(self.device.click(key="middle", down_time=0.0))
+        self.device.move(300, 350)
+        self.device.scroll(300, 350, -2)
+        self.device.input_text("aB!")
+
+        with self.assertRaises(ValueError):
+            self.device.mouse_down(key="invalid")
+
+        self.fake_input.mouse_wheel.assert_called_once_with(-2)
+        down_keys = [c.args[0] for c in self.fake_input.key_down.call_args_list]
+        self.assertIn("a", down_keys)
+        self.assertIn("b", down_keys)
+        self.assertIn("shift", down_keys)
+        self.assertIn("1", down_keys)
+
+    def test_focus_loss_during_input_text_and_mouse_delta_aborts(self):
+        fg_seq = iter([1001, 1001, 9999])
+        self.x11.get_foreground_window.side_effect = lambda: next(fg_seq)
+        with self.assertRaises(self.mouse.InputFocusError):
+            self.device.input_text("ab")
+        self.assertEqual(self.fake_input.key_down.call_count, 1)
+
+        fg_seq2 = iter([1001, 1001, 9999])
+        self.x11.get_foreground_window.side_effect = lambda: next(fg_seq2)
+        self.assertFalse(self.mouse.active_and_send_mouse_delta(1001, dx=10, dy=0, steps=2, delay=0))
+        self.assertEqual(self.fake_input.mouse_move_rel.call_count, 1)
+
+
+@unittest.skipUnless(IS_LINUX, "Linux-only test suite")
+class TestLinuxTriggerTasks(unittest.TestCase):
+    def test_trigger_tasks_subscribe_to_linux_key_monitor(self):
+        from ok import ExitEvent
+
+        from src.platform import config as platform_config
+        from src.platform.linux_evdev import get_key_monitor
+        from src.tasks.trigger.auto_combat_task import AutoCombatTask, _SkillKeyListener
+        from src.tasks.trigger.auto_sprint_task import AutoSprintTask, _SprintInput
+        from src.tasks.trigger.star_link_assist_task import StarLinkAssistTask, _StarLinkEInput
+
+        exit_event = ExitEvent()
+        self.addCleanup(exit_event.set)
+        executor = SimpleNamespace(
+            exit_event=exit_event,
+            device_manager=SimpleNamespace(hwnd_window=SimpleNamespace(hwnd=4242)),
+            paused=False,
+            exclusive_owner=None,
+            current_task=None,
+            interaction=object(),
+            _frame=None,
+            scene=None,
+            config_folder="/tmp",
+            debug_mode=False,
+            global_config=None,
+            ocr_lib=None,
+            feature_set=None,
+            trigger_tasks=[],
+            onetime_tasks=[],
+        )
+        app = SimpleNamespace(tr=lambda s: s, config={})
+        monitor = get_key_monitor()
+
+        combat_task = AutoCombatTask(executor, app)
+        combat_task.config = dict(combat_task.default_config, **{"按 E/R 强制进入战斗": True})
+        combat_listener = _SkillKeyListener(combat_task)
+        combat_listener.start()
+        self.addCleanup(combat_listener.stop)
+        with patch("src.tasks.trigger.auto_combat_task.get_foreground_window", return_value=4242):
+            monitor.feed_event(ecodes.KEY_E, 1, device_name=f"{platform_config.UINPUT_NAME_PREFIX}keyboard")
+            self.assertFalse(combat_task._skill_key_pressed)
+            monitor.feed_event(ecodes.KEY_E, 1, device_name="physical-kbd")
+            self.assertTrue(combat_task._skill_key_pressed)
+
+        sprint_task = AutoSprintTask(executor, app)
+        sprint_task._enabled = True
+        sprint_input = _SprintInput(sprint_task)
+        sprint_input.start()
+        self.addCleanup(sprint_input.stop)
+        with patch("src.tasks.trigger.auto_sprint_task.get_foreground_window", return_value=4242):
+            monitor.feed_event(ecodes.KEY_LEFTSHIFT, 1, device_name="physical-kbd")
+            self.assertIn("shift", sprint_input._held_shifts)
+            monitor.feed_event(ecodes.KEY_LEFTSHIFT, 0, device_name="physical-kbd")
+            self.assertFalse(sprint_input._held_shifts)
+
+        star_task = StarLinkAssistTask(executor, app)
+        star_input = _StarLinkEInput(star_task)
+        star_input.start()
+        self.addCleanup(star_input.stop)
+        star_input._star_link_detected_at = time.monotonic()
+        monitor.feed_event(ecodes.KEY_E, 1, device_name="physical-kbd")
+        self.assertIsNotNone(star_input._toggle_requested_at)
+
+
+@unittest.skipUnless(IS_LINUX, "Linux-only test suite")
+class TestLinuxWorkshopCryptoAndCloudBrowser(unittest.TestCase):
+    def test_workshop_token_aes_gcm_roundtrip_and_tamper_rejection(self):
+        from src.workshop.client import WorkshopClient
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            key_path = Path(tmpdir) / "secret.key"
+            workshop_dir = Path(tmpdir) / "workshop"
+            with patch.dict(os.environ, {"OK_AP_SECRET_KEY_PATH": str(key_path)}):
+                client = WorkshopClient("https://workshop.example.com", directory=workshop_dir)
+                client.save_login("linux-secret-token-xyz")
+                self.assertEqual(client._token(), "linux-secret-token-xyz")
+                self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+                ciphertext = client.session.read_bytes()
+                self.assertTrue(ciphertext.startswith(b"OKAP1"))
+
+                # Wrong origin must be rejected
+                other = WorkshopClient("https://evil.example.com", directory=workshop_dir)
+                other.session.parent.mkdir(parents=True, exist_ok=True)
+                other.session.write_bytes(ciphertext)
+                with self.assertRaises(ValueError):
+                    other._token()
+
+                # Tampered ciphertext must be rejected
+                corrupted = bytearray(ciphertext)
+                corrupted[-1] ^= 0xAA
+                client.session.write_bytes(bytes(corrupted))
+                with self.assertRaises(ValueError):
+                    client._token()
+
+    def test_find_linux_browser_and_uinput_key_coverage(self):
+        from cloud.browser import find_linux_browser
+        from src.interaction.key_mapping import KEYS
+        from src.platform.linux_uinput import KEY_TO_EVDEV, LinuxInputBackend
+
+        self.assertIsNone(find_linux_browser("/nonexistent/ok-ap-browser-binary"))
+        found = find_linux_browser()
+        if Path("/usr/bin/microsoft-edge").exists():
+            self.assertIsNotNone(found)
+            assert found is not None
+            self.assertTrue(found.is_file())
+
+        for key_name in KEYS:
+            self.assertIn(key_name, KEY_TO_EVDEV, f"Missing evdev mapping for {key_name}")
+
+        with patch("src.platform.linux_uinput._can_access_uinput", return_value=False):
+            backend = LinuxInputBackend(mode="auto")
+            self.assertEqual(backend.backend_name, "xtest")
+            backend.close()
+
+    def test_platform_window_facade_and_evdev_key_state(self):
+        from src.platform.linux_evdev import get_key_monitor
+        from src.platform.window import (
+            find_windows_by_pid,
+            get_async_key_state,
+            is_window,
+            is_window_iconic,
+            is_window_visible,
+        )
+
+        self.assertFalse(is_window(0))
+        self.assertFalse(is_window_visible(0))
+        self.assertFalse(is_window_iconic(0))
+        self.assertEqual(find_windows_by_pid(0), [])
+
+        monitor = get_key_monitor()
+        monitor.feed_event(ecodes.KEY_SPACE, 1, device_name="physical-kbd")
+        state1 = get_async_key_state(0x20)
+        self.assertEqual(state1 & 0x8001, 0x8001)
+        state2 = get_async_key_state(0x20)
+        self.assertEqual(state2 & 0x8001, 0x8000)
+        monitor.feed_event(ecodes.KEY_SPACE, 0, device_name="physical-kbd")
+        self.assertEqual(get_async_key_state(0x20) & 0x8000, 0)
+
+    def test_screenshot_sidecar_font_and_main_window_accent_without_windir(self):
+        from ok import ExitEvent
+
+        from src.patches.linux_patch import install_linux_patch
+        from src.patches.screenshot_sidecar import find_box_font, find_linux_font_path
+
+        install_linux_patch()
+
+        env_without_windir = {k: v for k, v in os.environ.items() if k != "WINDIR"}
+        with patch.dict(os.environ, env_without_windir, clear=True):
+            self.assertNotIn("WINDIR", os.environ)
+            self.assertEqual(find_linux_font_path(search_dirs=[]), "")
+
+            # 1. screenshot_sidecar.find_box_font() works with Linux fonts and with empty fallback
+            font_live = find_box_font()
+            self.assertIsNotNone(font_live)
+            with patch("src.patches.screenshot_sidecar.find_linux_font_path", return_value=""):
+                font_fallback = find_box_font()
+                self.assertIsNotNone(font_fallback)
+
+            # 2. ok.core.screenshot.Screenshot initializes cleanly both with Linux font and empty fallback
+            import ok.core.screenshot as ok_screenshot
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                fake_og = SimpleNamespace(ok=SimpleNamespace(config={"screenshots_folder": tmpdir}))
+                fake_comm = SimpleNamespace(
+                    draw_box=MagicMock(),
+                    clear_box=MagicMock(),
+                    screenshot=MagicMock(),
+                )
+                for mocked_font_path in (None, ""):
+                    exit_event = ExitEvent()
+                    with (
+                        patch.object(ok_screenshot, "og", fake_og),
+                        patch.object(ok_screenshot, "communicate", fake_comm),
+                    ):
+                        ctx = (
+                            patch("src.patches.screenshot_sidecar.find_linux_font_path", return_value="")
+                            if mocked_font_path == ""
+                            else patch("src.patches.screenshot_sidecar.find_linux_font_path", wraps=find_linux_font_path)
+                        )
+                        with ctx:
+                            shot = ok_screenshot.Screenshot(exit_event, debug=False)
+                        try:
+                            self.assertIsNotNone(shot.pil_font)
+                        finally:
+                            shot.stop()
+                            exit_event.set()
+                            if getattr(shot, "thread", None) is not None:
+                                shot.thread.join(timeout=2.0)
+
+            # 3. MainWindow._system_accent / _get_dwm_accent_color skip Windows rotypes/dwmapi noise on Linux
+            import ok.ui.qt.MainWindow as main_window_mod
+
+            self.assertIsNone(main_window_mod.MainWindow._system_accent(SimpleNamespace()))
+            self.assertIsNone(main_window_mod.MainWindow._get_dwm_accent_color())
+            self.assertNotIn("WINDIR", os.environ)
+            self.assertFalse(hasattr(ctypes, "windll"))

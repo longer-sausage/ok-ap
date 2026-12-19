@@ -1,3 +1,4 @@
+import sys
 import threading
 import time
 import unittest
@@ -179,6 +180,7 @@ class CloudTests(unittest.TestCase):
             self.assertEqual(native.mock_calls, [])
             self.assertEqual(windows.mock_calls, [])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_native_turn_keeps_its_existing_mouse_path(self):
         from src.core.base_mixin.runtime_mixin import send_mouse_delta
         from src.interaction import mouse
@@ -589,7 +591,7 @@ class CloudTests(unittest.TestCase):
             paused=False,
         )
         task = Mock(executor=executor, hwnd=SimpleNamespace(hwnd=101), _control=None)
-        with patch("win32gui.GetForegroundWindow", return_value=22):
+        with patch("src.route.navigation.get_foreground_window", return_value=22):
             self.assertTrue(RouteNavigationMixin._can_drive(task))
             executor.paused = True
             self.assertFalse(RouteNavigationMixin._can_drive(task))

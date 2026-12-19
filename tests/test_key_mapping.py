@@ -1,5 +1,6 @@
 """键盘录入使用 Qt 事件，发送端只记录调用，不向系统或游戏发键。"""
 
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -68,6 +69,7 @@ class TestKeyMapping(MappingTest):
         self.activate = self.enterContext(patch("src.interaction.mouse.ensure_foreground", return_value=True))
         return device
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_tap_swap_and_long_press_keep_original_target(self):
         device = self.desktop()
         self.mapping.save({"f": "g", "g": "f", "shift": "tab"})
@@ -90,6 +92,7 @@ class TestKeyMapping(MappingTest):
             ],
         )
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_shared_target_and_failed_activation_do_not_release_a_held_key(self):
         device = self.desktop()
         self.mapping.save({"esc": "space"})
@@ -103,6 +106,7 @@ class TestKeyMapping(MappingTest):
         device.send_key_up("space")
         device.keyboard.release.assert_called_once_with(Key.space)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_unmapped_printable_keys_keep_layout_and_shared_output_releases_only_once(self):
         device = self.desktop()
         device.send_key("G", down_time=0)
@@ -116,6 +120,7 @@ class TestKeyMapping(MappingTest):
         g = KeyCode.from_vk(ord("G"))
         self.assertEqual(device.keyboard.mock_calls, [call.press(g), call.press(g), call.release(g)])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_release_can_retry_after_error_and_edit(self):
         device = self.desktop()
         self.mapping.save({"e": "ralt"})
@@ -127,6 +132,7 @@ class TestKeyMapping(MappingTest):
         device.send_key_up("e")
         self.assertEqual(device.keyboard.release.call_args_list, [call(Key.alt_r), call(Key.alt_r)])
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_new_press_recovers_failed_release_before_using_new_mapping(self):
         device = self.desktop()
         self.mapping.save({"e": "ralt"})
@@ -264,6 +270,7 @@ class TestKeyMappingSettings(MappingTest):
                 event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_unknown, Qt.KeyboardModifier.NoModifier, scan, vk, 0)
                 self.assertEqual(ui.captured_key(event), expected)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_every_recordable_key_can_be_sent_with_the_same_virtual_key(self):
         for name, (_, _, vk) in KEYS.items():
             with self.subTest(name=name):

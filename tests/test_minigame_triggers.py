@@ -130,7 +130,7 @@ class TestMinigameTriggers(unittest.TestCase):
             self.assertTrue(games.config["祖赞卡之梯"])
             self.assertEqual(games.config["输入延迟 (ms)"], 60)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_polls_the_matching_gameplay_screen_only(self, foreground):
         for game, active, retry in GAME_SCENES:
             with self.subTest(game=game):
@@ -148,7 +148,7 @@ class TestMinigameTriggers(unittest.TestCase):
                 self.assertEqual(task.next_frame.call_count, 2)
                 task.ensure_in_front.assert_not_called()
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_enabled_games_dispatch_independently_on_the_same_task(self, foreground):
         task, chest_frame = self.treasure_task()
         task._place_totems = Mock()
@@ -166,7 +166,7 @@ class TestMinigameTriggers(unittest.TestCase):
                         self.assertEqual(handler.call_count, int(game == scene and task.config[game]))
                         handler.reset_mock()
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_disabling_a_game_before_its_session_frame_blocks_input(self, foreground):
         task, chest_frame = self.treasure_task()
         for game, frame in (("祖赞卡之梯", screenshot(JENGA)), ("音游", screenshot(RHYTHM)), ("宝箱开锁", chest_frame)):
@@ -187,7 +187,7 @@ class TestMinigameTriggers(unittest.TestCase):
                 click.assert_not_called()
                 self.executor.interaction.send_key_down.assert_not_called()
 
-    @patch("win32gui.GetForegroundWindow")
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window")
     def test_absent_or_changed_foreground_never_starts_playback(self, foreground):
         for game, active, _ in GAME_SCENES:
             with self.subTest(game=game):
@@ -207,7 +207,7 @@ class TestMinigameTriggers(unittest.TestCase):
                 task.next_frame.assert_not_called()
                 task.ensure_in_front.assert_not_called()
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_frozen_frame_yields_until_motion_and_capture_failure_can_retry(self, foreground):
         for game, active, resumed in GAME_SCENES:
             with self.subTest(game=game):
@@ -236,7 +236,7 @@ class TestMinigameTriggers(unittest.TestCase):
                 self.assertEqual(task.next_frame.call_count, captures + 2)
 
     @patch("src.tasks.trigger.auto_jenga_task.JengaPlayer")
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_jenga_runs_the_drop_and_stops_at_completion(self, foreground, player_type):
         task = self.minigame_task("祖赞卡之梯")
         frame = screenshot("jenga/start.png")
@@ -266,7 +266,7 @@ class TestMinigameTriggers(unittest.TestCase):
 
     @patch("src.tasks.trigger.auto_rhythm_task.threading.Thread")
     @patch("src.tasks.trigger.auto_rhythm_task.RhythmPlayer")
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_rhythm_dispatch_releases_held_key_if_focus_changes(self, foreground, player_type, watcher):
         task = self.minigame_task("音游")
         frame = screenshot(RHYTHM)
@@ -296,7 +296,7 @@ class TestMinigameTriggers(unittest.TestCase):
         self.assertTrue(task.enabled)
         task.ensure_in_front.assert_not_called()
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_treasure_requires_icon_key_and_bands_and_waits_after_timeout(self, foreground):
         task, frame = self.treasure_task()
         missing_key = frame.copy()
@@ -322,7 +322,7 @@ class TestMinigameTriggers(unittest.TestCase):
             task.run()
             self.assertEqual(play.call_count, 2)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_treasure_rechecks_fresh_frame_and_foreground_before_click(self, foreground):
         task, frame = self.treasure_task()
         world = screenshot(WORLD)

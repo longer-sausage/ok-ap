@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from types import MappingProxyType, SimpleNamespace
@@ -134,6 +135,7 @@ class TestCombatEventInterfaces(unittest.TestCase):
         self.assertGreater(current.last_perform_end, 0)
         choose_switch.assert_called_once_with(current)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_middle_click_activation_failure_does_not_send_or_preempt(self):
         task = EventTestTask()
         hwnd_window = SimpleNamespace(hwnd=42, top_hwnd=None, visible_monitors=[])
@@ -144,7 +146,7 @@ class TestCombatEventInterfaces(unittest.TestCase):
 
         with (
             combat.preempt_perform_on_flash() as preempted,
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=42),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=42),
             patch("src.interaction.mouse.ensure_foreground", return_value=False) as activate,
             patch("src.interaction.game_interaction.ctypes.windll.user32.mouse_event") as mouse_event,
             patch.object(combat, "on_flash_defense_sent", wraps=combat.on_flash_defense_sent) as notify,

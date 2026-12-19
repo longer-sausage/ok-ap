@@ -1,5 +1,6 @@
 import inspect
 import os
+import sys
 import threading
 import unittest
 from types import SimpleNamespace
@@ -17,6 +18,7 @@ class _FakeWgcMethod(WindowsGraphicsCaptureMethod):
     frame_timestamp: float | None
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestCaptureTimestampPatch(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(os, "environ", os.environ.copy()))

@@ -15,9 +15,16 @@ from typing import Protocol, cast
 
 import numpy as np
 from ok import og
-from ok.ui.overlay import Win32GdiOverlay, win32_gdi
 from ok.util.blur import get_blur_rects
 from ok.util.config import Config
+
+from src.platform import IS_WINDOWS
+
+if IS_WINDOWS:
+    from ok.ui.overlay import Win32GdiOverlay, win32_gdi
+else:
+    Win32GdiOverlay = None  # type: ignore[assignment]
+    win32_gdi = None  # type: ignore[assignment]
 
 _PATCH_INSTALLED = False
 _OMITTED = object()
@@ -47,6 +54,9 @@ class _PatchableConfig(Protocol):
 def install_overlay_blur_persist_patch():
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
+        return
+    if not IS_WINDOWS:
+        _PATCH_INSTALLED = True
         return
     cls = Win32GdiOverlay
     set_geometry = cls._set_overlay_geometry

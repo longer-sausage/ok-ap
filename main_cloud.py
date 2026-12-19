@@ -5,6 +5,12 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
+from src.patches.linux_patch import install_linux_patch
+from src.platform import IS_WINDOWS
+
+# 见 docs/INTERFACE_LINUX.md §1.1
+install_linux_patch()
+
 
 def main():
     parser = argparse.ArgumentParser(description="ok-ap 官方云游戏窗口", add_help=False, allow_abbrev=False)
@@ -24,7 +30,8 @@ def main():
     profile = args.profile.resolve() if args.profile else None
     browser = args.browser.resolve() if args.browser else None
     os.chdir(Path(__file__).resolve().parent)
-    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    if IS_WINDOWS:
+        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     from cloud.browser import PROFILE, BrowserSession
 
     if not args.check:

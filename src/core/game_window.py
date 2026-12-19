@@ -4,14 +4,14 @@ from contextlib import contextmanager
 
 import numpy as np
 import psutil
-import pywintypes
-import win32gui
-import win32process
 from ok.device.capture import CAPTURE_BUSY_WAIT
 from ok.task.exceptions import CaptureException
 
 from src.interaction.child_session import child_session_window_id, is_child_session_window
 from src.interaction.cloud_game import CloudCapture
+from src.platform import IS_LINUX
+from src.platform import config as platform_config
+from src.platform.window import get_foreground_window, is_window, is_window_iconic
 
 
 class ManualCaptureError(RuntimeError):
@@ -22,9 +22,9 @@ def local_capture_hwnd(window) -> int:
     """仅检查本机捕获目标。最小化时不恢复窗口，也不使用可能停留的旧帧。"""
     hwnd = getattr(window, "hwnd", 0)
     try:
-        if hwnd and win32gui.IsWindow(hwnd) and not win32gui.IsIconic(getattr(window, "top_hwnd", 0) or hwnd):
+        if hwnd and is_window(hwnd) and not is_window_iconic(getattr(window, "top_hwnd", 0) or hwnd):
             return hwnd
-    except pywintypes.error:
+    except Exception:
         pass
     return 0
 
@@ -83,7 +83,7 @@ def capture_window(device, method):
     if child:
         try:
             focused = _focus_child_window(window)
-        except (OSError, pywintypes.error):
+        except Exception:
             focused = False
         if not focused:
             raise ManualCaptureError("无法将游戏窗口置于前台，已取消截图。")
@@ -151,30 +151,54 @@ def find_game_hwnd(
 
     while True:
         candidates = []
-        foreground_hwnd = win32gui.GetForegroundWindow()
+        foreground_hwnd = get_foreground_window()
 
-        def collect(hwnd, _, candidates=candidates, foreground_hwnd=foreground_hwnd):
-            """Collect candidate window handles matching the configured criteria."""
-            try:
-                if not win32gui.IsWindowVisible(hwnd):
-                    return True
+        if IS_LINUX:
+            from src.platform.linux_x11 import get_default_x11_backend
 
-                if class_names and win32gui.GetClassName(hwnd) not in class_names:
-                    return True
+            x11 = get_default_x11_backend()
+            for info in x11.list_windows():
+                if not info.visible:
+                    continue
+                if class_names:
+                    res_name, res_class = info.wm_class
+                    if (
+                        res_name not in class_names
+                        and res_class not in class_names
+                        and not (info.is_wine and bool(class_names & platform_config.WINE_BYPASS_CLASS_NAMES))
+                    ):
+                        continue
+                if exe_names and info.exe_name.casefold() not in exe_names:
+                    continue
+                area = max(0, info.width) * max(0, info.height)
+                candidates.append((info.wid == preferred_hwnd, info.wid == foreground_hwnd, area, info.wid))
+        else:
+            import pywintypes
+            import win32gui
+            import win32process
 
-                if exe_names:
-                    _, pid = win32process.GetWindowThreadProcessId(hwnd)
-                    if psutil.Process(pid).name().casefold() not in exe_names:
+            def collect(hwnd, _, candidates=candidates, foreground_hwnd=foreground_hwnd):
+                """Collect candidate window handles matching the configured criteria."""
+                try:
+                    if not win32gui.IsWindowVisible(hwnd):
                         return True
 
-                left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-                area = max(0, right - left) * max(0, bottom - top)
-                candidates.append((hwnd == preferred_hwnd, hwnd == foreground_hwnd, area, hwnd))
-            except (OSError, psutil.Error, pywintypes.error):
-                pass
-            return True
+                    if class_names and win32gui.GetClassName(hwnd) not in class_names:
+                        return True
 
-        win32gui.EnumWindows(collect, None)
+                    if exe_names:
+                        _, pid = win32process.GetWindowThreadProcessId(hwnd)
+                        if psutil.Process(pid).name().casefold() not in exe_names:
+                            return True
+
+                    left, top, right, bottom = win32gui.GetWindowRect(hwnd)
+                    area = max(0, right - left) * max(0, bottom - top)
+                    candidates.append((hwnd == preferred_hwnd, hwnd == foreground_hwnd, area, hwnd))
+                except (OSError, psutil.Error, pywintypes.error):
+                    pass
+                return True
+
+            win32gui.EnumWindows(collect, None)
 
         if candidates:
             return max(candidates)[-1]

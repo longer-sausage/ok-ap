@@ -3,18 +3,26 @@ from collections.abc import Callable
 from typing import NotRequired, TypedDict
 
 import numpy as np
-from ok import ConfigOption, og
-from ok.device.interaction import BaseInteraction
-from ok.feature.Box import Box
 
-from src.image.frame_processes import uid_rect
-from src.interaction.child_session import (
+from src.patches.linux_patch import install_linux_patch
+from src.platform import IS_LINUX
+from src.platform import config as platform_config
+
+# 见 docs/INTERFACE_LINUX.md §1.1
+install_linux_patch()
+
+from ok import ConfigOption, og  # noqa: E402
+from ok.device.interaction import BaseInteraction  # noqa: E402
+from ok.feature.Box import Box  # noqa: E402
+
+from src.image.frame_processes import uid_rect  # noqa: E402
+from src.interaction.child_session import (  # noqa: E402
     BASE_WINDOWS_LAUNCH_ARGUMENTS,
     child_session_launch_arguments,
     device_uses_child_session,
 )
-from src.interaction.game_interaction import GameInteraction
-from src.patches.window_capture_patch import install_window_capture_patch
+from src.interaction.game_interaction import GameInteraction  # noqa: E402
+from src.patches.window_capture_patch import install_window_capture_patch  # noqa: E402
 
 install_window_capture_patch()
 
@@ -168,12 +176,9 @@ config: AppConfig = {
         "hwnd_class": "UnityWndClass",  # 增加重名检查准确度
         # GUI 需要可迭代配置；设备管理器需要类对象，使用包装器同时满足两者。
         "interaction": [GameInteraction],
-        "capture_method": ["WGC", "BitBlt_RenderFull"],
+        "capture_method": list(platform_config.DEFAULT_CAPTURE_METHODS) if IS_LINUX else ["WGC", "BitBlt_RenderFull"],
         "check_hdr": False,  # 当用户开启AutoHDR时候提示用户, 但不禁止使用
         "force_no_hdr": False,  # True=当用户开启AutoHDR时候禁止使用
-    },
-    "child_session": {
-        "resolution": (1920, 1080),
     },
     "start_timeout": 60,  # default 60
     "supported_resolution": {
@@ -230,3 +235,6 @@ config: AppConfig = {
         ["src.tasks.trigger.auto_minigame_task", "AutoMinigameTask"],
     ],
 }
+
+if not IS_LINUX:
+    config["child_session"] = {"resolution": (1920, 1080)}

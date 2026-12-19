@@ -12,9 +12,60 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from pathlib import Path
 
 SIDECAR_SUFFIX = "_boxes.json"
+
+_LINUX_FONT_DIRS: tuple[str, ...] = (
+    "/usr/share/fonts",
+    "/usr/local/share/fonts",
+    "~/.local/share/fonts",
+    "~/.fonts",
+)
+
+_LINUX_FONT_CANDIDATES: tuple[str, ...] = (
+    "NotoSansCJK-Regular.ttc",
+    "NotoSansCJK-VF.ttc",
+    "NotoSansSC-Regular.otf",
+    "NotoSansSC-Regular.ttf",
+    "NotoSansCJKsc-Regular.otf",
+    "SourceHanSansSC-Regular.otf",
+    "SourceHanSansCN-Regular.otf",
+    "wqy-zenhei.ttc",
+    "wqy-microhei.ttc",
+    "DroidSansFallbackFull.ttf",
+    "AdwaitaSans-Regular.ttf",
+    "DejaVuSans.ttf",
+    "LiberationSans-Regular.ttf",
+    "NotoSans-Regular.ttf",
+    "NotoSans[wght].ttf",
+    "Ubuntu-R.ttf",
+    "Cantarell-Regular.otf",
+)
+
+
+def find_linux_font_path(search_dirs: tuple[str, ...] | list[str] | None = None) -> str:
+    """在 Linux 常见字体目录检索优先 CJK/Sans 字体；未找到时返回空字符串。"""
+    priority = {name.lower(): idx for idx, name in enumerate(_LINUX_FONT_CANDIDATES)}
+    dirs = _LINUX_FONT_DIRS if search_dirs is None else search_dirs
+    best_rank = len(_LINUX_FONT_CANDIDATES)
+    best_path = ""
+    for raw_dir in dirs:
+        root_dir = os.path.expanduser(str(raw_dir))
+        if not os.path.isdir(root_dir):
+            continue
+        for dirpath, _dirnames, filenames in os.walk(root_dir):
+            for filename in filenames:
+                rank = priority.get(filename.lower())
+                if rank is not None and rank < best_rank:
+                    candidate = os.path.join(dirpath, filename)
+                    if os.path.isfile(candidate):
+                        best_rank = rank
+                        best_path = candidate
+                        if best_rank == 0:
+                            return best_path
+    return best_path
 
 
 def serialize_boxes(ui_dict: dict, x_offset: float = 0, y_offset: float = 0) -> list:
@@ -69,14 +120,25 @@ def build_sidecar(image_name: str, boxes: list) -> dict:
 
 
 def find_box_font():
-    """与 ok-script 相同的字体查找顺序（微软雅黑 -> 宋体 -> Arial -> 默认）。"""
+    """Windows 沿用 ok-script 字体顺序（微软雅黑 -> 宋体 -> Arial -> 默认）；非 Windows 检索 Linux 字体并安全回退。"""
     from PIL import ImageFont
 
-    fonts_dir = os.path.join(os.environ["WINDIR"], "Fonts")
-    for candidate in ["msyh.ttc", "msyh.ttf", "simsun.ttc", "simsun.ttf", "arial.ttf", "arial.ttc"]:
-        path = os.path.join(fonts_dir, candidate)
-        if os.path.exists(path):
-            return ImageFont.truetype(path, 30)
+    if sys.platform == "win32":
+        windir = os.environ.get("WINDIR")
+        if windir:
+            fonts_dir = os.path.join(windir, "Fonts")
+            for candidate in ["msyh.ttc", "msyh.ttf", "simsun.ttc", "simsun.ttf", "arial.ttf", "arial.ttc"]:
+                path = os.path.join(fonts_dir, candidate)
+                if os.path.exists(path):
+                    return ImageFont.truetype(path, 30)
+        return ImageFont.load_default(size=30)
+
+    linux_font = find_linux_font_path()
+    if linux_font:
+        try:
+            return ImageFont.truetype(linux_font, 30)
+        except OSError:
+            pass
     return ImageFont.load_default(size=30)
 
 

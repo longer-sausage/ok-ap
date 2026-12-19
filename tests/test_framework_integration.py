@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,12 +14,16 @@ from ok.core import start_controller
 from ok.device.DeviceManager import DeviceManager
 from ok.ui.qt.tasks import config_form
 from ok.ui.qt.tasks.tasks_page import TaskDetail
-from ok.util import win32_window as ok_win32_window
 from ok.util import window as ok_window
 from ok.util.config import Config
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication
+
+if sys.platform == "win32":
+    from ok.util import win32_window as ok_win32_window
+else:
+    ok_win32_window = None  # type: ignore[assignment]
 
 from src.config import config
 from src.core import game_window
@@ -184,6 +189,7 @@ class TestFrameworkIntegration(unittest.TestCase):
             detail.deleteLater()
             app.processEvents()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_native_launcher_passes_arguments_to_windows(self):
         for exe_name in ("AzurPromilia.exe", "AzurPromiliaJP.exe"):
             with TemporaryDirectory(prefix="Azur Promilia ") as directory:
@@ -215,6 +221,7 @@ class TestFrameworkIntegration(unittest.TestCase):
                                     str(exe), "open", prefix + "-start=azurpromilia_launcher", directory, 5
                                 )
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_find_game_hwnd_matches_cn_and_jp_clients(self):
         windows_by_case = (
             ("AzurPromilia.exe", 1001),
@@ -248,6 +255,7 @@ class TestFrameworkIntegration(unittest.TestCase):
                 ):
                     self.assertEqual(game_window.find_game_hwnd(config["windows"], timeout=0.01), target_hwnd)
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_ok_find_hwnd_and_device_manager_recognize_jp_client_with_stale_cn_cache(self):
         jp_hwnd = 24680
         jp_path = r"D:\YostarGames\AZUPRO_JP\AzurPromiliaJP.exe"
@@ -405,6 +413,7 @@ class TestFrameworkIntegration(unittest.TestCase):
             travel.assert_called_once_with(101000, 1010007)
             success.assert_not_called()
 
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_win32_gdi_uses_isolated_dll_handles_without_polluting_global_windll(self):
         import ctypes
         import ctypes.wintypes as wintypes

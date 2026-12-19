@@ -1,4 +1,5 @@
 import ctypes
+import sys
 import unittest
 from threading import Event
 from types import SimpleNamespace
@@ -6,13 +7,21 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 import ok
-from ok.device.capture_methods import bitblt, bitblt_utils, update
-from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.util import window
 
 from src.patches import window_capture_patch as capture
 
+if sys.platform == "win32":
+    from ok.device.capture_methods import bitblt, bitblt_utils, update
+    from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
+else:
+    bitblt = None  # type: ignore[assignment]
+    bitblt_utils = None  # type: ignore[assignment]
+    update = None  # type: ignore[assignment]
+    WindowsGraphicsCaptureMethod = None  # type: ignore[assignment]
 
+
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestWindowCapturePatch(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(ok, "windows_graphics_available"))

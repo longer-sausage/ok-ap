@@ -2073,7 +2073,7 @@ class TestJengaTask(unittest.TestCase):
                     self.assertGreater(later - earlier, 2.8)
                 self.assertTrue(task.enabled)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_prepared_drop_is_cancelled_by_pause_or_rapid_disable_enable(self, foreground):
         for reason in ("pause", "disable_enable", "capture_method", "interaction"):
             with self.subTest(reason=reason):
@@ -2092,7 +2092,7 @@ class TestJengaTask(unittest.TestCase):
                 self.assertFalse(task._drop(42, capture_context=context))
                 task.executor.interaction.send_key_down.assert_not_called()
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     @patch("src.tasks.trigger.auto_jenga_task.time.sleep")
     def test_window_reconnection_releases_key_through_the_original_interaction(self, sleep, foreground):
         task = task_harness()
@@ -2105,7 +2105,7 @@ class TestJengaTask(unittest.TestCase):
         replacement.send_key_up.assert_not_called()
         self.assertIsNone(task._held_key)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     @patch("src.tasks.trigger.auto_jenga_task.time.sleep")
     def test_refused_release_is_retried_without_a_second_drop(self, sleep, foreground):
         task = task_harness()
@@ -2186,7 +2186,7 @@ class TestJengaTask(unittest.TestCase):
             return False
 
         player.update.side_effect = observe
-        with patch("win32gui.GetForegroundWindow", return_value=42):
+        with patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42):
             task.run()
         self.assertEqual(player.update.call_count, 2)
         self.assertEqual(task.next_frame.call_count, 3)
@@ -2245,7 +2245,7 @@ class TestJengaTask(unittest.TestCase):
     def test_registered(self):
         self.assertIn(["src.tasks.trigger.auto_minigame_task", "AutoMinigameTask"], config["trigger_tasks"])
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     @patch("src.tasks.trigger.auto_jenga_task.time.sleep")
     def test_input_uses_interact_key_and_always_releases(self, sleep, foreground):
         task = task_harness()
@@ -2258,7 +2258,7 @@ class TestJengaTask(unittest.TestCase):
         self.assertIsNone(task._held_key)
         self.assertEqual(task.executor.interaction.send_key_up.call_count, 2)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     @patch("src.tasks.trigger.auto_jenga_task.time.perf_counter", return_value=10.02)
     def test_delayed_dispatch_never_sends_expired_prediction(self, clock, foreground):
         task = task_harness()
@@ -2267,7 +2267,7 @@ class TestJengaTask(unittest.TestCase):
         task.executor.interaction.send_key_up.assert_not_called()
         self.assertIsNone(task._held_key)
 
-    @patch("win32gui.GetForegroundWindow", return_value=42)
+    @patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42)
     def test_pause_disable_focus_exit_never_press(self, foreground):
         for reason in ("pause", "disable", "focus", "exit", "destroy"):
             task = task_harness()
@@ -2286,7 +2286,7 @@ class TestJengaTask(unittest.TestCase):
         task = task_harness()
         task.executor.nullable_frame.return_value = np.zeros((1080, 1920, 3), np.uint8)
         task.next_frame = MagicMock()
-        with patch("win32gui.GetForegroundWindow", return_value=42):
+        with patch("src.core.base_mixin.runtime_mixin.get_foreground_window", return_value=42):
             task.run()
         task.next_frame.assert_not_called()
         task.executor.interaction.send_key_down.assert_not_called()

@@ -345,9 +345,9 @@ class TestCharacterManagement(unittest.TestCase):
             capture = Mock()
             capture.get_frame.return_value = self.frame
             device_manager.capture_method = capture
-            self.enterContext(patch("src.core.game_window.win32gui.GetForegroundWindow", return_value=12))
-            self.enterContext(patch("src.core.game_window.win32gui.IsWindow", return_value=True))
-            self.enterContext(patch("src.core.game_window.win32gui.IsIconic", return_value=False))
+            self.enterContext(patch("src.core.game_window.get_foreground_window", return_value=12))
+            self.enterContext(patch("src.core.game_window.is_window", return_value=True))
+            self.enterContext(patch("src.core.game_window.is_window_iconic", return_value=False))
             window = Mock(hwnd=73, top_hwnd=73)
             capture.hwnd_window = window
             device_manager.hwnd_window = window

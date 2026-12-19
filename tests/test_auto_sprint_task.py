@@ -2,6 +2,7 @@
 
 import heapq
 import json
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,7 +11,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-import win32con
 from ok import ExitEvent, Handler, og
 from ok.ui.qt.tasks.config_editors import NumberEditor
 from ok.ui.qt.tasks.config_form import ConfigForm
@@ -21,9 +21,17 @@ from PySide6.QtWidgets import QApplication
 from src.gui.account_config_tab import InMemoryConfig
 from src.tasks.trigger import auto_sprint_task as sprint
 
+if sys.platform == "win32":
+    import win32con
+
+    LEFT, RIGHT = win32con.VK_LSHIFT, win32con.VK_RSHIFT
+    DOWN, UP = win32con.WM_KEYDOWN, win32con.WM_KEYUP
+else:
+    win32con = None  # type: ignore[assignment]
+    LEFT, RIGHT = 0xA0, 0xA1
+    DOWN, UP = 0x0100, 0x0101
+
 COUNT = sprint.CHAR_COUNT_CONFIG_KEY
-LEFT, RIGHT = win32con.VK_LSHIFT, win32con.VK_RSHIFT
-DOWN, UP = win32con.WM_KEYDOWN, win32con.WM_KEYUP
 ONE, TWO, THREE = (KeyCode.from_vk(ord(digit)) for digit in "123")
 
 
@@ -49,6 +57,7 @@ class ManualHandler:
         pass
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class TestAutoSprintTask(unittest.TestCase):
     def setUp(self):
         self.mapping = self.enterContext(patch.object(sprint.key_mapping, "_bindings", {}))

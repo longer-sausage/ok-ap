@@ -43,7 +43,8 @@ dev = [
 package = false
 override-dependencies = [
     "pywin32==311; sys_platform == 'win32'",
-] # Only Windows can install pywin32
+    "python3-xlib==0.15; sys_platform == 'never'",
+] # Only Windows can install pywin32; python3-xlib==0.15 conflicts with python-xlib==0.33
 
 [tool.ty.environment]
 # 应用运行在 Windows。Ubuntu CI 也需要按 Windows 解析 ctypes 和 ok-script 的 Win32 类型。

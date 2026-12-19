@@ -242,4 +242,9 @@ class PhysicalKeyEvent:
 
 > 实测完成后由验收阶段回填命令、结果与日期。
 
-- （待阶段 1–3 实测完成后补录）
+- `2026-12-18`（阶段 1 隔离实测）：`QT_QPA_PLATFORM=xcb DISPLAY=:99 /data/src/ok-ap/.venv/bin/python /home/chenty/Reservoir/tasks/runs/ok-ap-linux-port/checkers/check_stage1.py` 退出码 `0`（`STAGE1_ALL_PASSED`）；`/data/src/ok-ap/.venv/bin/ruff check /data/src/ok-ap/src/platform` 退出码 `0`。
+- `2026-12-19`（阶段 2 & 3 主控独立复验）：
+  - `QT_QPA_PLATFORM=offscreen DISPLAY=:99 OK_AP_LINUX_INPUT=xtest /data/src/ok-ap/.venv/bin/python /home/chenty/Reservoir/tasks/runs/ok-ap-linux-port/checkers/check_stage2.py` 退出码 `0`（`STAGE2_ALL_PASSED`，含全量 1877 项单测 0 失败 0 错误与 53 个 `.py` 文件 `ruff check` 0 错）。
+  - 隔离桌面 `:99` 无 `WINDIR` 环境变量实启 `WindowChoiceApp` Qt6 主窗：主窗 `1200×800` 正常显示并优雅退出（退出码 `0`，截图留存 `/home/chenty/Reservoir/tasks/runs/ok-ap-linux-port/evidence/gui_smoke_99.png`，`196321` 字节）。
+  - 本机 `:0` 运行中 `AzurPromilia.exe` 纯只读验证（零键鼠注入）：`LinuxWindowBackend.find_hwnd` 命中 `0x5800003`（`3840×2400`），`X11ShmCaptureMethod` 连续抓帧成功（`frame_timestamp > 0`），`make_bottom_left_black` + OpenVINO `ONNXPaddleOcr` 实测识别 `['FPS: 59.4']`（`161.1 ms`）。
+  - `sha256sum -c /home/chenty/Reservoir/tasks/runs/ok-ap-linux-port/evidence/criteria.sha256` 退出码 `0`（4/4 通过）。

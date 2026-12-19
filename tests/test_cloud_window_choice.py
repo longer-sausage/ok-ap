@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -7,8 +8,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import win32con
-import win32gui
 from ok import og
 from ok.device.DeviceManager import CHILD_SESSION
 from ok.device.interaction import BaseInteraction
@@ -16,6 +15,13 @@ from ok.ui.qt.shell.connection import ConnectionPopover
 from PySide6.QtWidgets import QApplication, QWidget
 
 from cloud import browser
+
+if sys.platform == "win32":
+    import win32con
+    import win32gui
+else:
+    win32con = None  # type: ignore[assignment]
+    win32gui = None  # type: ignore[assignment]
 from cloud.launcher import CLOUD_BROWSER_KEY, WindowDevices
 from cloud.window_route import SuperQueueTask
 from src.core.game_window import ManualCaptureError, capture_manual_frame
@@ -26,6 +32,7 @@ from src.route.navigation import RouteKeys
 from tests.test_cloud_browser import FIXTURE_ORIGIN, OfflineBrowser
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class WindowChoiceTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("ok.device.DeviceManager.Config", side_effect=lambda _, defaults: defaults.copy()))

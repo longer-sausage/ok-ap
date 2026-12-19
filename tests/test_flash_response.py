@@ -142,7 +142,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         task.combat.state.set_current(0, 10.0)
 
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", side_effect=["red", "yellow"]),
         ):
             monitor = defense._make_monitor()
@@ -203,7 +203,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         task.send_key = Mock(side_effect=[False, True, True])
 
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
         ):
             monitor = defense._make_monitor()
@@ -233,7 +233,7 @@ class TestCombatInterruptActionAndAutoCombatFlash(unittest.TestCase):
         fg_values = iter([1001, 9999, 1001, 1001])
 
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", side_effect=lambda: next(fg_values)),
+            patch("src.combat.flash_defense.get_foreground_window", side_effect=lambda: next(fg_values)),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
         ):
             monitor = defense._make_monitor()
@@ -341,7 +341,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
 
         colors = next_frame_gen()
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", side_effect=lambda _f: next(colors)),
         ):
             runner = threading.Thread(target=task.run, daemon=True)
@@ -443,7 +443,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         self.assertNotIn(task.combat, scene.checked)
 
         task.combat.state.active = True
-        with patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001):
+        with patch("src.combat.flash_defense.get_foreground_window", return_value=1001):
             self.assertFalse(defense._execute_flash_defense("red", monitor=stale_monitor))
         task.send_key.assert_not_called()
 
@@ -466,7 +466,7 @@ class TestAsyncFlashDefenseMonitor(unittest.TestCase):
         task = AutoCombatTask(executor, SimpleNamespace(tr=str))
         task.combat.state.active = True
         defense = CombatFlashDefense(task.combat, task._flash_settings())
-        with patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001):
+        with patch("src.combat.flash_defense.get_foreground_window", return_value=1001):
             self.assertFalse(defense._execute_flash_defense("red"))
         interaction.send_key_down.assert_called_once_with("lshift")
         interaction.send_key_up.assert_not_called()
@@ -505,7 +505,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
             FLASH_PARRY_KEY: "mouse_right",
         }
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", side_effect=["red", "yellow", "yellow"]),
         ):
             monitor = task._defense.make_monitor()
@@ -548,7 +548,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         self.assertTrue(combat_task._flash_settings().enabled)
 
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
         ):
             standalone_monitor = flash_task._defense.make_monitor()
@@ -690,7 +690,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         combat_task.combat.acquire_target = Mock(side_effect=lambda: check_suppression("auto_lock"))
 
         with (
-            patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001),
+            patch("src.combat.flash_defense.get_foreground_window", return_value=1001),
             patch("src.combat.flash_defense.read_combat_flash", return_value="red"),
             patch("src.combat.combat.has_kibo_target_lock", return_value=False),
         ):
@@ -785,7 +785,7 @@ class TestStandaloneAutoFlashDefenseTask(unittest.TestCase):
         flash_task.send_key = Mock(side_effect=lambda *args, **kwargs: events.append("send_key") or True)
         monitor = flash_task._defense.make_monitor()
 
-        with patch("src.combat.flash_defense.win32gui.GetForegroundWindow", return_value=1001):
+        with patch("src.combat.flash_defense.get_foreground_window", return_value=1001):
             self.assertTrue(flash_task._defense._execute_flash_defense("red", monitor=monitor))
             self.assertEqual(events, ["lock_enter", "send_key", "lock_exit"])
 

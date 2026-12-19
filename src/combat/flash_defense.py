@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import win32gui
 from ok.task.exceptions import HotkeyConfigException
 
 from src.combat.combat_events import CombatEvent, InterruptKind
@@ -16,6 +15,7 @@ from src.image.combat_flash import read_combat_flash
 from src.interaction.child_session import is_child_session_window
 from src.interaction.key import InputReleaseError, release_held_input
 from src.interaction.mouse import InputFocusError
+from src.platform.window import get_foreground_window
 
 if TYPE_CHECKING:
     from src.combat.combat import Combat
@@ -105,7 +105,7 @@ class _BaseFlashDefense:
         window = getattr(interaction, "hwnd_window", None)
         if window is not None and is_child_session_window(window):
             return bool(window.exists and window.is_foreground())
-        foreground = win32gui.GetForegroundWindow()
+        foreground = get_foreground_window()
         return bool(window and foreground and foreground in (window.hwnd, getattr(window, "top_hwnd", None)))
 
     def _is_executor_ready(self) -> bool:

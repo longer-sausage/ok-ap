@@ -630,7 +630,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
         frames.side_effect = ["start", "save"]
         locator = self.enterContext(patch("src.route.navigation.MinimapLocator"))
         locator.return_value.locate.side_effect = positions
-        self.enterContext(patch("src.route.navigation.win32api.GetAsyncKeyState", return_value=0))
+        self.enterContext(patch("src.route.navigation.get_async_key_state", return_value=0))
 
         def loop(**kwargs):
             yield None
@@ -661,7 +661,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
     def test_recording_ignores_space_pressed_in_editor_when_game_regains_focus(self):
         task, control, _ = self.recording([self.start, self.site, self.site])
         task.hwnd.is_foreground.side_effect = [False, False, True, False]
-        with patch("src.route.navigation.win32api.GetAsyncKeyState", return_value=1):
+        with patch("src.route.navigation.get_async_key_state", return_value=1):
             path = task._record_motion(self.route, 0, control, Mock())
         self.assertFalse(any(pose.jump for pose in path))
         task.hwnd.bring_to_front.assert_not_called()
@@ -986,9 +986,9 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
         frame = object()
         task.executor.method.get_frame.return_value = frame
         with (
-            patch("src.core.game_window.win32gui.IsWindow", return_value=True),
-            patch("src.core.game_window.win32gui.IsIconic", return_value=False),
-            patch("src.route.navigation.win32gui.GetForegroundWindow", return_value=12),
+            patch("src.core.game_window.is_window", return_value=True),
+            patch("src.core.game_window.is_window_iconic", return_value=False),
+            patch("src.route.navigation.get_foreground_window", return_value=12),
         ):
             self.assertIs(BaseRouteTask._recording_frame(task), frame)
 

@@ -15,7 +15,6 @@ import json
 import os
 import struct
 import time
-import winreg
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from functools import wraps
@@ -27,6 +26,12 @@ from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 
 from src.interaction.key_mapping import key_mapping, normalize_key
+from src.platform import IS_WINDOWS
+
+if IS_WINDOWS:
+    import winreg
+else:
+    winreg = None  # type: ignore[assignment]
 
 logger = Logger.get_logger(__name__)
 
@@ -62,6 +67,8 @@ def child_session_launch_arguments(app_config: Mapping[str, Any] | None = None, 
 
 def is_child_session_window(window) -> bool:
     """Return True when ``window`` represents a game running in a Windows child session."""
+    if not IS_WINDOWS:
+        return False
     return getattr(window, "is_child_session", False) is True
 
 
@@ -78,6 +85,8 @@ def child_session_window_id(window) -> int:
 
 def is_child_session_interaction(interaction) -> bool:
     """Return True when ``interaction`` sends input to a child-session agent."""
+    if not IS_WINDOWS:
+        return False
     return isinstance(interaction, ChildSessionInteraction)
 
 
@@ -88,6 +97,8 @@ def agent_key_name(target: str) -> str:
 
 def device_uses_child_session(device_manager, device=None) -> bool:
     """Return True when ``device_manager`` is actively routing the Windows game through a child session."""
+    if not IS_WINDOWS:
+        return False
     if device is not None and device.get("device") != "windows":
         return False
     uses_fn = getattr(device_manager, "uses_child_session", None)
@@ -318,19 +329,24 @@ _RUN32_KEY = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
 _UWP_STARTUP_ROOT = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData"
 _UWP_PROTECTED_PREFIXES = ("microsoft.windows.", "microsoftwindows.")
 
-_ROOT_NAMES = {
-    winreg.HKEY_CURRENT_USER: "HKCU",
-    winreg.HKEY_LOCAL_MACHINE: "HKLM",
-}
-_NAME_TO_ROOT = {name: root for root, name in _ROOT_NAMES.items()}
-_GUARD_REGISTRY_ENTRIES: tuple[tuple[int, str], ...] = (
-    (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun"),
-    (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRunOnce"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRun"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRunOnce"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRunOnce"),
-)
+if IS_WINDOWS:
+    _ROOT_NAMES = {
+        winreg.HKEY_CURRENT_USER: "HKCU",
+        winreg.HKEY_LOCAL_MACHINE: "HKLM",
+    }
+    _NAME_TO_ROOT = {name: root for root, name in _ROOT_NAMES.items()}
+    _GUARD_REGISTRY_ENTRIES: tuple[tuple[int, str], ...] = (
+        (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun"),
+        (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRunOnce"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRun"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRunOnce"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRunOnce"),
+    )
+else:
+    _ROOT_NAMES = {}
+    _NAME_TO_ROOT = {}
+    _GUARD_REGISTRY_ENTRIES = ()
 _TASK_ENUM_HIDDEN = 1
 _TASK_TRIGGER_LOGON = 9
 _TASK_TRIGGER_SESSION_STATE_CHANGE = 11
@@ -950,6 +966,8 @@ def _start_services(service_names: Sequence[str], *, wait_stop_timeout: float = 
 
 def recover_stale_logon_guard(state_path: str | None = None) -> bool:
     """Restore any policies, StartupApproved entries, UWP tasks, logon tasks, or services left guarded."""
+    if not IS_WINDOWS:
+        return False
     import psutil
 
     path = state_path or _logon_guard_state_path()

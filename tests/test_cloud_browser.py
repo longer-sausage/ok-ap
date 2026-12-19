@@ -1,5 +1,6 @@
 import asyncio
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -10,10 +11,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import numpy as np
-import win32gui
 from ok.util.config import Config
 
 from cloud import browser, launcher
+
+if sys.platform == "win32":
+    import win32gui
+else:
+    win32gui = None  # type: ignore[assignment]
 from cloud.route import SuperQueueTask
 from main_cloud import main
 from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation
@@ -53,6 +58,7 @@ class OfflineBrowser(browser.BrowserSession):
         await page.goto(FIXTURE_ORIGIN + "/cloudgame")
 
 
+@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
 class BrowserTests(unittest.TestCase):
     def setUp(self):
         self.bindings = self.enterContext(patch.object(key_mapping, "_bindings", {}))

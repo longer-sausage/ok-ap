@@ -44,10 +44,7 @@ from __future__ import annotations
 import threading
 from time import monotonic
 
-import win32con
-import win32gui
 from ok import Handler, Logger, TriggerTask
-from pynput import keyboard
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -58,7 +55,18 @@ from src.image.glow_target_detector import (
     GLOW_COLOR_LABELS,
     GlowTargetDetector,
 )
+from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform.window import get_foreground_window
 from src.tasks.trigger.star_link_state import set_star_link_visible
+
+if IS_WINDOWS:
+    import win32con
+    import win32gui
+    from pynput import keyboard
+else:
+    win32con = None  # type: ignore[assignment]
+    win32gui = None  # type: ignore[assignment]
+    keyboard = None  # type: ignore[assignment]
 
 logger = Logger.get_logger(__name__)
 
@@ -77,8 +85,39 @@ E_TOGGLE_DEBOUNCE = 0.2  # 秒，防止一次物理按键触发多次 toggle
 SCENE_POLL_INTERVAL = 0.1  # 秒，常驻 Handler 维护识别状态的轮询间隔
 E_TOGGLE_MAX_AGE = 2 * SCENE_POLL_INTERVAL
 E_VK = ord("E")
-INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if IS_WINDOWS else (0x10 | 0x02)
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if IS_WINDOWS else (0x0100, 0x0104)
+
+
+class _LinuxKeySubscription:
+    """将 LinuxKeyMonitor.subscribe 适配为与 pynput Listener 一致的启停接口（见 docs/INTERFACE_LINUX.md §5）。"""
+
+    def __init__(self, callback):
+        self._callback = callback
+        self._unsubscribe = None
+        self._alive = False
+
+    def start(self) -> None:
+        if self._alive:
+            return
+        from src.platform.linux_evdev import get_key_monitor
+
+        monitor = get_key_monitor()
+        monitor.start()
+        self._unsubscribe = monitor.subscribe(self._callback)
+        self._alive = True
+
+    def wait(self) -> None:
+        pass
+
+    def stop(self) -> None:
+        self._alive = False
+        unsubscribe, self._unsubscribe = self._unsubscribe, None
+        if unsubscribe is not None:
+            unsubscribe()
+
+    def is_alive(self) -> bool:
+        return self._alive
 
 
 class _StarLinkEInput:
@@ -98,8 +137,21 @@ class _StarLinkEInput:
         self._scene_frame: object = None
         self._last_toggle_at = 0.0
         self._closed = False
-        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        if IS_LINUX:
+            self.listener = _LinuxKeySubscription(self._on_linux_key)
+        else:
+            self.listener = keyboard.Listener(win32_event_filter=self._filter)
         self._handler = Handler(task.executor.exit_event, name="star-link-e-toggle", daemon=True)
+
+    def _on_linux_key(self, event) -> None:
+        if not event.down or event.vk != E_VK:
+            return
+        with self._lock:
+            if self._closed:
+                return
+            now = monotonic()
+            if self._star_link_detected_at is not None and now - self._star_link_detected_at <= E_TOGGLE_MAX_AGE:
+                self._toggle_requested_at = now
 
     def start(self) -> None:
         self.listener.start()
@@ -188,7 +240,7 @@ class _StarLinkEInput:
             self.task.enabled  # 任务禁用时 E 不改变状态
             and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and hwnd
-            and win32gui.GetForegroundWindow() == hwnd
+            and get_foreground_window() == hwnd
             and not executor.paused
             and not executor.exit_event.is_set()
         )
