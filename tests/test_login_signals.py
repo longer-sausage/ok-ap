@@ -59,26 +59,21 @@ class TestLoginSignals(unittest.TestCase):
         self.assertTrue(_is_page_login_visible(cv2.imdecode(encoded, cv2.IMREAD_COLOR), self.features))
         self.assertFalse(_is_page_login_visible(np.roll(frame, -300, axis=0), self.features))
 
-    def test_each_icon_still_works_when_prompt_is_hidden(self):
-        frame = screen("20261201_194738")
-        for y in (466, 704):
-            with self.subTest(y=y):
-                isolated = np.zeros_like(frame)
-                isolated[y : y + 40, 1810:1880] = frame[y : y + 40, 1810:1880]
-                self.assertTrue(_is_page_login_visible(isolated, self.features))
+    def test_shifted_settings_without_journey_prompt(self):
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        frame[570:600, 1825:1864] = screen("20261201_194738")[466:496, 1825:1864]
+        self.assertTrue(_is_page_login_visible(frame, self.features))
+        self.assertTrue(self.task._ui_page_appear_in_frame(page_login, frame))
+        self.assertEqual(_title_point(self.task, frame), (963, 963))
+        self.assertFalse(_is_page_login_visible(np.roll(frame, -900, axis=1), self.features))
 
-    def test_shifted_toolbar_without_journey_prompt(self):
-        lower = screen("20260915_200549")
-        shifted = np.zeros_like(lower)
-        shifted[570:600, 1825:1864] = screen("20261201_194738")[466:496, 1825:1864]
-        # The lower toolbar has its exit button around y=931 instead of y=704.
-        lower[:, :1800] = 0
-        lower[:910, :] = 0
-        for frame in (lower, shifted):
-            self.assertTrue(_is_page_login_visible(frame, self.features))
-            self.assertTrue(self.task._ui_page_appear_in_frame(page_login, frame))
-            self.assertEqual(_title_point(self.task, frame), (963, 963))
-            self.assertFalse(_is_page_login_visible(np.roll(frame, -900, axis=1), self.features))
+    def test_exit_icon_stays_separate_from_page_detection(self):
+        frame = screen("20260915_200549")
+        frame[:, :1800] = 0
+        frame[:910, :] = 0
+        self.assertTrue(self.task._has_login_out_button(frame))
+        self.assertFalse(_is_page_login_visible(frame, self.features))
+        self.assertIsNone(_title_point(self.task, frame))
 
     def test_popups_main_and_blank_do_not_trigger_navigation(self):
         for stamp in ("20260915_215005", "20260916_022346", "20260918_224930", None):
