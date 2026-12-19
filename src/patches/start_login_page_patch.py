@@ -83,27 +83,22 @@ def _is_page_login_visible(frame, feature_set, page=None) -> bool:
     if frame is None or feature_set is None:
         return False
     target_page = _get_login_page() if page is None else page
-    features = getattr(target_page, "check_feature", None)
-    if features is None:
-        return False
     if getattr(frame, "ndim", 0) < 2:
         return False
     height, width = frame.shape[:2]
     if width <= 0 or height <= 0:
         return False
 
-    check_kwargs = dict(getattr(target_page, "check_kwargs", None) or {})
-    rel_box = getattr(target_page, "relative_box", None)
-    if rel_box is not None:
-        x1, y1, x2, y2 = rel_box
-        check_kwargs["box"] = relative_box(width, height, x1, y1, to_x=x2, to_y=y2)
+    box = None
+    if target_page.relative_box is not None:
+        x1, y1, x2, y2 = target_page.relative_box
+        box = relative_box(width, height, x1, y1, to_x=x2, to_y=y2)
 
-    feature_list = features if isinstance(features, (list, tuple)) else (features,)
-    for feature in feature_list:
-        feature_name = _resolve_feature_name(feature, width)
-        if feature_set.find_feature(frame, feature_name, limit=1, **check_kwargs):
-            return True
-    return False
+    def find(feature, **kwargs):
+        name = _resolve_feature_name(feature, width)
+        return bool(feature_set.find_feature(frame, name, limit=1, **kwargs))
+
+    return target_page.matches(find, box)
 
 
 @cache

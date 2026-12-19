@@ -43,16 +43,16 @@ class TestLoginScreen(unittest.TestCase):
                 self.assertIsNotNone(frame)
                 self.assertFalse(_is_page_login_visible(frame, self.features, page=page_login))
 
-    def test_page_login_uses_login_setting_without_login_out_fallback(self):
+    def test_page_login_uses_two_toolbar_icons_without_login_out_fallback(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         feature_set = Mock()
         feature_set.find_feature.side_effect = lambda _f, name, **kwargs: (
-            [object()] if name == FeatureList.login_setting.value else []
+            [object()] if name in (FeatureList.login_setting.value, FeatureList.login_bell.value) else []
         )
         self.assertTrue(_is_page_login_visible(frame, feature_set, page=page_login))
         self.assertEqual(
             [c.args[1] for c in feature_set.find_feature.call_args_list],
-            [FeatureList.login_setting.value],
+            [FeatureList.login_setting.value, FeatureList.login_bell.value],
         )
 
     def test_handle_login_clicks_when_page_login_matches_without_login_out(self):
@@ -61,21 +61,25 @@ class TestLoginScreen(unittest.TestCase):
         task._logged_in = False
         task._has_login_out_button = Mock(return_value=False)
         task._ui_page_appear_in_frame = Mock(return_value=True)
+        task.box_of_screen = Mock(return_value=object())
         task.click = Mock()
 
         self.assertTrue(task.handle_login(frame))
         task._ui_page_appear_in_frame.assert_called_once_with(page_login, frame)
-        task.click.assert_called_once_with(0.5, 0.5)
+        task.box_of_screen.assert_called_once_with(0.4786, 0.8722, 0.5245, 0.9120)
+        task.click.assert_called_once_with(task.box_of_screen.return_value)
 
     def test_cloud_title_point_uses_page_login_features_and_relative_box(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         task = SimpleNamespace(
             find_feature=Mock(
-                side_effect=lambda feat, frame=None, **kw: [object()] if feat == FeatureList.login_setting else []
+                side_effect=lambda feat, frame=None, **kw: (
+                    [object()] if feat in (FeatureList.login_setting, FeatureList.login_mj) else []
+                )
             )
         )
         self.assertEqual(_title_point(task, frame), (round(0.5015 * 1920), round(0.8921 * 1080)))
-        self.assertEqual(task.find_feature.call_count, 1)
+        self.assertEqual(task.find_feature.call_count, 3)
         assert page_login.relative_box is not None
         expected_box = relative_box(
             1920, 1080, *page_login.relative_box[:2], to_x=page_login.relative_box[2], to_y=page_login.relative_box[3]

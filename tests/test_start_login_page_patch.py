@@ -135,7 +135,9 @@ class TestStartLoginPagePatch(unittest.TestCase):
                 method.get_frame.side_effect = [np.zeros_like(login), login]
                 features = Mock()
                 features.find_feature.side_effect = lambda frame, name, **kw: (
-                    [object()] if frame is login and name == FeatureList.login_setting.value else []
+                    [object()]
+                    if frame is login and name in (FeatureList.login_setting.value, FeatureList.login_bell.value)
+                    else []
                 )
                 controller, _, _, _ = self._build_controller_env(
                     connected=False, capture_method=method, feature_set=features, mock_ready=False
@@ -509,7 +511,9 @@ class TestStartLoginPagePatch(unittest.TestCase):
 
         feature_set = Mock()
         feature_set.find_feature.side_effect = lambda frame, name, **kwargs: (
-            [object()] if frame is login_frame and name == FeatureList.login_setting.value else []
+            [object()]
+            if frame is login_frame and name in (FeatureList.login_setting.value, FeatureList.login_bell.value)
+            else []
         )
 
         controller, device_manager, communicate, _ = self._build_controller_env(
@@ -547,10 +551,12 @@ class TestStartLoginPagePatch(unittest.TestCase):
         feature_set = Mock()
         feature_set.find_feature.side_effect = [[], [object()]]
 
-        custom_page = Page.__new__(Page)
-        custom_page.check_feature = [FeatureList.login_in, FeatureList.login_out]
-        custom_page.check_kwargs = {"threshold": 0.9}
-        custom_page.relative_box = (0.9, 0.6, 1.0, 0.8)
+        with patch.dict(Page.all_pages):
+            custom_page = Page(
+                [FeatureList.login_in, FeatureList.login_out],
+                check_kwargs={"threshold": 0.9},
+                relative_box=(0.9, 0.6, 1.0, 0.8),
+            )
 
         self.assertTrue(start_login_page_patch._is_page_login_visible(frame, feature_set, page=custom_page))
         self.assertEqual(feature_set.find_feature.call_count, 2)
