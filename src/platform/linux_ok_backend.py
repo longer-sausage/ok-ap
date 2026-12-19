@@ -637,6 +637,8 @@ class LinuxHwndWindow:
             client_width, client_height = self.client_width, self.client_height
             width, height, scaling = self.width, self.height, self.scaling
             wine_ox, wine_oy = self._wine_client_offset
+            eff_real_x, eff_real_y = self.real_x_offset, self.real_y_offset
+            eff_real_w, eff_real_h = self.real_width, self.real_height
 
             dm_config = getattr(self.device_manager, "config", None) or {}
             selected_exe = dm_config.get("selected_exe") if hasattr(dm_config, "get") else None
@@ -664,10 +666,10 @@ class LinuxHwndWindow:
 
             if find_hwnd_res > 0:
                 self.hwnds = hwnds
-                self.real_x_offset = real_x_offset
-                self.real_y_offset = real_y_offset
-                self.real_width = real_width
-                self.real_height = real_height
+                eff_real_x = real_x_offset
+                eff_real_y = real_y_offset
+                eff_real_w = real_width
+                eff_real_h = real_height
                 top_hwnd_info = self._top_hwnd_info(hwnds)
                 self.top_hwnd = top_hwnd_info[0] if top_hwnd_info else self.hwnd
                 self.top_offset_x = 0
@@ -689,13 +691,19 @@ class LinuxHwndWindow:
                     client_width, client_height = width, height
                     if (
                         (wine_ox != 0 or wine_oy != 0)
-                        and self.real_x_offset == 0
-                        and self.real_y_offset == 0
-                        and self.real_width == window_width
-                        and self.real_height == window_height
+                        and eff_real_x == 0
+                        and eff_real_y == 0
+                        and eff_real_w == window_width
+                        and eff_real_h == window_height
                     ):
-                        self.real_width = client_width
-                        self.real_height = client_height
+                        eff_real_w = client_width
+                        eff_real_h = client_height
+                    self.real_x_offset, self.real_y_offset, self.real_width, self.real_height = (
+                        eff_real_x,
+                        eff_real_y,
+                        eff_real_w,
+                        eff_real_h,
+                    )
                     if self.frame_aspect_ratio != 0 and height != 0:
                         window_ratio = width / height
                         if window_ratio < self.frame_aspect_ratio:
