@@ -29,6 +29,9 @@ class TestShinyRecheck(unittest.TestCase):
         self.hud = self.enterContext(patch("src.route.shiny_recheck.party_and_minimap_visible", return_value=True))
 
     def trigger(self):
+        # Upstream now requires distinct captures for minimap pins as well.
+        if self.initial.return_value == (MAP,):
+            self.scheduler.on_frame(self.frame.copy())
         self.scheduler.on_frame(self.frame)
 
     def configure(self, *windows):
@@ -190,6 +193,12 @@ class TestShinyRecheck(unittest.TestCase):
         evidence = self.scheduler._evidence
         assert evidence is not None
         self.assertEqual(evidence[1], (MAP,))
+
+    def test_repeated_minimap_capture_cannot_start_review(self):
+        self.task.executor.method.frame_timestamp = 1.0
+        self.configure(CLEAR, CLEAR)
+        self.scheduler.go_to_point(0)
+        self.task.loop.assert_not_called()
 
     def test_preview_uses_default_confirmation(self):
         self.task.running_route_key = None

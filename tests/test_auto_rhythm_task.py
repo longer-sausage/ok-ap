@@ -603,6 +603,33 @@ class TestRhythmTaskLifecycle(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("win32gui.GetForegroundWindow", return_value=123))
 
+    def test_partial_chord_retries_only_while_the_note_is_still_requested(self):
+        task = task_harness()
+        device = task.executor.interaction
+        device.send_key_down.side_effect = [True, False, True, False]
+        task._set_keys(123, ("a", "d"))
+        self.assertEqual(task._held_keys, {"a"})
+        task._set_keys(123, ("a", "d"))
+        self.assertEqual(task._held_keys, {"a", "d"})
+        task._set_keys(123, ())
+        task._set_keys(123, ("a",))
+        task._set_keys(123, ())
+        self.assertEqual([arg.args[0] for arg in device.send_key_down.call_args_list], ["a", "d", "d", "a"])
+        self.assertFalse(task._held_keys)
+
+    def test_device_change_cancels_and_retries_release_only_on_the_original_device(self):
+        task = task_harness()
+        device = task.executor.interaction
+        device.send_key_up.side_effect = [False, True]
+        task._set_keys(123, ("a",))
+        task.executor.interaction = MagicMock()
+        task._set_keys(123, ("d",))
+        self.assertTrue(task._cancel.is_set())
+        self.assertFalse(task._held_keys)
+        self.assertEqual(device.send_key_up.call_count, 2)
+        task.executor.interaction.send_key_up.assert_not_called()
+        task.executor.interaction.send_key_down.assert_not_called()
+
     def test_retrigger_only_releases_the_new_notes_keys(self):
         task = task_harness()
         task._set_keys(123, ("a", "d"))
