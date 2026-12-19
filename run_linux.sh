@@ -24,6 +24,14 @@ fi
 
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-xcb}"
 
+# Build optional in-Wine background bridge artifacts when go/gcc are available (see docs/INTERFACE_LINUX.md §1.9)
+BRIDGE_DIR="$SCRIPT_DIR/src/platform/wine_bridge"
+if [[ ! -f "$BRIDGE_DIR/bin/wine_bridge.exe" || ! -f "$BRIDGE_DIR/bin/libwine_bg_shim.so" ]]; then
+    if command -v go >/dev/null 2>&1 && command -v gcc >/dev/null 2>&1 && [[ -x "$BRIDGE_DIR/build.sh" ]]; then
+        "$BRIDGE_DIR/build.sh" >/dev/null || echo "Warning: wine_bridge build failed; falling back to uinput/xtest." >&2
+    fi
+fi
+
 ENTRY="main.py"
 if [[ $# -gt 0 ]]; then
     case "$1" in

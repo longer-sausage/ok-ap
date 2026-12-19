@@ -306,3 +306,7 @@ python/
 ############################
 # 🤖 AI 助手本地工作目录
 .workbuddy/
+
+############################
+# 🍷 Linux Wine 桥接构建产物
+/src/platform/wine_bridge/bin/

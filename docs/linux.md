@@ -57,7 +57,11 @@ uv sync
 
 | 环境变量 | 说明 |
 |---|---|
-| `OK_AP_LINUX_INPUT` | 输入后端模式：`auto`（默认，优先 `uinput` 否则回退 `xtest`）、`uinput`、`xtest` |
+| `OK_AP_LINUX_INPUT` | 输入后端模式：`auto`（默认，Wine 窗口优先 `wine` 桥，否则 `uinput` / `xtest`）、`wine`、`uinput`、`xtest` |
+| `OK_AP_WINE_BRIDGE_EXE` | 覆盖 `wine_bridge.exe` 路径（默认 `src/platform/wine_bridge/bin/wine_bridge.exe`） |
+| `OK_AP_WINE_BG_SHIM` | 覆盖 `libwine_bg_shim.so` 路径（默认 `src/platform/wine_bridge/bin/libwine_bg_shim.so`） |
+| `WINE_BG_SHIM_FLAG` | 后台垫片热开关标志文件路径（默认 `/tmp/ok-ap-wine-bg.flag`；删除文件即恢复纯手玩） |
+| `OK_AP_WINE_BIN` | 显式指定用于启动 `wine_bridge.exe` 的 `wine` 可执行文件路径 |
 | `OK_AP_CLOUD_BROWSER` | 指定云游戏使用的 Chromium 内核浏览器路径或命令名（优先于默认候选列表） |
 | `OK_AP_SECRET_KEY_PATH` | 工坊凭证加密主密钥文件路径（默认存放在 `~/.config/ok-ap/secret.key`，权限强制 `0600`） |
 | `DISPLAY` / `XAUTHORITY` | X11 / XWayland 显示地址与认证文件（`run_linux.sh` 会自动探测 XWayland auth） |
@@ -81,3 +85,23 @@ uv sync
 - **捕获后端**：Linux 默认使用 `X11Shm`（XShm 共享内存抓帧，不可用时自动回退 `XGetImage`），兼容 Wine / Proton 下的游戏窗口。
 - **凭证存储**：Linux 工坊登录令牌使用 AES-256-GCM 绑定 origin 作为 AAD 加密存储（替代 Windows DPAPI）。
 - **原生 Wayland 扩展**：未来如需接入 PipeWire Portal 抓帧或 libei 输入，可按 [`docs/INTERFACE_LINUX.md`](./INTERFACE_LINUX.md) §5 扩展点直接注册，无需改动上层任务。
+
+## 8. Wine 内真后台模式（零抢焦点 / 零动真光标）
+
+对运行在 Wine / Proton 下的游戏窗口，`src/platform/wine_bridge/` 提供了纯 Go `wine_bridge.exe` 与 `LD_PRELOAD` Xlib 垫片 `libwine_bg_shim.so`（契约见 [`docs/INTERFACE_LINUX.md`](./INTERFACE_LINUX.md) §1.9）：
+
+```bash
+# 1. 手动编译（run_linux.sh 在检测到产物缺失时也会自动调用）
+./src/platform/wine_bridge/build.sh
+
+# 2. 启动游戏时挂上垫片与热开关文件（保留完整 Proton/DXVK 环境）
+touch /tmp/ok-ap-wine-bg.flag
+LD_PRELOAD="$PWD/src/platform/wine_bridge/bin/libwine_bg_shim.so" \
+WINE_BG_SHIM_FLAG=/tmp/ok-ap-wine-bg.flag \
+/data/AzurPromilia/run-azur-promilia.sh
+
+# 3. 切回纯手玩时只需删除开关文件（无需重启游戏）
+rm -f /tmp/ok-ap-wine-bg.flag
+```
+
+`ok-ap` 在 `auto`（默认）或 `OK_AP_LINUX_INPUT=wine` 模式下会自动从目标游戏 `/proc/<pid>/environ` 读取 `WINEPREFIX` 与垫片变量，将 `wine_bridge.exe` 接入同一 `wineserver`，不经过 Wayland 输入栈。

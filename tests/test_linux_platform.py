@@ -484,3 +484,160 @@ class TestLinuxWorkshopCryptoAndCloudBrowser(unittest.TestCase):
             self.assertIsNone(main_window_mod.MainWindow._get_dwm_accent_color())
             self.assertNotIn("WINDIR", os.environ)
             self.assertFalse(hasattr(ctypes, "windll"))
+
+
+@unittest.skipUnless(IS_LINUX, "Linux-only test suite")
+class TestLinuxWineBridgeBackend(unittest.TestCase):
+    def test_helpers_vk_steps_and_env_detection(self):
+        from src.platform.linux_wine_bridge import (
+            detect_shim_env,
+            detect_wine_binary,
+            read_proc_environ,
+            resolve_win32_vk,
+            split_mouse_rel_steps,
+        )
+
+        self.assertEqual(read_proc_environ(0), {})
+        env_self = read_proc_environ(os.getpid())
+        self.assertIn("PATH", env_self)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_bin = Path(tmpdir) / "files" / "bin"
+            fake_dll = Path(tmpdir) / "files" / "lib" / "wine"
+            fake_bin.mkdir(parents=True)
+            fake_dll.mkdir(parents=True)
+            wine_exe = fake_bin / "wine"
+            wine_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+            wine_exe.chmod(0o755)
+            self.assertEqual(detect_wine_binary({"WINEDLLPATH": str(fake_dll)}), str(wine_exe))
+
+            shim_env = detect_shim_env({"LD_PRELOAD": "/tmp/libwine_bg_shim.so"})
+            self.assertEqual(shim_env["LD_PRELOAD"], "/tmp/libwine_bg_shim.so")
+            self.assertIn("WINE_BG_SHIM_FLAG", shim_env)
+
+        self.assertEqual(resolve_win32_vk("esc"), (27, False))
+        self.assertEqual(resolve_win32_vk("s"), (ord("S"), False))
+        self.assertEqual(resolve_win32_vk("up"), (38, True))
+        self.assertEqual(resolve_win32_vk("rctrl"), (17, True))
+        with self.assertRaises(ValueError):
+            resolve_win32_vk("nonexistent_key_xyz")
+
+        self.assertEqual(split_mouse_rel_steps(0, 0, requested_steps=1, max_step=8), 1)
+        self.assertEqual(split_mouse_rel_steps(200, 0, requested_steps=5, max_step=8), 25)
+        self.assertEqual(split_mouse_rel_steps(-16, 12, requested_steps=5, max_step=8), 5)
+
+    def test_backend_rpc_actions_and_release_all(self):
+        from src.platform.linux_wine_bridge import WineBridgeBackend
+
+        fake_x11 = SimpleNamespace(
+            get_window_title=lambda _wid: "AzurPromilia",
+            get_window_bounds=lambda _wid: (0, 0, 3840, 2400, 3840, 2400, 1.0),
+        )
+        backend = WineBridgeBackend(x11=fake_x11)
+        calls: list[dict] = []
+
+        def fake_rpc(payload):
+            calls.append(dict(payload))
+            cmd = payload["cmd"]
+            if cmd == "ping":
+                return {"ok": True, "fg": "0x20122", "cursor": [100, 200]}
+            if cmd == "list_windows":
+                return {
+                    "ok": True,
+                    "windows": [
+                        {"hwnd": "0x20122", "title": "AzurPromilia", "class": "UnityWndClass", "x": 10, "y": 20, "width": 3840, "height": 2400}
+                    ],
+                }
+            return {"ok": True}
+
+        backend._hwnd_map[0x5A00003] = "0x20122"
+        backend._client_origins[0x5A00003] = (10, 20)
+        backend._is_connected = lambda: True  # type: ignore[method-assign]
+        backend._rpc_locked = fake_rpc  # type: ignore[method-assign]
+
+        self.assertTrue(backend.is_wine_foreground(0x5A00003))
+        self.assertEqual(backend.get_cursor_pos(), (100, 200))
+        self.assertEqual(backend.client_to_screen(0x5A00003, 5, 6), (15, 26))
+        self.assertTrue(backend.key_down("w"))
+        self.assertTrue(backend.post_mouse_down(0x5A00003, 30, 40, "left"))
+        self.assertTrue(backend.mouse_move_rel(200, 0, steps=5, delay_ms=8))
+        self.assertTrue(backend.mouse_wheel(2))
+        backend.release_all()
+
+        cmds = [c["cmd"] for c in calls]
+        self.assertIn("key_down", cmds)
+        self.assertIn("post_mouse_down", cmds)
+        self.assertIn("mouse_move_rel", cmds)
+        self.assertIn("mouse_wheel", cmds)
+        self.assertIn("key_up", cmds)
+        self.assertIn("mouse_up", cmds)
+        rel_call = next(c for c in calls if c["cmd"] == "mouse_move_rel")
+        self.assertEqual(rel_call["steps"], 25)
+        backend.close()
+
+    def test_mouse_and_game_interaction_route_through_wine_bridge(self):
+        from src.interaction import game_interaction, mouse
+
+        bridge = MagicMock()
+        bridge.is_wine_foreground.return_value = True
+        bridge.get_cursor_pos.return_value = (150, 250)
+        bridge.client_to_screen.side_effect = lambda _wid, x, y: (x, y)
+        bridge.mouse_move_rel.return_value = True
+
+        with (
+            patch("src.platform.linux_wine_bridge.resolve_wine_bridge_for_window", return_value=bridge),
+            patch.object(mouse.platform_window, "activate_window") as mock_activate,
+            patch.object(mouse.platform_window, "get_foreground_window", return_value=999),
+        ):
+            self.assertTrue(mouse.ensure_foreground(42, activate=True))
+            mock_activate.assert_not_called()
+            mouse.require_pointer_target(42, (150, 250))
+            with self.assertRaises(mouse.InputFocusError):
+                mouse.require_pointer_target(42, (999, 999))
+            self.assertTrue(mouse.active_and_send_mouse_delta(42, dx=160, dy=0, steps=5, delay=0.008))
+            bridge.mouse_move_rel.assert_called_once_with(160, 0, steps=5, delay_ms=8)
+
+        fake_x11 = SimpleNamespace(
+            client_to_screen=lambda _wid, p: p,
+            get_client_rect=lambda _wid: (0, 0, 1920, 1080),
+            is_window=lambda _wid: True,
+        )
+        window = SimpleNamespace(hwnd=42, top_hwnd=None, visible_monitors=[])
+        device = game_interaction.GameInteraction(MagicMock(), window)
+        with (
+            patch("src.platform.linux_wine_bridge.resolve_wine_bridge_for_window", return_value=bridge),
+            patch.object(game_interaction, "_linux_x11", return_value=fake_x11),
+            patch.object(game_interaction.time, "sleep"),
+        ):
+            device.send_key("esc", down_time=0.01)
+            bridge.key_down.assert_called_with("esc")
+            bridge.key_up.assert_called_with("esc")
+            device.click(120, 80, key="left", down_time=0.01)
+            bridge.mouse_move_abs.assert_any_call(120, 80)
+            bridge.post_mouse_down.assert_called_once_with(42, 120, 80, "left")
+            bridge.post_mouse_up.assert_called_once_with(42, 120, 80, "left")
+
+        # Fallback to uinput when resolve_wine_bridge_for_window returns None
+        fake_uinput = MagicMock()
+        device_fb = game_interaction.GameInteraction(MagicMock(), window)
+        device_fb._linux_input = fake_uinput
+        with (
+            patch("src.platform.linux_wine_bridge.resolve_wine_bridge_for_window", return_value=None),
+            patch.object(mouse.platform_window, "get_foreground_window", return_value=42),
+            patch.object(game_interaction, "_linux_x11", return_value=fake_x11),
+            patch.object(game_interaction.time, "sleep"),
+        ):
+            device_fb.send_key("w", down_time=0.01)
+            fake_uinput.key_down.assert_called_once_with("w")
+            fake_uinput.key_up.assert_called_once_with("w")
+
+    def test_resolve_respects_mode_override_and_non_wine(self):
+        from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+        fake_x11 = SimpleNamespace(is_wine_window=lambda _wid: False)
+        with patch.dict(os.environ, {"OK_AP_LINUX_INPUT": "uinput"}):
+            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))
+        with patch.dict(os.environ, {"OK_AP_LINUX_INPUT": "auto"}):
+            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))
+            self.assertIsNone(resolve_wine_bridge_for_window(0, x11=fake_x11))
+

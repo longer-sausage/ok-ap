@@ -12,6 +12,7 @@ from ok.device.interaction import BaseInteraction, PostMessageInteraction
 from src.interaction.key_mapping import KEYS, key_mapping, normalize_key
 from src.interaction.mouse import require_foreground, require_pointer_target
 from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import config as platform_config
 from src.platform import window as platform_window
 
 if IS_WINDOWS:
@@ -140,12 +141,20 @@ class GameInteraction(_GAME_INTERACTION_BASE):
         self._pending_key_releases: set[str] = set()
         self._held_outputs = {}  # 同一实际键可能被多个逻辑键共用，松开时复用首次发送的对象。
         self._held_buttons = {}
+        self._wine_held_pos: dict[str, tuple[int, int]] = {}
         self._restore_position = None
 
     def _get_linux_input(self, x11=None):
         if self._linux_input is not None:
             return self._linux_input
         return _linux_input(x11=x11)
+
+    def _get_wine_bridge(self, hwnd, x11=None):
+        if not IS_LINUX or self._linux_input is not None:
+            return None
+        from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+        return resolve_wine_bridge_for_window(hwnd, x11=x11)
 
     if IS_LINUX:
 
@@ -172,9 +181,15 @@ class GameInteraction(_GAME_INTERACTION_BASE):
     def move(self, x, y, down_btn=0):
         self.try_activate()
         if IS_LINUX:
+            hwnd = self.hwnd_window.hwnd
             x11 = _linux_x11()
-            sx, sy = x11.client_to_screen(self.hwnd_window.hwnd, (int(x), int(y)))
-            self._get_linux_input().mouse_move_abs(sx, sy)
+            bridge = self._get_wine_bridge(hwnd, x11=x11)
+            if bridge is not None:
+                sx, sy = bridge.client_to_screen(hwnd, int(x), int(y))
+                bridge.mouse_move_abs(sx, sy)
+            else:
+                sx, sy = x11.client_to_screen(hwnd, (int(x), int(y)))
+                self._get_linux_input().mouse_move_abs(sx, sy)
             self.mouse_pos = (int(x), int(y))
             return self.mouse_pos
         # Unity 拖拽会读取系统光标，单独投递 WM_MOUSEMOVE 无法移动地图。
@@ -207,6 +222,14 @@ class GameInteraction(_GAME_INTERACTION_BASE):
             hwnd = self.hwnd_window.hwnd
             self.try_activate()
             x11 = _linux_x11()
+            bridge = self._get_wine_bridge(hwnd, x11=x11)
+            if bridge is not None:
+                if x >= 0 and y >= 0:
+                    sx, sy = bridge.client_to_screen(hwnd, int(x), int(y))
+                    bridge.mouse_move_abs(sx, sy)
+                    self.mouse_pos = (int(x), int(y))
+                bridge.mouse_wheel(int(scroll_amount))
+                return None
             inp = self._get_linux_input()
             if x >= 0 and y >= 0:
                 sx, sy = x11.client_to_screen(hwnd, (int(x), int(y)))
@@ -223,7 +246,8 @@ class GameInteraction(_GAME_INTERACTION_BASE):
         if IS_LINUX:
             from src.platform.linux_uinput import KEY_TO_EVDEV
 
-            inp = self._get_linux_input()
+            bridge = self._get_wine_bridge(hwnd)
+            inp = bridge if bridge is not None else self._get_linux_input()
             for ch in str(text):
                 require_foreground(hwnd, activate=False)
                 if ch == "\n":
@@ -278,10 +302,33 @@ class GameInteraction(_GAME_INTERACTION_BASE):
 
         if IS_LINUX:
             x11 = _linux_x11()
-            inp = self._get_linux_input()
+            bridge = self._get_wine_bridge(hwnd, x11=x11)
             if not position:
                 _, _, width, height = x11.get_client_rect(hwnd)
                 x, y = width // 2, height // 2
+            if bridge is not None:
+                try:
+                    point = None
+                    if position or key == "middle":
+                        if position and self._restore_position is None:
+                            self._restore_position = bridge.get_cursor_pos()
+                        point = bridge.client_to_screen(hwnd, int(x), int(y))
+                        bridge.mouse_move_abs(point[0], point[1])
+                        time.sleep(platform_config.WINE_CLICK_CURSOR_SETTLE_SECONDS)
+                    if key == "middle" and point is not None:
+                        require_pointer_target(hwnd, point)
+                    self.mouse_pos = (int(x), int(y))
+                    if key in ("left", "right"):
+                        bridge.post_mouse_down(hwnd, int(x), int(y), key)
+                        self._wine_held_pos[key] = (int(x), int(y))
+                    else:
+                        bridge.mouse_down(key)
+                    self._held_buttons[key] = hwnd
+                    return True
+                finally:
+                    self._restore_cursor()
+
+            inp = self._get_linux_input()
             try:
                 point = None
                 if position or key == "middle":
@@ -330,6 +377,12 @@ class GameInteraction(_GAME_INTERACTION_BASE):
             point, self._restore_position = self._restore_position, None
             time.sleep(0.1)
             if IS_LINUX:
+                bridge = self._get_wine_bridge(self.hwnd_window.hwnd)
+                if bridge is not None:
+                    if bridge.is_wine_foreground(self.hwnd_window.hwnd):
+                        with contextlib.suppress(Exception):
+                            bridge.mouse_move_abs(point[0], point[1])
+                    return
                 if platform_window.get_foreground_window() == self.hwnd_window.hwnd:
                     with contextlib.suppress(Exception):
                         self._get_linux_input().mouse_move_abs(point[0], point[1])
@@ -346,6 +399,16 @@ class GameInteraction(_GAME_INTERACTION_BASE):
         if target is None:
             return
         if IS_LINUX:
+            bridge = self._get_wine_bridge(target)
+            if bridge is not None:
+                if key in ("left", "right"):
+                    px, py = self._wine_held_pos.pop(key, self.mouse_pos)
+                    bridge.post_mouse_up(target, px, py, key)
+                else:
+                    bridge.mouse_up(key)
+                del self._held_buttons[key]
+                self._restore_cursor()
+                return
             self._get_linux_input().mouse_up(key)
             del self._held_buttons[key]
             self._restore_cursor()
@@ -380,11 +443,18 @@ class GameInteraction(_GAME_INTERACTION_BASE):
         target, count = self._pressed_keys.get(source) or (key_mapping.resolve(source), 0)
         if IS_LINUX:
             output = self._held_outputs.get(target) or target
+            bridge = self._get_wine_bridge(hwnd)
             if activate:
                 require_foreground(hwnd)
-            elif not hwnd or platform_window.get_foreground_window() != hwnd:
+            elif not hwnd or (
+                not (bridge is not None and bridge.is_wine_foreground(hwnd))
+                and platform_window.get_foreground_window() != hwnd
+            ):
                 return False
-            self._get_linux_input().key_down(output)
+            if bridge is not None:
+                bridge.key_down(output)
+            else:
+                self._get_linux_input().key_down(output)
             self._held_outputs[target] = output
             self._pressed_keys[source] = target, count + 1
             return True
@@ -412,7 +482,11 @@ class GameInteraction(_GAME_INTERACTION_BASE):
         if not any(k != source and held == target for k, (held, _) in self._pressed_keys.items()):
             try:
                 if IS_LINUX:
-                    self._get_linux_input().key_up(self._held_outputs[target])
+                    bridge = self._get_wine_bridge(self.hwnd_window.hwnd)
+                    if bridge is not None:
+                        bridge.key_up(self._held_outputs[target])
+                    else:
+                        self._get_linux_input().key_up(self._held_outputs[target])
                 else:
                     self.keyboard.release(self._held_outputs[target])
             except Exception:

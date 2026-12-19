@@ -51,6 +51,12 @@ def _linux_input(x11=None):
     return get_linux_input() if x11 is None else get_linux_input(x11=x11)
 
 
+def _linux_wine_bridge(hwnd, x11=None):
+    from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+    return resolve_wine_bridge_for_window(hwnd, x11=x11)
+
+
 def idle_cursor_pos(width: int, height: int) -> tuple[int, int] | None:
     """返回隔离会话无操作时的默认安全停靠坐标。"""
     if width <= 0 or height <= 0:
@@ -84,6 +90,9 @@ def ensure_foreground(hwnd, *, activate=True) -> bool:
     if not hwnd:
         return False
     if IS_LINUX:
+        bridge = _linux_wine_bridge(hwnd)
+        if bridge is not None and bridge.is_wine_foreground(hwnd):
+            return True
         if platform_window.get_foreground_window() == hwnd:
             return True
         if not activate or not platform_window.is_window(hwnd):
@@ -92,9 +101,13 @@ def ensure_foreground(hwnd, *, activate=True) -> bool:
             platform_window.activate_window(hwnd)
             deadline = time.monotonic() + platform_config.FOCUS_ACTIVATE_TIMEOUT_SECONDS
             while True:
-                if platform_window.get_foreground_window() == hwnd:
+                if (bridge is not None and bridge.is_wine_foreground(hwnd)) or (
+                    platform_window.get_foreground_window() == hwnd
+                ):
                     time.sleep(platform_config.FOCUS_SETTLE_DELAY_SECONDS)
-                    return platform_window.get_foreground_window() == hwnd
+                    return (bridge is not None and bridge.is_wine_foreground(hwnd)) or (
+                        platform_window.get_foreground_window() == hwnd
+                    )
                 if time.monotonic() >= deadline:
                     break
                 time.sleep(platform_config.FOCUS_POLL_INTERVAL_SECONDS)
@@ -143,6 +156,14 @@ def require_pointer_target(hwnd, point):
     """真实鼠标事件还要防止置顶窗口遮挡和等待期间光标被移走。"""
     require_foreground(hwnd)
     if IS_LINUX:
+        bridge = _linux_wine_bridge(hwnd)
+        if bridge is not None:
+            if not bridge.is_wine_foreground(hwnd):
+                raise InputFocusError("游戏窗口未处于前台，已取消输入")
+            actual = bridge.get_cursor_pos()
+            if abs(actual[0] - point[0]) > 1 or abs(actual[1] - point[1]) > 1:
+                raise InputFocusError("鼠标未指向目标游戏位置，已取消输入")
+            return
         x11 = _linux_x11()
         if not x11.is_window(hwnd):
             return
@@ -179,10 +200,18 @@ def smooth_drag(
     """
     if IS_LINUX:
         x11 = _linux_x11()
-        inp = _linux_input()
-        sx, sy = x11.client_to_screen(hwnd, start)
-        ex, ey = x11.client_to_screen(hwnd, end)
+        bridge = _linux_wine_bridge(hwnd, x11=x11)
+        if bridge is not None:
+            sx, sy = bridge.client_to_screen(hwnd, start[0], start[1])
+            ex, ey = bridge.client_to_screen(hwnd, end[0], end[1])
+            inp = None
+        else:
+            inp = _linux_input()
+            sx, sy = x11.client_to_screen(hwnd, start)
+            ex, ey = x11.client_to_screen(hwnd, end)
     else:
+        bridge = None
+        inp = None
         sx, sy = win32gui.ClientToScreen(hwnd, start)
         ex, ey = win32gui.ClientToScreen(hwnd, end)
 
@@ -201,7 +230,10 @@ def smooth_drag(
 
         require_foreground(hwnd)
         if IS_LINUX:
-            inp.mouse_move_abs(x, y)
+            if bridge is not None:
+                bridge.mouse_move_abs(x, y)
+            else:
+                inp.mouse_move_abs(x, y)
         else:
             user32.SetCursorPos(x, y)
 
@@ -258,6 +290,17 @@ def click_down(hwnd, x, y, key="left"):
     require_foreground(hwnd, activate=True)
     if IS_LINUX:
         x11 = _linux_x11()
+        bridge = _linux_wine_bridge(hwnd, x11=x11)
+        if bridge is not None:
+            screen_x, screen_y = bridge.client_to_screen(hwnd, int(x), int(y))
+            bridge.mouse_move_abs(screen_x, screen_y)
+            time.sleep(platform_config.WINE_CLICK_CURSOR_SETTLE_SECONDS)
+            require_pointer_target(hwnd, (screen_x, screen_y))
+            if key in ("left", "right"):
+                bridge.post_mouse_down(hwnd, int(x), int(y), key)
+            elif key == "middle":
+                bridge.mouse_down("middle")
+            return
         inp = _linux_input()
         screen_x, screen_y = x11.client_to_screen(hwnd, (int(x), int(y)))
         inp.mouse_move_abs(screen_x, screen_y)
@@ -288,6 +331,13 @@ def click_up(hwnd, key="left"):
     在指定窗口内模拟鼠标抬起事件。
     """
     if IS_LINUX:
+        bridge = _linux_wine_bridge(hwnd)
+        if bridge is not None:
+            if key in ("left", "right"):
+                bridge.post_mouse_up(hwnd, 0, 0, key)
+            elif key == "middle":
+                bridge.mouse_up("middle")
+            return
         if key in ("left", "right", "middle"):
             _linux_input().mouse_up(key)
         return
@@ -333,6 +383,17 @@ def active_and_send_mouse_delta(
 
     # 只激活窗口不发送鼠标移动
     if not only_activate:
+        bridge = _linux_wine_bridge(hwnd) if IS_LINUX else None
+        if bridge is not None:
+            if not bridge.is_wine_foreground(hwnd):
+                return False
+            return bridge.mouse_move_rel(
+                int(dx),
+                int(dy),
+                steps=max(1, int(steps)),
+                delay_ms=max(0, int(delay * 1000)),
+            )
+
         abs_steps = max(1, steps)
 
         base_dx = dx // abs_steps
@@ -454,6 +515,20 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
     require_foreground(hwnd, activate=True)
     if IS_LINUX:
         x11 = _linux_x11()
+        bridge = _linux_wine_bridge(hwnd, x11=x11)
+        if bridge is not None:
+            original = bridge.get_cursor_pos()
+            try:
+                screen_x, screen_y = bridge.client_to_screen(hwnd, int(x), int(y))
+                bridge.mouse_move_abs(screen_x, screen_y)
+                time.sleep(sleep_time)
+                require_pointer_target(hwnd, (screen_x, screen_y))
+                func(*args, **kwargs)
+                time.sleep(sleep_time)
+            finally:
+                if bridge.is_wine_foreground(hwnd):
+                    bridge.mouse_move_abs(original[0], original[1])
+            return
         inp = _linux_input()
         original = x11.get_cursor_pos()
         try:

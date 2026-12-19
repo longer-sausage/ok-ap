@@ -155,6 +155,36 @@
   - `get_async_key_state(vk_or_name: int | str) -> int`
   - `show_window_no_activate(hwnd: int) -> bool`
 
+### 1.9 Wine 内真后台输入桥接（`src/platform/linux_wine_bridge.py`）
+
+- 绝对路径：`/data/src/ok-ap/src/platform/linux_wine_bridge.py`
+- 原生产物（源码位于 `src/platform/wine_bridge/`，构建产物 `bin/` 被 `.gitignore` 忽略）：
+  - `src/platform/wine_bridge/cmd/bridge/main.go` → `src/platform/wine_bridge/bin/wine_bridge.exe`（纯 Go 标准库，零 CGO / mingw 依赖）
+  - `src/platform/wine_bridge/wine_bg_shim.c` → `src/platform/wine_bridge/bin/libwine_bg_shim.so`（拦截 `winex11.so` 导入的 `XCheckIfEvent`、`XCheckTypedWindowEvent`、`XWindowEvent`、`XGetInputFocus`、`XSetInputFocus`、`XGetWindowProperty(_NET_ACTIVE_WINDOW)`、`XWarpPointer`、`XGrabPointer`、`XUngrabPointer`，通过 `WINE_BG_SHIM_FLAG` 或 `WINE_BG_SHIM_ALWAYS=1` 控制热开关）
+  - `src/platform/wine_bridge/build.sh`
+- 本机回环 TCP JSON 行协议命令（`127.0.0.1:0`，`READY <port>` 握手）：
+  - `ping` → `{ok, pid, fg, cursor}`
+  - `list_windows` → `{ok, windows: [{hwnd, title, class, pid, x, y, width, height}]}`
+  - `key_down` / `key_up`（`vk`, `scan`, `extended`）→ `SendInput(INPUT_KEYBOARD)`（`scan == 0` 时桥内自动调用 `MapVirtualKeyW(vk, 0)`）
+  - `mouse_move_abs`（`x`, `y`）→ `SetCursorPos(x, y)`
+  - `mouse_move_rel`（`dx`, `dy`, `steps`, `delay_ms`）→ `SendInput(INPUT_MOUSE, MOUSEEVENTF_MOVE)`
+  - `post_mouse_down` / `post_mouse_up`（`hwnd`, `x`, `y`, `button`）→ `PostMessageW(WM_MOUSEMOVE + WM_L/RBUTTONDOWN/UP)`
+  - `mouse_down` / `mouse_up`（`button`）→ `SendInput(INPUT_MOUSE)`
+  - `mouse_wheel`（`delta`）→ `SendInput(INPUT_MOUSE, MOUSEEVENTF_WHEEL)`
+  - `quit` → 干净退出（严禁对游戏 prefix 调用 `wineserver -k`）
+- 公开函数与类：
+  - `read_proc_environ(pid: int) -> dict[str, str]`
+  - `detect_wine_binary(game_env: dict[str, str], pid: int = 0) -> str | None`：优先 `OK_AP_WINE_BIN`，其次从 `WINEDLLPATH` 中 `/lib/wine` 推导 `<tool>/files/bin/wine`，最后回退 `/proc/<pid>/exe` 同级 `bin/wine` 或 `shutil.which("wine")`。
+  - `detect_shim_env(game_env: dict[str, str], pid: int = 0) -> dict[str, str]`：当目标游戏进程环境或 `/proc/<pid>/maps` 加载了 `libwine_bg_shim.so` 时透传 `LD_PRELOAD`、`WINE_BG_SHIM_FLAG`、`WINE_BG_SHIM_ALWAYS`、`WINE_BG_SHIM_LOG`，确保桥进程内 `SetCursorPos` 同样不移动真桌面光标。
+  - `resolve_win32_vk(key_name: str) -> tuple[int, bool]`：复用 `src/interaction/key_mapping.py` 的 `KEYS` / `normalize_key`，返回 `(vk, is_extended)`；不支持的键抛出 `ValueError`。
+  - `split_mouse_rel_steps(dx: int, dy: int, requested_steps: int = 1, max_step: int = ...) -> int`：保证单步增量不超过 `WINE_MOUSE_REL_MAX_STEP`，避免 Wine 默认鼠标加速放大。
+  - `class WineBridgeBackend`：线程安全（`RLock`），按 `(linux_pid, WINEPREFIX)` 懒启动并绑定 `wid -> hwnd`，注册 `atexit` 发送 `quit`；提供 `attach`、`is_wine_foreground`、`get_cursor_pos`、`client_to_screen`、`key_down`、`key_up`、`mouse_move_abs`、`mouse_move_rel`、`post_mouse_down`、`post_mouse_up`、`mouse_down`、`mouse_up`、`mouse_wheel`、`release_all`、`close`。
+  - `get_wine_bridge(x11=None) -> WineBridgeBackend`
+  - `resolve_wine_bridge_for_window(wid: int, x11=None) -> WineBridgeBackend | None`：在 `DEFAULT_INPUT_BACKEND` 为 `uinput` / `xtest` 或窗口非 Wine 或缺少 `wine_bridge.exe` 时返回 `None`；`auto` 模式下若附加失败平滑回退至 `uinput`。
+- 零抢焦点前台语义：
+  - `src/interaction/mouse.py` 的 `ensure_foreground(hwnd)` 在 Linux 上优先查 `bridge.is_wine_foreground(hwnd)`，命中即直接返回 `True`（不调用 X11 `activate_window`）。
+  - `require_pointer_target(hwnd, point)` 在 `bridge` 激活时改用 `bridge.is_wine_foreground(hwnd)` 与 `bridge.get_cursor_pos()` 校验，不依赖可能停留在 Wayland 其他窗口上的桌面真光标。
+
 ---
 
 ## 2. 配置契约
@@ -164,7 +194,7 @@
 | 配置键 | 含义 | 读取方 | 环境变量覆盖 |
 |---|---|---|---|
 | `UINPUT_NAME_PREFIX` | 本工具创建的虚拟 uinput 设备名前缀（用于物理监听去重） | `linux_uinput.py`, `linux_evdev.py` | — |
-| `DEFAULT_INPUT_BACKEND` | 默认输入后端模式（`auto` / `uinput` / `xtest`） | `linux_uinput.py` | `OK_AP_LINUX_INPUT` |
+| `DEFAULT_INPUT_BACKEND` | 默认输入后端模式（`auto` / `wine` / `uinput` / `xtest`） | `linux_uinput.py`, `linux_wine_bridge.py` | `OK_AP_LINUX_INPUT` |
 | `DEFAULT_CAPTURE_METHODS` | Linux 窗口默认抓帧顺序列表 | `src/config.py`, `linux_ok_backend.py` | — |
 | `UINPUT_ABS_MAX` | 绝对指针设备逻辑坐标最大值 | `linux_uinput.py` | — |
 | `UINPUT_CREATE_SETTLE_SECONDS` | 虚拟设备创建后等待内核就绪的时长 | `linux_uinput.py` | — |
@@ -177,6 +207,15 @@
 | `SECRET_KEY_REL_PATH` | Linux 凭证主密钥相对 `~/.config` 路径 | `crypto.py` | `OK_AP_SECRET_KEY_PATH` |
 | `LINUX_BROWSER_CANDIDATES` | Linux 云游戏 Chromium 内核浏览器候选命令/路径元组 | `cloud/browser.py` | `OK_AP_CLOUD_BROWSER` |
 | `WINE_BYPASS_CLASS_NAMES` | Wine/Proton 窗口下允许凭 exe 放行的 Win32 类名集合 | `linux_x11.py` | — |
+| `WINE_BRIDGE_DIR` | Wine 桥接源码与构建目录路径 | `linux_wine_bridge.py` | — |
+| `WINE_BRIDGE_EXE_PATH` | `wine_bridge.exe` 默认路径 | `linux_wine_bridge.py` | `OK_AP_WINE_BRIDGE_EXE` |
+| `WINE_BG_SHIM_SO_PATH` | `libwine_bg_shim.so` 默认路径 | `linux_wine_bridge.py` | `OK_AP_WINE_BG_SHIM` |
+| `WINE_BG_SHIM_FLAG_PATH` | 后台垫片热开关标志文件路径 | `linux_wine_bridge.py` | `WINE_BG_SHIM_FLAG` |
+| `WINE_BRIDGE_STARTUP_TIMEOUT_SECONDS` | `wine_bridge.exe` 启动等待 `READY` 超时 | `linux_wine_bridge.py` | — |
+| `WINE_BRIDGE_RPC_TIMEOUT_SECONDS` | 单次 JSON-RPC 请求超时 | `linux_wine_bridge.py` | — |
+| `WINE_MOUSE_REL_MAX_STEP` | 相对鼠标移动单步上限（避开 Wine 加速阈值） | `linux_wine_bridge.py` | — |
+| `WINE_CLICK_CURSOR_SETTLE_SECONDS` | `SetCursorPos` 后投递 `PostMessageW` 点击前的等待时长 | `game_interaction.py` | — |
+| `WINE_BRIDGE_PING_CACHE_SECONDS` | `is_wine_foreground` 的 `ping` 短缓存时长 | `linux_wine_bridge.py` | — |
 
 ---
 
