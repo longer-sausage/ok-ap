@@ -32,6 +32,29 @@ def _get_crop_point(frame_width: int, frame_height: int, target_width: int, targ
     return x, y
 
 
+def _resolve_wine_bridge(wid: int, x11: X11Backend | None = None):
+    with suppress(Exception):
+        from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+        return resolve_wine_bridge_for_window(wid, x11=x11)
+    return None
+
+
+def _get_window_bounds_with_wine(
+    wid: int,
+    x11: X11Backend,
+) -> tuple[int, int, int, int, int, int, float, int, int]:
+    xx, xy, xw, xh, cw, ch, scaling = x11.get_window_bounds(wid)
+    if xw > 0 and xh > 0:
+        bridge = _resolve_wine_bridge(wid, x11=x11)
+        if bridge is not None:
+            crop = bridge.get_client_crop(wid, (xx, xy, xw, xh))
+            if crop is not None:
+                ox, oy, wine_cw, wine_ch = crop
+                return xx + ox, xy + oy, xw, xh, wine_cw, wine_ch, scaling, ox, oy
+    return xx, xy, xw, xh, cw, ch, scaling, 0, 0
+
+
 def _same_install(path: str, main_path: str) -> bool:
     if not path or not main_path:
         return False
@@ -126,7 +149,7 @@ class LinuxWindowBackend:
     def get_window_bounds(hwnd: int) -> tuple[int, int, int, int, int, int, float]:
         if not hwnd:
             return 0, 0, 0, 0, 0, 0, 1.0
-        return get_default_x11_backend().get_window_bounds(int(hwnd))
+        return _get_window_bounds_with_wine(int(hwnd), get_default_x11_backend())[:7]
 
     @staticmethod
     def is_foreground_window(hwnd: int) -> bool:
@@ -134,7 +157,12 @@ class LinuxWindowBackend:
             return False
         x11 = get_default_x11_backend()
         wid = int(hwnd)
-        return x11.is_window_visible(wid) and x11.get_foreground_window() == wid
+        if not x11.is_window_visible(wid):
+            return False
+        if x11.get_foreground_window() == wid:
+            return True
+        bridge = _resolve_wine_bridge(wid, x11=x11)
+        return bool(bridge is not None and bridge.is_wine_foreground(wid))
 
     @staticmethod
     def sort_hwnds_top_to_bottom(hwnds: list) -> list:
@@ -330,6 +358,7 @@ class LinuxHwndWindow:
         self._frame_size: tuple[int, int] | None = None
         self._frame_size_time = 0.0
         self._style_before_borderless: tuple[int, int, int] | None = None
+        self._wine_client_offset: tuple[int, int] = (0, 0)
 
         self.global_config = global_config
         self.mute_option = self._init_mute_option(global_config)
@@ -417,6 +446,14 @@ class LinuxHwndWindow:
                 if not x11.is_window(wid):
                     invalid_hwnds.append(wid)
                     continue
+                bridge = _resolve_wine_bridge(wid, x11=x11)
+                if bridge is not None:
+                    if bridge.is_wine_foreground(wid):
+                        return True
+                    if bridge.focus_window(wid):
+                        time.sleep(platform_config.WINE_FOCUS_SETTLE_SECONDS)
+                        if bridge.is_wine_foreground(wid):
+                            return True
                 if x11.activate_window(wid):
                     deadline = time.monotonic() + platform_config.FOCUS_ACTIVATE_TIMEOUT_SECONDS
                     while time.monotonic() < deadline:
@@ -439,7 +476,7 @@ class LinuxHwndWindow:
         self._show_window_frame()
         x11 = self._get_x11()
         screen_width, screen_height = x11.screen_size()
-        _, _, window_width, window_height, width, height, _ = x11.get_window_bounds(self.hwnd)
+        _, _, window_width, window_height, width, height, _ = _get_window_bounds_with_wine(self.hwnd, x11)[:7]
         title_height = max(0, window_height - height)
         border = max(0, window_width - width)
         for resolution in resize_to:
@@ -587,6 +624,7 @@ class LinuxHwndWindow:
             self.real_y_offset,
             self.real_width,
             self.real_height,
+            self._wine_client_offset,
             hwnds,
         )
 
@@ -598,6 +636,7 @@ class LinuxHwndWindow:
             window_width, window_height = self.window_width, self.window_height
             client_width, client_height = self.client_width, self.client_height
             width, height, scaling = self.width, self.height, self.scaling
+            wine_ox, wine_oy = self._wine_client_offset
 
             dm_config = getattr(self.device_manager, "config", None) or {}
             selected_exe = dm_config.get("selected_exe") if hasattr(dm_config, "get") else None
@@ -644,8 +683,19 @@ class LinuxHwndWindow:
                 exists = x11.is_window(self.hwnd)
                 if exists:
                     visible = self.is_foreground()
-                    x, y, window_width, window_height, width, height, scaling = x11.get_window_bounds(self.hwnd)
+                    x, y, window_width, window_height, width, height, scaling, wine_ox, wine_oy = (
+                        _get_window_bounds_with_wine(self.hwnd, x11)
+                    )
                     client_width, client_height = width, height
+                    if (
+                        (wine_ox != 0 or wine_oy != 0)
+                        and self.real_x_offset == 0
+                        and self.real_y_offset == 0
+                        and self.real_width == window_width
+                        and self.real_height == window_height
+                    ):
+                        self.real_width = client_width
+                        self.real_height = client_height
                     if self.frame_aspect_ratio != 0 and height != 0:
                         window_ratio = width / height
                         if window_ratio < self.frame_aspect_ratio:
@@ -715,11 +765,13 @@ class LinuxHwndWindow:
                     or width != self.width
                     or height != self.height
                     or scaling != self.scaling
+                    or (wine_ox, wine_oy) != self._wine_client_offset
                 ) and ((x >= -1 and y >= -1) or self.visible):
                     self.x, self.y = x, y
                     self.window_width, self.window_height = window_width, window_height
                     self.client_width, self.client_height = client_width, client_height
                     self.width, self.height, self.scaling = width, height, scaling
+                    self._wine_client_offset = (wine_ox, wine_oy)
                     changed = True
 
                 if self.exists != exists:
@@ -762,7 +814,15 @@ class LinuxHwndWindow:
         fg = x11.get_foreground_window()
         if fg == self.hwnd and x11.is_window_visible(self.hwnd):
             return True
-        return any(w[0] == fg and x11.is_window_visible(w[0]) for w in self.hwnds)
+        if any(w[0] == fg and x11.is_window_visible(w[0]) for w in self.hwnds):
+            return True
+        for wid in self._front_hwnd_candidates():
+            if not x11.is_window_visible(wid):
+                continue
+            bridge = _resolve_wine_bridge(wid, x11=x11)
+            if bridge is not None and bridge.is_wine_foreground(wid):
+                return True
+        return False
 
     def handle_mute(self, mute=None) -> None:
         if mute is None:
@@ -840,8 +900,9 @@ class X11ShmCaptureMethod(BaseWindowsCaptureMethod):
         else:
             x, y, w, h = 0, 0, hw.width or 0, hw.height or 0
 
+        wine_ox, wine_oy = getattr(hw, "_wine_client_offset", (0, 0))
         captured_at = time.perf_counter()
-        frame = self._grabber.grab(hw.hwnd, x=x, y=y, width=w, height=h)
+        frame = self._grabber.grab(hw.hwnd, x=x + wine_ox, y=y + wine_oy, width=w, height=h)
         if frame is None:
             self._last_frame_timestamp = None
             return None

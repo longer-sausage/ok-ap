@@ -231,7 +231,17 @@ class _LinuxWin32GuiProxy:
 
         if not hwnd:
             return (0, 0, 0, 0)
-        return get_default_x11_backend().get_client_rect(int(hwnd))
+        wid = int(hwnd)
+        x11 = get_default_x11_backend()
+        with suppress(Exception):
+            from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+            bridge = resolve_wine_bridge_for_window(wid, x11=x11)
+            if bridge is not None:
+                rect = bridge.get_client_rect(wid)
+                if rect is not None and rect[2] > 0 and rect[3] > 0:
+                    return (0, 0, rect[2], rect[3])
+        return x11.get_client_rect(wid)
 
     @staticmethod
     def ClientToScreen(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
@@ -239,7 +249,17 @@ class _LinuxWin32GuiProxy:
 
         if not hwnd:
             return (int(point[0]), int(point[1]))
-        return get_default_x11_backend().client_to_screen(int(hwnd), (int(point[0]), int(point[1])))
+        wid = int(hwnd)
+        x11 = get_default_x11_backend()
+        with suppress(Exception):
+            from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+            bridge = resolve_wine_bridge_for_window(wid, x11=x11)
+            if bridge is not None:
+                rect = bridge.get_client_rect(wid)
+                if rect is not None and rect[2] > 0 and rect[3] > 0:
+                    return (rect[0] + int(point[0]), rect[1] + int(point[1]))
+        return x11.client_to_screen(wid, (int(point[0]), int(point[1])))
 
     @staticmethod
     def ScreenToClient(hwnd: int, point: tuple[int, int]) -> tuple[int, int]:
@@ -247,7 +267,17 @@ class _LinuxWin32GuiProxy:
 
         if not hwnd:
             return (int(point[0]), int(point[1]))
-        return get_default_x11_backend().screen_to_client(int(hwnd), (int(point[0]), int(point[1])))
+        wid = int(hwnd)
+        x11 = get_default_x11_backend()
+        with suppress(Exception):
+            from src.platform.linux_wine_bridge import resolve_wine_bridge_for_window
+
+            bridge = resolve_wine_bridge_for_window(wid, x11=x11)
+            if bridge is not None:
+                rect = bridge.get_client_rect(wid)
+                if rect is not None and rect[2] > 0 and rect[3] > 0:
+                    return (int(point[0]) - rect[0], int(point[1]) - rect[1])
+        return x11.screen_to_client(wid, (int(point[0]), int(point[1])))
 
     @staticmethod
     def GetWindowRect(hwnd: int) -> tuple[int, int, int, int]:

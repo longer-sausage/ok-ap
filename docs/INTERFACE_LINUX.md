@@ -179,12 +179,17 @@
   - `detect_shim_env(game_env: dict[str, str], pid: int = 0) -> dict[str, str]`：当目标游戏进程环境或 `/proc/<pid>/maps` 加载了 `libwine_bg_shim.so` 时透传 `LD_PRELOAD`、`WINE_BG_SHIM_FLAG`、`WINE_BG_SHIM_ALWAYS`、`WINE_BG_SHIM_LOG`，确保桥进程内 `SetCursorPos` 同样不移动真桌面光标。
   - `resolve_win32_vk(key_name: str) -> tuple[int, bool]`：复用 `src/interaction/key_mapping.py` 的 `KEYS` / `normalize_key`，返回 `(vk, is_extended)`；不支持的键抛出 `ValueError`。
   - `split_mouse_rel_steps(dx: int, dy: int, requested_steps: int = 1, max_step: int = ...) -> int`：保证单步增量不超过 `WINE_MOUSE_REL_MAX_STEP`，避免 Wine 默认鼠标加速放大。
-  - `class WineBridgeBackend`：线程安全（`RLock`），按 `(linux_pid, WINEPREFIX)` 懒启动并绑定 `wid -> hwnd`，注册 `atexit` 发送 `quit`；提供 `attach`、`is_wine_foreground`、`focus_window`、`get_cursor_pos`、`client_to_screen`、`key_down`、`key_up`、`mouse_move_abs`、`mouse_move_rel`、`post_mouse_down`、`post_mouse_up`、`mouse_down`、`mouse_up`、`mouse_wheel`、`release_all`、`close`。
+  - `class WineBridgeBackend`：线程安全（`RLock`），按 `(linux_pid, WINEPREFIX)` 懒启动并绑定 `wid -> hwnd`，注册 `atexit` 发送 `quit`；提供 `attach`、`is_attached`、`is_wine_foreground`、`focus_window`、`get_cursor_pos`、`client_to_screen`、`get_client_rect`、`get_client_crop`、`key_down`、`key_up`、`mouse_move_abs`、`mouse_move_rel`、`post_mouse_down`、`post_mouse_up`、`mouse_down`、`mouse_up`、`mouse_wheel`、`release_all`、`close`。
+    - `is_attached(wid: int) -> bool`：判断桥进程已连接且当前已绑定 `wid`。
+    - `get_client_rect(wid: int, *, x11_bounds: tuple[int, int, int, int] | None = None) -> tuple[int, int, int, int] | None`：返回 Wine 客户区屏幕坐标 `(cx, cy, cw, ch)`，按 X11 窗口边界快照缓存（窗口未移动/未缩放时稳态零 RPC，边界变化自动刷新 `list_windows` 并同步 `_client_origins`）。
+    - `get_client_crop(wid: int, x11_bounds: tuple[int, int, int, int]) -> tuple[int, int, int, int] | None`：计算相对 X11 窗口左上角的有效裁剪区 `(ox, oy, cw, ch)`；若越界或尺寸无效则返回 `None`。
   - `get_wine_bridge(x11=None) -> WineBridgeBackend`
-  - `resolve_wine_bridge_for_window(wid: int, x11=None) -> WineBridgeBackend | None`：在 `DEFAULT_INPUT_BACKEND` 为 `uinput` / `xtest` 或窗口非 Wine 或缺少 `wine_bridge.exe` 时返回 `None`；`auto` 模式下若附加失败平滑回退至 `uinput`。
-- 零抢焦点前台语义：
+  - `resolve_wine_bridge_for_window(wid: int, x11=None) -> WineBridgeBackend | None`：在 `DEFAULT_INPUT_BACKEND` 为 `uinput` / `xtest` 或窗口非 Wine 或缺少 `wine_bridge.exe` 时返回 `None`；当默认桥已连接且 `is_attached(wid)` 为 `True` 时直接走快路径返回（零 `/proc` 读取、零 RPC）；`auto` 模式下若附加失败平滑回退至 `uinput`。
+- 零抢焦点前台与客户区对齐语义：
   - `src/interaction/mouse.py` 的 `ensure_foreground(hwnd)` 在 Linux 上优先查 `bridge.is_wine_foreground(hwnd)`，命中即直接返回 `True`（不调用 X11 `activate_window`）。
   - `require_pointer_target(hwnd, point)` 在 `bridge` 激活时改用 `bridge.is_wine_foreground(hwnd)` 与 `bridge.get_cursor_pos()` 校验，不依赖可能停留在 Wayland 其他窗口上的桌面真光标。
+  - `LinuxWindowBackend.get_window_bounds`、`LinuxHwndWindow.do_update_window_size`、`X11ShmCaptureMethod.do_get_frame` 与 `_LinuxWin32GuiProxy`（`GetClientRect` / `ClientToScreen` / `ScreenToClient`）对齐 Wine 真实客户区（剔除 Wine 窗口模式内置标题栏与边框）；`GetWindowRect` 保留 X11 外框边界。
+  - `LinuxWindowBackend.is_foreground_window`、`LinuxHwndWindow.is_foreground` 与 `LinuxHwndWindow.bring_to_front` 优先尊重 `bridge.is_wine_foreground(wid)` 与 `bridge.focus_window(wid)`，避免在真后台模式下错误判失焦或触发 X11 抢焦点。
 
 ---
 

@@ -196,6 +196,8 @@ class WineBridgeBackend:
         self._prefix_key: tuple[str, str] | None = None
         self._hwnd_map: dict[int, str] = {}
         self._client_origins: dict[int, tuple[int, int]] = {}
+        self._client_rects: dict[int, tuple[int, int, int, int]] = {}
+        self._x11_bounds_snapshot: dict[int, tuple[int, int, int, int]] = {}
         self._pressed_keys: dict[str, tuple[int, bool]] = {}
         self._pressed_buttons: set[str] = set()
         self._ping_cache: tuple[float, dict[str, Any]] | None = None
@@ -310,6 +312,37 @@ class WineBridgeBackend:
             return max(by_unity, key=lambda w: int(w.get("width", 0)) * int(w.get("height", 0)))
         return max(windows, key=lambda w: int(w.get("width", 0)) * int(w.get("height", 0)))
 
+    def is_attached(self, wid: int) -> bool:
+        """见 docs/INTERFACE_LINUX.md §1.9。"""
+        with self._lock:
+            return bool(not self._closed and self._is_connected() and int(wid) in self._hwnd_map)
+
+    def _record_matched_window_locked(
+        self,
+        wid_int: int,
+        matched: dict[str, Any],
+        x11_bounds: tuple[int, int, int, int] | None = None,
+    ) -> str | None:
+        hwnd = str(matched.get("hwnd", "")).strip()
+        if not hwnd:
+            return None
+        cx = int(matched.get("x", 0))
+        cy = int(matched.get("y", 0))
+        cw = int(matched.get("width", 0))
+        ch = int(matched.get("height", 0))
+        self._hwnd_map[wid_int] = hwnd
+        self._client_origins[wid_int] = (cx, cy)
+        if cw > 0 and ch > 0:
+            self._client_rects[wid_int] = (cx, cy, cw, ch)
+        if x11_bounds is None:
+            with suppress(Exception):
+                xx, xy, xw, xh, _, _, _ = self._get_x11().get_window_bounds(wid_int)
+                if xw > 0 and xh > 0:
+                    self._x11_bounds_snapshot[wid_int] = (xx, xy, xw, xh)
+        else:
+            self._x11_bounds_snapshot[wid_int] = x11_bounds
+        return hwnd
+
     def attach(self, wid: int) -> str | None:
         """见 docs/INTERFACE_LINUX.md §1.9。"""
         wid_int = int(wid)
@@ -357,12 +390,7 @@ class WineBridgeBackend:
             matched = self._match_hwnd_locked(wid_int, list(resp.get("windows") or []))
             if matched is None:
                 return None
-            hwnd = str(matched.get("hwnd", "")).strip()
-            if not hwnd:
-                return None
-            self._hwnd_map[wid_int] = hwnd
-            self._client_origins[wid_int] = (int(matched.get("x", 0)), int(matched.get("y", 0)))
-            return hwnd
+            return self._record_matched_window_locked(wid_int, matched)
 
     def _ensure_hwnd(self, wid: int) -> str | None:
         with self._lock:
@@ -399,6 +427,65 @@ class WineBridgeBackend:
         ping = self._ping(use_cache=False)
         cur = ping.get("cursor") or [0, 0]
         return int(cur[0]), int(cur[1])
+
+    def get_client_rect(
+        self,
+        wid: int,
+        *,
+        x11_bounds: tuple[int, int, int, int] | None = None,
+    ) -> tuple[int, int, int, int] | None:
+        """见 docs/INTERFACE_LINUX.md §1.9。"""
+        wid_int = int(wid)
+        if wid_int <= 0:
+            return None
+        with self._lock:
+            if self._closed:
+                return None
+            if self._is_connected() and wid_int in self._hwnd_map:
+                cached = self._client_rects.get(wid_int)
+                if cached is not None and (
+                    x11_bounds is None or self._x11_bounds_snapshot.get(wid_int) == x11_bounds
+                ):
+                    return cached
+                try:
+                    resp = self._rpc_locked({"cmd": "list_windows"})
+                    windows = list(resp.get("windows") or [])
+                    target_val = _parse_hex_hwnd(self._hwnd_map[wid_int])
+                    matched = next(
+                        (w for w in windows if target_val != 0 and _parse_hex_hwnd(w.get("hwnd")) == target_val),
+                        None,
+                    )
+                    if matched is None:
+                        matched = self._match_hwnd_locked(wid_int, windows)
+                    if matched is not None:
+                        self._record_matched_window_locked(wid_int, matched, x11_bounds=x11_bounds)
+                except Exception as exc:
+                    logger.debug(f"wine_bridge get_client_rect refresh failed: {exc}")
+                    return cached
+                return self._client_rects.get(wid_int)
+        if not self.attach(wid_int):
+            return None
+        with self._lock:
+            return self._client_rects.get(wid_int)
+
+    def get_client_crop(
+        self,
+        wid: int,
+        x11_bounds: tuple[int, int, int, int],
+    ) -> tuple[int, int, int, int] | None:
+        """见 docs/INTERFACE_LINUX.md §1.9。"""
+        xx, xy, xw, xh = x11_bounds
+        if xw <= 0 or xh <= 0:
+            return None
+        rect = self.get_client_rect(wid, x11_bounds=x11_bounds)
+        if rect is None:
+            return None
+        cx, cy, cw, ch = rect
+        ox = cx - xx
+        oy = cy - xy
+        if cw <= 0 or ch <= 0 or ox < 0 or oy < 0 or ox + cw > xw or oy + ch > xh:
+            return None
+        return (ox, oy, cw, ch)
 
     def client_to_screen(self, wid: int, x: int, y: int) -> tuple[int, int]:
         """见 docs/INTERFACE_LINUX.md §1.9。"""
@@ -539,6 +626,8 @@ class WineBridgeBackend:
                     proc.wait(timeout=2)
         self._hwnd_map.clear()
         self._client_origins.clear()
+        self._client_rects.clear()
+        self._x11_bounds_snapshot.clear()
         self._prefix_key = None
         self._ping_cache = None
 
@@ -580,6 +669,11 @@ def resolve_wine_bridge_for_window(wid: int, x11: X11Backend | None = None) -> W
         if mode == "wine":
             logger.warning(f"wine mode requested but {platform_config.WINE_BRIDGE_EXE_PATH} is missing")
         return None
+
+    with _DEFAULT_LOCK:
+        cached_bridge = _DEFAULT_BRIDGE
+    if cached_bridge is not None and cached_bridge.is_attached(wid_int):
+        return cached_bridge
 
     x11_backend = x11
     if x11_backend is None:

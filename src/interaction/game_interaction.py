@@ -304,7 +304,11 @@ class GameInteraction(_GAME_INTERACTION_BASE):
             x11 = _linux_x11()
             bridge = self._get_wine_bridge(hwnd, x11=x11)
             if not position:
-                _, _, width, height = x11.get_client_rect(hwnd)
+                wine_rect = bridge.get_client_rect(hwnd) if bridge is not None else None
+                if isinstance(wine_rect, tuple) and len(wine_rect) == 4 and wine_rect[2] > 0 and wine_rect[3] > 0:
+                    width, height = wine_rect[2], wine_rect[3]
+                else:
+                    _, _, width, height = x11.get_client_rect(hwnd)
                 x, y = width // 2, height // 2
             if bridge is not None:
                 try:

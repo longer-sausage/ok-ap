@@ -654,3 +654,127 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
             self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))
             self.assertIsNone(resolve_wine_bridge_for_window(0, x11=fake_x11))
 
+    def test_client_rect_crop_caching_and_refresh(self):
+        from src.platform.linux_wine_bridge import WineBridgeBackend
+
+        state = {
+            "x11_bounds": (636, 464, 2566, 1472, 2566, 1472, 1.0),
+            "wine_win": {
+                "hwnd": "0x50160",
+                "title": "AzurPromilia",
+                "class": "UnityWndClass",
+                "x": 639,
+                "y": 493,
+                "width": 2560,
+                "height": 1440,
+            },
+        }
+        list_calls = 0
+
+        fake_x11 = SimpleNamespace(
+            get_window_title=lambda _wid: "AzurPromilia",
+            get_window_bounds=lambda _wid: state["x11_bounds"],
+        )
+        backend = WineBridgeBackend(x11=fake_x11)
+
+        def fake_rpc(payload):
+            nonlocal list_calls
+            if payload["cmd"] == "list_windows":
+                list_calls += 1
+                return {"ok": True, "windows": [dict(state["wine_win"])]}
+            return {"ok": True}
+
+        backend._hwnd_map[0x5C00003] = "0x50160"
+        backend._client_origins[0x5C00003] = (639, 493)
+        backend._client_rects[0x5C00003] = (639, 493, 2560, 1440)
+        backend._x11_bounds_snapshot[0x5C00003] = (636, 464, 2566, 1472)
+        backend._is_connected = lambda: True  # type: ignore[method-assign]
+        backend._rpc_locked = fake_rpc  # type: ignore[method-assign]
+
+        # Exact crop with zero extra RPC when X11 bounds unchanged
+        self.assertEqual(backend.get_client_crop(0x5C00003, (636, 464, 2566, 1472)), (3, 29, 2560, 1440))
+        self.assertEqual(backend.get_client_rect(0x5C00003, x11_bounds=(636, 464, 2566, 1472)), (639, 493, 2560, 1440))
+        self.assertEqual(list_calls, 0)
+
+        # Window moved: auto-refreshes via list_windows and updates _client_origins
+        state["x11_bounds"] = (100, 200, 2566, 1472, 2566, 1472, 1.0)
+        state["wine_win"]["x"] = 103
+        state["wine_win"]["y"] = 229
+        self.assertEqual(backend.get_client_crop(0x5C00003, (100, 200, 2566, 1472)), (3, 29, 2560, 1440))
+        self.assertEqual(list_calls, 1)
+        self.assertEqual(backend.client_to_screen(0x5C00003, 10, 20), (113, 249))
+
+        # Out-of-bounds crop rejected
+        self.assertIsNone(backend.get_client_crop(0x5C00003, (100, 200, 1000, 1000)))
+        backend.close()
+
+    def test_ok_backend_wine_bounds_foreground_bring_to_front_and_capture_crop(self):
+        from src.platform.linux_ok_backend import LinuxHwndWindow, LinuxWindowBackend, X11ShmCaptureMethod
+
+        wid = 0x5C00003
+        fake_x11 = MagicMock()
+        fake_x11.get_window_bounds.return_value = (636, 464, 2566, 1472, 2566, 1472, 1.0)
+        fake_x11.is_window_visible.return_value = True
+        fake_x11.is_window.return_value = True
+        fake_x11.get_foreground_window.return_value = 9999
+
+        bridge = MagicMock()
+        bridge.get_client_crop.return_value = (3, 29, 2560, 1440)
+        bridge.is_wine_foreground.return_value = True
+        bridge.focus_window.return_value = True
+
+        with (
+            patch("src.platform.linux_ok_backend.get_default_x11_backend", return_value=fake_x11),
+            patch("src.platform.linux_ok_backend._resolve_wine_bridge", return_value=bridge),
+        ):
+            self.assertEqual(
+                LinuxWindowBackend.get_window_bounds(wid),
+                (639, 493, 2566, 1472, 2560, 1440, 1.0),
+            )
+            self.assertTrue(LinuxWindowBackend.is_foreground_window(wid))
+            fake_x11.is_window_visible.return_value = False
+            self.assertFalse(LinuxWindowBackend.is_foreground_window(wid))
+            fake_x11.is_window_visible.return_value = True
+
+            hw = object.__new__(LinuxHwndWindow)
+            hw._x11 = fake_x11
+            hw.hwnd = wid
+            hw.top_hwnd = wid
+            hw.hwnds = []
+            hw.exists = True
+            hw.width = 2560
+            hw.height = 1440
+            hw.client_width = 2560
+            hw.client_height = 1440
+            hw.real_x_offset = 0
+            hw.real_y_offset = 0
+            hw.real_width = 0
+            hw.real_height = 0
+            hw._wine_client_offset = (3, 29)
+            hw.app_exit_event = MagicMock()
+
+            self.assertTrue(hw.is_foreground())
+            fake_x11.is_window_visible.return_value = False
+            self.assertFalse(hw.is_foreground())
+            fake_x11.is_window_visible.return_value = True
+
+            # bring_to_front does not steal X11 focus when already wine-foreground
+            self.assertTrue(hw.bring_to_front())
+            fake_x11.activate_window.assert_not_called()
+
+            # When not wine-foreground, calls bridge.focus_window before X11 fallback
+            bridge.is_wine_foreground.side_effect = [False, True]
+            with patch("src.platform.linux_ok_backend.time.sleep"):
+                self.assertTrue(hw.bring_to_front())
+            bridge.focus_window.assert_called_once_with(wid)
+            fake_x11.activate_window.assert_not_called()
+
+            # X11ShmCaptureMethod applies _wine_client_offset
+            cap = X11ShmCaptureMethod(hw, x11=fake_x11)
+            fake_frame = MagicMock()
+            cap._grabber = MagicMock()
+            cap._grabber.grab.return_value = fake_frame
+            self.assertIs(cap.do_get_frame(), fake_frame)
+            cap._grabber.grab.assert_called_once_with(wid, x=3, y=29, width=2560, height=1440)
+
+
