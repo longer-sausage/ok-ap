@@ -16,7 +16,7 @@ from zipfile import ZipFile, ZipInfo
 from PIL import Image
 
 from src.combat import registry
-from src.core.user_data import COMBAT_DIR
+from src.core.user_data import AUDIO_DIR, COMBAT_DIR
 from src.data.game_map import map_catalog
 from src.route.registry import route_labels, route_scheduler
 from src.route.store import RoutePose, RouteStore
@@ -82,6 +82,43 @@ class WorkshopCoreTest(unittest.TestCase):
         self.assertFalse(Path("executed").exists())
         with registry.load_plan(row["directory"]) as meta:
             self.assertEqual(meta["read"](), 1)
+
+    def test_combat_fingerprints_follow_package_install_update_and_rollback(self):
+        examples = Path(__file__).resolve().parents[1] / "docs/dev/examples/chiyo_audio"
+        (self.folder / "meta.py").write_text(
+            META + "\nfrom src.audio.matching import AudioTemplate\n"
+            "\ndef read_cue():\n"
+            "    return AudioTemplate.from_fingerprint(Path(__file__).with_name('audio') / 'cue.npz').name\n"
+            "\nMETA['read_cue'] = read_cue\n",
+            encoding="utf-8",
+        )
+        assets = self.folder / "audio"
+        assets.mkdir()
+        AUDIO_DIR.mkdir(parents=True)
+        shared = AUDIO_DIR / "cue.npz"
+        shared.write_bytes(b"local shared template")
+        cue = assets / "cue.npz"
+
+        cue.write_bytes((examples / "chiyo_charge_2.npz").read_bytes())
+        data, release = self.release(1)
+        self.assertEqual(package.read_package(data)[1]["audio/cue.npz"], cue.read_bytes())
+        row = installer.install(data, release)
+        installed = row["path"] / "audio/cue.npz"
+        self.assertEqual(installed.read_bytes(), cue.read_bytes())
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read_cue"](), "chiyo_charge_2")
+
+        cue.write_bytes((examples / "chiyo_normal_finisher.npz").read_bytes())
+        installer.install(*self.release(2))
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read_cue"](), "chiyo_normal_finisher")
+
+        installer.rollback(row["id"])
+        with registry.load_plan(row["directory"]) as meta:
+            self.assertEqual(meta["read_cue"](), "chiyo_charge_2")
+        installer.uninstall(row["id"])
+        self.assertFalse(installed.exists())
+        self.assertEqual(shared.read_bytes(), b"local shared template")
 
     def test_legacy_approval_is_ignored_and_dropped_on_update(self):
         row = installer.install(*self.release(1))

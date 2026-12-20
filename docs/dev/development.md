@@ -1117,7 +1117,9 @@ AudioTemplate.from_fingerprint(output)
 
 #### 千代示例
 
-复制实机验证使用的两个频谱模板到 `user_data/audio/`。二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
+将实机验证使用的两个频谱模板放入战斗方案的 `audio/` 子目录，与 `meta.py` 一同打包。
+工坊安装或回退方案时会带上该版本的模板。本机共享的模板可以继续放在 `user_data/audio/`。
+二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
 
 - [chiyo_normal_finisher.npz](examples/chiyo_audio/chiyo_normal_finisher.npz) 对应普攻最后一段，片段长 230 ms，阈值 0.827。
 - [chiyo_charge_2.npz](examples/chiyo_audio/chiyo_charge_2.npz) 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
@@ -1128,21 +1130,22 @@ AudioTemplate.from_fingerprint(output)
 `normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
 
 ```python
+from pathlib import Path
 from time import perf_counter, sleep
 
 from src.audio.matching import AudioTemplate
-from src.core.user_data import AUDIO_DIR
 from src.interaction.key import release_held_input
 
 FINISHER = "chiyo_normal_finisher"
 CHARGE_TWO = "chiyo_charge_2"
+PLAN_AUDIO = Path(__file__).with_name("audio")
 
 
 def listen_for_chiyo(combat):
     if not combat.audio_enabled:
         return None
-    finisher = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{FINISHER}.npz")
-    charge_two = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{CHARGE_TWO}.npz")
+    finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
+    charge_two = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{CHARGE_TWO}.npz")
     return combat.listen_audio(finisher, charge_two)
 
 
