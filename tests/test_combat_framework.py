@@ -638,6 +638,24 @@ class TestCombatRotations(unittest.TestCase):
         self.assertEqual(device.mouse_down.call_count, 2)
         self.assertEqual(device.mouse_up.call_count, 3)
 
+    def test_hold_releases_on_the_first_valid_frame_with_audio(self):
+        combat = make_combat()
+        self.assertTrue(combat.in_combat())
+        actor = combat.get_current_char()
+        device = combat.task.executor.interaction
+
+        def release_when(pressed_at):
+            self.assertEqual(pressed_at, 345.0)
+            device.mouse_down.assert_called_once_with(key="left")
+            device.mouse_up.assert_not_called()
+            return True
+
+        before = combat.task.active_time()
+        with patch("src.char.base_char.perf_counter", return_value=345.0):
+            self.assertTrue(actor.hold_attack(1.4, release_when=release_when))
+        self.assertLess(combat.task.active_time() - before, 0.2)
+        device.mouse_up.assert_called_once_with(key="left")
+
     def test_hold_releases_original_input_on_interruption(self):
         for interruption in ("switch", "reconnect", "disabled", "combat_end"):
             with self.subTest(interruption=interruption):

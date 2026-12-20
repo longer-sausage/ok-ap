@@ -1064,6 +1064,44 @@ META = {
 
 在「战斗方案」刷新并选择「星临者首发」。`SkillStarborn` 继承 `Starborn`，因此界面会检查星临者的头像绑定。至少有一张可读取的已绑定头像时显示已绑定。缺少模板时仍可保存选择，随后到「角色管理」补齐。
 
+### 战斗音效触发
+
+在设置的「声音检测」里开启「使用声音检测」后，调度器可以在 `run()` 中调用
+`combat.listen_audio(*templates)`，一次注册本场需要的全部样例。设置默认关闭，在下次入战时读取。
+关闭时接口返回 `None`，方案按自己的定时流程处理。
+监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
+采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
+
+`AudioTemplate.from_wav()` 支持 PCM16 单声道或双声道 WAV。随方案分发时可用 16 kHz 单声道，
+先截取能区分动作的短提示音，例如 80 到 250 ms。一段 200 ms 的样例约 6.4 KB。
+`AudioTemplate.from_samples()` 也能直接从内存中的浮点采样构建样例。已有频谱模板可以通过
+`AudioTemplate.from_fingerprint()` 加载，并放在 `user_data/audio/`。支持为每个样例单独设置
+`threshold` 和 `cooldown`。收集到实机样例后，根据有无背景音乐及战斗混音复核阈值。
+
+```python
+from pathlib import Path
+
+from src.audio.matching import AudioTemplate
+
+# 在调度器 run 中预先启动，charge_sample 为战斗方案提供的样例。
+charge_sample = AudioTemplate.from_wav("chiyo_charge_2", Path(__file__).with_name("chiyo_charge_2.wav"))
+audio = self.combat.listen_audio(charge_sample)
+
+# 轮到源千代重击时，在战斗循环内提早松键。max_hold 保留方案已有的超时兜底。
+chiyo.hold_attack(
+    max_hold,
+    release_when=(
+        (lambda pressed_at: audio.poll("chiyo_charge_2", since=pressed_at) is not None)
+        if audio is not None
+        else None
+    ),
+)
+```
+
+`poll()` 只消费新鲜命中，可用 `since` 排除本次按下鼠标前开始的声音。
+`ready`、`peak` 和 `error` 可用于检查是否收到采样、最新分块的峰值音量、采集故障。
+子会话的静音状态和应用自身的游戏音效设置需要在实机上验证。
+
 ## 自动收集
 
 `AutoPickupTask` 先定位唯一的 F 提示，再在同一行匹配已启用类别的图标。每次按 F 前都会重新检查选中行，所以相邻的两个同名矿物可以依次采集。

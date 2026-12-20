@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NoReturn, overload
 
 from ok import BaseScene, TaskDisabledException, WaitFailedException
 
+from src.audio.settings import sound_detection_enabled
 from src.char import BASE_CHAR_NAME
 from src.char.base_char import BaseChar
 from src.combat.base_scheduler import BaseScheduler
@@ -36,6 +37,8 @@ from src.interaction.game_interaction import GameInteraction
 if TYPE_CHECKING:
     import numpy as np
 
+    from src.audio.listener import AudioListener
+    from src.audio.matching import AudioTemplate
     from src.combat.flash_response import FlashDefenseMonitor, FlashSignal
     from src.core.base_game_task import BaseGameTask
 
@@ -99,6 +102,7 @@ class Combat:
         self.team_manager = team_manager if team_manager is not None else default_team_manager
         self._use_selected_plan = meta is None
         self._plan_modules = ExitStack()
+        self._audio_listener: AudioListener | None = None
         factory = self.team_manager.factory
         self.meta, self.char_overrides = validate_meta(META, factory) if meta is None else validate_meta(meta, factory)
         self._scheduler: BaseScheduler | None = None
@@ -196,6 +200,23 @@ class Combat:
     def scheduler(self) -> BaseScheduler | None:
         """本场调度器，从开始调度到收尾结束期间可用。"""
         return self._scheduler
+
+    def listen_audio(self, *templates: AudioTemplate) -> AudioListener | None:
+        """开始侦听本场战斗的音效，由调度器或角色按帧读取，随本场战斗收尾关闭。"""
+        if not self.state.active or self._scheduler is None:
+            raise RuntimeError("Audio listening requires an active combat scheduler")
+        if self._audio_listener is not None:
+            raise RuntimeError("Register all audio templates in one listen_audio call")
+
+        if not sound_detection_enabled():
+            return None
+
+        from src.audio.game_audio import game_audio_listener
+
+        listener = game_audio_listener(self.task.executor.device_manager, templates)
+        self._audio_listener = self._plan_modules.enter_context(listener)
+        self._plan_modules.callback(setattr, self, "_audio_listener", None)
+        return self._audio_listener
 
     def _create_scheduler(self) -> BaseScheduler:
         scheduler = self.meta["scheduler"](self)
