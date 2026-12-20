@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES
+from src.home import market
 from src.home.planner import PARTICLES, Batch
 from src.home.production import (
     QUEUE_CAPACITY,
@@ -148,6 +149,8 @@ class Workshop:
         if not free:
             return None
         frame = self.panel.open_recipe(frame, job.recipe)
+        if job.price and market.quote(self.panel, frame, job.recipe) != job.price:
+            raise market.OfferChanged
         priority = FOOD_PRIORITIES.get(job.item)
         grade = BACKPACK_ITEMS[job.item].grade if not priority and len(job.recipe.products) > 1 else 0
         ingredients = [

@@ -9,6 +9,7 @@ from cv2.typing import MatLike
 from ok import WaitFailedException
 
 from src.data.feature_list import FeatureList
+from src.data.home_buildings import QUEUE_CAPACITY as QUEUE_CAPACITY
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
 from src.data.home_recipes import HomeRecipe
@@ -31,7 +32,6 @@ from src.image.home_recipes import (
 from src.image.stability import RegionSettle, hamming_distance, perceptual_hash, stability_sample
 from src.interaction.cloud_game import CloudInteraction, cloud_scroll_budget
 
-QUEUE_CAPACITY = 4
 IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
 QUALITY_SWITCH = (0.636, 0.483, 0.827, 0.546)
 UPGRADE_CHANCE = (0.758, 0.348, 0.877, 0.409)

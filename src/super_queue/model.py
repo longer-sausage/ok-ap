@@ -108,7 +108,7 @@ class Member:
 
     def __post_init__(self):
         if (
-            self.kind not in ("route", "patrol", "order", "task", "production")
+            self.kind not in ("route", "patrol", "order", "task", "production", "planner")
             or not isinstance(self.target, str)
             or not self.target.strip()
             or (self.kind != "production" and not valid_id(self.id))
@@ -127,6 +127,58 @@ class Member:
             Path(self.target).name != self.target or self.target in (".", "..") or ":" in self.target
         ):
             raise ValueError("Invalid folder")
+        if self.kind == "planner":
+            from src.data.home_orders import BACKPACK_ITEMS, ITEM_RECIPES
+
+            targets = self.options.get("targets")
+            budget = self.options.get("budget")
+            inventory = self.options.get("inventory", {})
+            keep = self.options.get("keep", {})
+            if (
+                not self.schedule
+                or self.schedule.mode != "daily"
+                or type(budget) is not int
+                or not 0 <= budget <= 99999999
+                or not isinstance(targets, dict)
+                or not isinstance(inventory, dict)
+                or not isinstance(keep, dict)
+                or not (targets or budget or inventory or keep)
+            ):
+                raise ValueError("Invalid daily production plan")
+            for item, amount in keep.items():
+                if (
+                    not isinstance(item, str)
+                    or not item.isdecimal()
+                    or int(item) not in BACKPACK_ITEMS
+                    or type(amount) is not int
+                    or not 1 <= amount <= 99999
+                ):
+                    raise ValueError("Invalid material reserve")
+            for item, rule in inventory.items():
+                if (
+                    not isinstance(item, str)
+                    or not item.isdecimal()
+                    or int(item) not in ITEM_RECIPES
+                    or item in targets
+                    or not isinstance(rule, list)
+                    or len(rule) != 3
+                    or not (rule[0] == "MAX" or (type(rule[0]) is int and 1 <= rule[0] <= 99999))
+                    or type(rule[1]) is not int
+                    or not 0 <= rule[1] <= 99999
+                    or type(rule[2]) is not bool
+                ):
+                    raise ValueError("Invalid inventory target")
+            for item, row in targets.items():
+                if (
+                    not isinstance(item, str)
+                    or not item.isdecimal()
+                    or int(item) not in ITEM_RECIPES
+                    or not isinstance(row, list)
+                    or len(row) != 2
+                    or not any(row)
+                    or not all(type(n) is int and 0 <= n <= 99999 for n in row)
+                ):
+                    raise ValueError("Invalid production quantity")
         if self.kind == "order":
             quantity = self.options.get("quantity", 1)
             if not self.target.isdecimal():
@@ -156,6 +208,7 @@ class Plan:
     failure_limit: int = 3
     isolate_seconds: int = 1800
     version: int = 1
+    count_on_start: bool = False
 
     def __post_init__(self):
         if (
@@ -163,6 +216,7 @@ class Plan:
             or self.version != 1
             or not valid_id(self.id)
             or type(self.production) is not bool
+            or type(self.count_on_start) is not bool
             or not isinstance(self.account, str)
             or (self.offset is not None and (type(self.offset) is not int or not -720 <= self.offset <= 840))
             or not all(

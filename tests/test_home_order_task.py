@@ -252,6 +252,16 @@ class BoardAndInventoryTests(unittest.TestCase):
             shifted, _ = grid(frame, 33)
         self.assertEqual([c.items for c in shifted], [c.items for c in baseline])
 
+    def test_bright_backdrop_above_bottom_rows(self):
+        frame = fixture_frame("materials_end.jpg", 167, 160)
+        baseline, _ = grid(frame, 33)
+        rows = sorted({c.y for c in baseline})
+        rows[-2] -= 8
+        rows[-1] -= 10
+        with patch("src.image.home_inventory._rows", return_value=rows):
+            shifted, _ = grid(frame, 33)
+        self.assertEqual([c.items for c in shifted], [c.items for c in baseline])
+
     def test_kiln_recipe_card_and_detail_use_backpack_art_without_new_menu_entries(self):
         f = fixture_frame("kiln.jpg", 445, 166)
         mirror = ITEM_RECIPES[303004]

@@ -13,6 +13,7 @@ from src.core.base_mixin.map_mixin import MapLockedError, MapUnavailableError, W
 from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
 from src.data.page import PageNotFoundError
+from src.home import planning
 from src.home.orders.board import OrderBoard
 from src.home.reading import HomeReadError
 from src.home.scheduler import TerminalRunner
@@ -72,6 +73,8 @@ class SuperQueueTask(BaseRouteTask):
         self.wait_message = ""
         self.skip_id = ""
         self.trial = False
+        self._stock_member = None
+        self._idle_stock = None
 
     def load_scheduled_plan(self) -> Plan:
         saved = load_selected_plan()
@@ -174,9 +177,23 @@ class SuperQueueTask(BaseRouteTask):
     def _uses_home(self):
         return (
             self.queue.state.plan.production
-            or any(m.kind == "order" for m in self.queue.members.values())
+            or any(m.kind in ("order", "planner") for m in self.queue.members.values())
             or any(getattr(task, "uses_home", False) for task in self._tasks.values())
         )
+
+    def _stock_policy(self, ledger):
+        member = self._stock_member
+        if member:
+            cycle = ledger.cycles.get(f"{member.id}/{ledger.account}")
+            slot, _ = member.schedule.window(time.time(), self.queue.state.plan.offset)
+            if slot is not None:
+                day, _ = planning.period(slot, self.queue.state.plan.offset)
+                if cycle and cycle.day == day.isoformat():
+                    return member, day
+                if member.options.get("keep"):
+                    # Protect existing requests even before the first timed release.
+                    return replace(member, options={**member.options, "inventory": {}}), day
+        return None
 
     def _check_home(self):
         state = self.queue.state
@@ -199,10 +216,18 @@ class SuperQueueTask(BaseRouteTask):
                 or ((ledger.unsettled or state.runs.keys() - {m.id}) and self._multi_account(m, task))
             ):
                 self.blocked.add(m.id)
+        if ledger.running or ledger.uncertain:
+            self.blocked.update(m.id for m in self.queue.members.values() if m.kind == "planner")
         if ledger.uncertain and not ledger.running:
             self.blocked.add(PRODUCTION.id)
             if state.plan.production:
-                raise ReviewRequired(self.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
+                message = self.tr("上次开工结果不明，请核对生产槽后更新背包库存。")
+                if not state.plan.count_on_start:
+                    raise ReviewRequired(message)
+                if not state.history[PRODUCTION.id].isolated:
+                    self.log_warning(message)
+                    self.queue.note(PRODUCTION.id, time.time(), "failed", message)
+                    state.history[PRODUCTION.id].isolated = True
         for req in ledger.pending:
             if req.owner in self.queue.members and req.owner not in state.runs:
                 m = self.queue.members[req.owner]
@@ -210,7 +235,14 @@ class SuperQueueTask(BaseRouteTask):
                     self.blocked.add(req.owner)
                     if not m.schedule and state.history[req.owner].result != "pending":
                         self.queue.note(req.owner, time.time(), "pending")
-        return bool(ledger.pending or ledger.running or ledger.deliver_after)
+        if ledger.pending or ledger.running or ledger.deliver_after:
+            return True
+        policy = self._stock_policy(ledger)
+        return bool(
+            policy
+            and policy[0].options.get("inventory")
+            and (ledger.stale or ledger.updated != self._idle_stock or time.time() - ledger.updated >= 900)
+        )
 
     def _checks_inventory(self, member, task, *, orders_only=False):
         if not isinstance(task, DailyTask):
@@ -239,6 +271,15 @@ class SuperQueueTask(BaseRouteTask):
         if self.trial:
             plan = replace(plan, production=False, members=tuple(m for m in plan.members if not m.schedule))
         plan = replace(plan, account=account_key(plan.account))
+        policies = [
+            m
+            for m in plan.members
+            if m.enabled and m.kind == "planner" and (m.options.get("inventory") or m.options.get("keep"))
+        ]
+        if len(policies) > 1:
+            raise ReviewRequired(self.tr("每个方案只能启用一组库存目标和原料保留。"))
+        self._stock_member = policies[0] if policies else None
+        self._idle_stock = None
         self._timing = None if self.trial else TimingStore(plan)
         history = self._timing.load() if self._timing else {}
         self._queue = Scheduler(State(plan, history=history))
@@ -378,6 +419,26 @@ class SuperQueueTask(BaseRouteTask):
 
     def _execute(self, ctx):
         m = ctx.member
+        if m.kind == "planner":
+            queue = ctx.queue.state
+            slot = queue.history[m.id].last_slot
+            prices = {}
+            if m.options["budget"] or m.options.get("inventory"):
+                self._prepare_member()
+                runner = TerminalRunner(self, self.home_store)
+                runner.refresh()
+                self._idle_stock = None
+            if m.options["budget"]:
+                try:
+                    prices = runner.market_prices()
+                except (HomeReadError, WaitFailedException) as exc:
+                    if not (m.options["targets"] or m.options.get("inventory")):
+                        raise
+                    self.log_warning(f"Workshop prices unavailable: {exc}")
+            with self.home_store.edit() as state:
+                state.expire(time.time())
+                added = planning.release(state, m, slot, queue.plan.offset, prices.items())
+            return Done() if added else Done("pending")
         if m.kind == "order":
             with terminal_store.edit() as state:
                 added = state.queue_order(
@@ -408,10 +469,13 @@ class SuperQueueTask(BaseRouteTask):
             ctx.retry_allowed = False
             submit_reserved_orders(self, OrderBoard(self), terminal_store)
             return Done()
-        visit = TerminalRunner(self, terminal_store).advance(
+        visit = TerminalRunner(self, terminal_store, count_on_start=ctx.queue.state.plan.count_on_start).advance(
             threshold=ctx.queue.state.plan.threshold,
             should_yield=ctx.should_yield,
+            policy=self._stock_policy(state),
         )
+        if self._stock_member and not visit.progressed and not visit.check_at:
+            self._idle_stock = terminal_store.read().updated
         if visit.blocked or (not visit.progressed and not visit.check_at and state.deliver_after):
             # Gathering and harvest can change the backpack without updating the ledger.
             # Recheck once after backoff, unless another member already supplied a fresh scan.

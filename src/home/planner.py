@@ -21,6 +21,10 @@ class Order:
 @dataclass(frozen=True, slots=True)
 class Batch(Order):
     inputs: tuple[tuple[int, int], ...]
+    price: int = 0
+    expires: float = 0
+    priority: int = 0
+    plan_key: str = ""
 
     @property
     def recipe(self):
@@ -232,7 +236,7 @@ def _food_batches(item, quantity, available, buildings):
     return [*batches, (choices[0], remaining)]
 
 
-def plan_items(orders, stock, *, extra=True, kiln=False, buildings=None) -> Plan:
+def plan_items(orders, stock, *, extra=True, kiln=False, buildings=None, expand=True) -> Plan:
     """Reserve shared materials once. Manual requests specify additional units.
 
     A board order instead requests an absolute quantity including existing stock.
@@ -263,6 +267,7 @@ def plan_items(orders, stock, *, extra=True, kiln=False, buildings=None) -> Plan
         recipe = TERMINAL_RECIPES.get(item)
         if (
             not recipe
+            or (parents and not expand)
             or item in parents
             or ((parents or not extra) and not kiln and HomeBuilding.ELEMENTAL_KILN in recipe.buildings)
             or (buildings is not None and not any(b in buildings for b in recipe.buildings))
@@ -270,7 +275,7 @@ def plan_items(orders, stock, *, extra=True, kiln=False, buildings=None) -> Plan
             plan.missing[item] += quantity
             return
         if len(recipe.products) > 1:
-            for row, runs in _food_batches(item, quantity, available, buildings):
+            for row, runs in _food_batches(item, quantity, available, buildings if expand else ()):
                 selected = iter(row)
                 inputs = []
                 for slot in recipe.ingredients:

@@ -48,6 +48,7 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
+from src.gui.home_planner import PlannerDialog
 from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
 from src.home.terminal import terminal_store
 from src.patrol.store import patrol_store
@@ -441,6 +442,7 @@ class SuperQueueTab(CustomTab):
         row = QHBoxLayout()
         self.addLayout(row)
         self.add = self._button(row, self.tr("添加成员"), lambda: self._edit(True), "primary")
+        self.planner = self._button(row, self.tr("家园排产"), lambda: self._edit(True, planner=True))
         self.change = self._button(row, self.tr("编辑"), self._edit)
         self.copy = self._button(row, self.tr("复制"), lambda: self._move("copy"))
         self.up = self._button(row, self.tr("上移"), lambda: self._move(-1))
@@ -557,6 +559,10 @@ class SuperQueueTab(CustomTab):
         form = QFormLayout()
         dialog.body.addLayout(form)
         production = _check(self.tr("随队制作"), plan.production)
+        count_on_start = _check(self.tr("仅核对下单数量"), plan.count_on_start)
+        count_on_start.setToolTip(self.tr("确认开工即计入计划，扫包只更新库存。手动取消的批次不会自动补做。"))
+        count_on_start.setEnabled(plan.production)
+        production.toggled.connect(count_on_start.setEnabled)
         threshold = _number(plan.threshold)
         account = QLineEdit(account_label(plan.account))
         names = [entry["username"] for entry in parse_account_list_text(get_account_list_text())]
@@ -569,6 +575,7 @@ class SuperQueueTab(CustomTab):
         limit = _number(plan.failure_limit, 1)
         delay = _number(plan.isolate_seconds, 1)
         form.addRow(production)
+        form.addRow(count_on_start)
         form.addRow(self.tr("等待超过此秒数就挂起"), threshold)
         form.addRow(self.tr("账号标识"), account)
         form.addRow(rebind)
@@ -581,6 +588,7 @@ class SuperQueueTab(CustomTab):
                 updated = replace(
                     plan,
                     production=production.isChecked(),
+                    count_on_start=count_on_start.isChecked(),
                     threshold=threshold.value(),
                     account=account_key(account.text()),
                     offset=None if local.isChecked() else offset.value(),
@@ -647,13 +655,16 @@ class SuperQueueTab(CustomTab):
         item = self.table.item(self.table.currentRow(), 0)
         return item.data(Qt.ItemDataRole.UserRole) if item else None
 
-    def _edit(self, adding=False):
+    def _edit(self, adding=False, *, planner=False):
         if self.tabs.current_key() not in ("loop", "timed"):
             return
         current = next((m for m in self.plan.members if m.id == self._key()), None)
         if not adding and current is None:
             return
-        dlg = MemberDialog(self, None if adding else current, timed=self.tabs.current_key() == "timed")
+        if planner or (not adding and current and current.kind == "planner"):
+            dlg = PlannerDialog(self, terminal_store, None if adding else current)
+        else:
+            dlg = MemberDialog(self, None if adding else current, timed=self.tabs.current_key() == "timed")
         try:
             if dlg.exec() and dlg.member:
                 m = dlg.member
@@ -694,6 +705,10 @@ class SuperQueueTab(CustomTab):
             break
 
     def _name(self, m):
+        if m.kind == "planner":
+            return (
+                m.label or self.tr("家园排产")
+            ) + f" · {len(m.options['targets']) + len(m.options.get('inventory', {}))}"
         if m == PRODUCTION:
             return self.tr("随队制作")
         if m.kind not in self._names:
@@ -705,7 +720,7 @@ class SuperQueueTab(CustomTab):
         key = key or self._key()
         page = self.tabs.current_key()
         editing = page in ("loop", "timed")
-        for button in (self.add, self.change, self.copy, self.remove, self.up, self.down):
+        for button in (self.add, self.planner, self.change, self.copy, self.remove, self.up, self.down):
             button.setVisible(editing)
         self.tabs.set_count("loop", sum(m.schedule is None for m in self.plan.members) or None)
         self.tabs.set_count("timed", sum(m.schedule is not None for m in self.plan.members) or None)
@@ -764,7 +779,7 @@ class SuperQueueTab(CustomTab):
                         uid,
                         [
                             self._name(m),
-                            self.kinds.get(m.kind, self.tr("制作")),
+                            self.tr("家园排产") if m.kind == "planner" else self.kinds.get(m.kind, self.tr("制作")),
                             mode,
                             _stamp(due) if m.enabled else "—",
                             status,

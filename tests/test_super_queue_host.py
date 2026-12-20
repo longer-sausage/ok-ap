@@ -19,7 +19,7 @@ from ok.ui.qt.kit.theme import Theme, theme
 from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QListView
+from PySide6.QtWidgets import QApplication, QCheckBox, QListView
 
 from src.account import store as accounts
 from src.config import config
@@ -1121,6 +1121,72 @@ class HostCase(QueueFixture):
         self.assertFalse(q.state.runs)
         self.assertEqual(q.state.history[self.member.id].result, "skipped")
 
+    def test_inventory_only_restarts_and_wakes_on_fresh_stock(self):
+        from src.home.planning import release
+        from src.home.scheduler import Visit
+
+        member = Member(
+            "planner",
+            "home",
+            schedule=Schedule(clock="04:00", grace=86399),
+            options={"targets": {}, "budget": 0, "inventory": {"1400301": ["MAX", 1, False]}},
+        )
+        plan = Plan((member,), offset=480)
+        self.host._load(plan)
+        self.assertFalse(self.host._check_home())
+        with self.home.edit() as state:
+            state.snapshot({})
+            slot, _ = Schedule(clock="04:00").window(time.time(), 480)
+            release(state, member, slot, 480)
+        self.host._load(plan)
+        self.assertTrue(self.host._check_home())
+        with (
+            patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner,
+            patch.object(self.host, "_prepare_member"),
+        ):
+            runner.return_value.advance.return_value = Visit()
+            self.host._produce(Mock())
+            self.assertEqual(runner.return_value.advance.call_args.kwargs["policy"][0], member)
+        self.assertFalse(self.host._check_home())
+        with self.home.edit() as state:
+            state.snapshot({400701: 9})
+        self.assertTrue(self.host._check_home())
+        with self.assertRaises(ReviewRequired):
+            self.host._load(Plan((member, replace(member, id="d" * 32))))
+
+    def test_market_read_failure_keeps_base_order(self):
+        from src.home.reading import HomeReadError
+
+        member = Member(
+            "planner",
+            "home",
+            schedule=Schedule(clock="04:00", grace=86399),
+            options={"targets": {"1400302": [1, 0]}, "budget": 157},
+        )
+        ctx = Mock(member=member)
+        ctx.queue.state.history = {member.id: Mock(last_slot=time.time())}
+        ctx.queue.state.plan = Plan((member,), offset=480)
+        with (
+            patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner,
+            patch.object(self.host, "_prepare_member"),
+        ):
+            runner.return_value.market_prices.side_effect = HomeReadError("no price")
+            self.host._execute(ctx)
+        self.assertEqual([(r.item, r.remaining, r.price) for r in self.home.read().pending], [(1400302, 1, 0)])
+
+    def test_unknown_click_isolated_without_stopping_route_in_start_mode(self):
+        route = Member("route", "first")
+        self.host._load(Plan((route,), count_on_start=True))
+        with self.home.edit() as state:
+            state.snapshot({ITEM: 7})
+            state.request(ITEM, 2)
+            state.uncertain[ITEM] = 2
+        q = self.host.queue
+        available = self.host._check_home()
+        self.assertEqual(self.home.read().uncertain, {ITEM: 2})
+        self.assertTrue(q.state.history[PRODUCTION.id].isolated)
+        self.assertEqual(q.select(time.time(), production=available, blocked=self.host.blocked), route.id)
+
     def test_priority_order_keeps_its_mode_and_quantity_when_passed_to_terminal(self):
         item = next(iter(FOOD_PRIORITIES))
         order = Member("order", str(item), options={"quantity": 2})
@@ -1698,6 +1764,81 @@ class GuiCase(QueueFixture):
         self.assertEqual(dlg.pages.verticalScrollBar().value(), 0)
         self.assertTrue(dlg.mode.isVisible())
         self.assertFalse(dlg.clock.isVisible())
+
+    def test_inventory_dialog_round_trip_and_preview(self):
+        from PySide6.QtCore import Qt
+
+        from src.gui.home_planner import PlannerDialog
+
+        with self.home.edit() as state:
+            state.snapshot({400701: 33})
+        dlg = PlannerDialog(self.tab, self.home)
+        self.addCleanup(dlg.deleteLater)
+
+        def cell(key, col):
+            i = next(i for i, c in enumerate(dlg.items) if c.key == key)
+            return dlg.table.item(i, col)
+
+        cell("1400301", 5).setText("max")
+        cell("1400301", 6).setText("1")
+        cell("1400301", 7).setCheckState(Qt.CheckState.Checked)
+        cell("400701", 8).setText("3")
+        dlg.show_preview()
+        self.assertIn("× 10", dlg.summary.toPlainText())
+        assert dlg.member
+        path = self.root / "stock.json"
+        save_plan("stock", Plan((dlg.member,)), path)
+        loaded = load_plan("stock", path).members[0]
+        self.assertEqual(loaded.options["inventory"], {"1400301": ["MAX", 1, True]})
+        self.assertEqual(loaded.options["keep"], {"400701": 3})
+        again = PlannerDialog(self.tab, self.home, loaded)
+        self.addCleanup(again.deleteLater)
+        self.assertEqual(again.build(), loaded)
+        self.assertFalse(self.home.read().pending)
+
+    def test_planner_bulk_preview_does_not_commit(self):
+        from src.gui.home_planner import PlannerDialog
+
+        with self.home.edit() as state:
+            state.snapshot({400701: 90, 400501: 6})
+        before = self.home.path.read_bytes()
+        dlg = PlannerDialog(self.tab, self.home)
+        self.addCleanup(dlg.deleteLater)
+        dlg.open()
+        self.qt_app.processEvents()
+        self.assertTrue(dlg.table.isVisible())
+        for key in ("1400301", "1400401"):
+            row = next(i for i, c in enumerate(dlg.items) if c.key == key)
+            cell = dlg.table.item(row, 2)
+            assert cell
+            cell.setText("2")
+        dlg.selected.setChecked(True)
+        dlg.preview.click()
+        self.assertIn("× 2", dlg.summary.toPlainText())
+        self.assertEqual(before, self.home.path.read_bytes())
+        self.assertTrue(dlg.validate())
+        assert dlg.member
+        self.assertEqual(len(dlg.member.options["targets"]), 2)
+        self.tab.set_plan(Plan((dlg.member,)))
+        self.tab.tabs.set_current("timed")
+        self.assertEqual(self.tab.table.rowCount(), 1)
+
+    def test_count_on_start_opt_in_survives_save_and_reload(self):
+        def select(dialog):
+            boxes = {box.text(): box for box in dialog.findChildren(QCheckBox)}
+            option = boxes["仅核对下单数量"]
+            self.assertFalse(option.isChecked())
+            boxes["随队制作"].click()
+            self.assertFalse(option.isEnabled())
+            boxes["随队制作"].click()
+            option.click()
+            return True
+
+        with patch("src.gui.super_queue_tab.Dialog.exec", select):
+            self.tab._settings()
+        path = self.root / "starts.json"
+        save_plan("starts", self.tab.plan, path)
+        self.assertTrue(load_plan("starts", path).count_on_start)
 
     def test_production_defaults_on_but_respects_saved_opt_out_and_trial(self):
         self.assertTrue(self.tab.plan.production)

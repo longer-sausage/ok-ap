@@ -807,6 +807,99 @@ class RunnerTests(unittest.TestCase):
         self.started.append((job.item, job.quantity))
         return Running(job, 0, 0.0)
 
+    def test_planner_start_survives_restart_and_extra_stock_without_double_credit(self):
+        from src.home.planning import Cycle
+
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 9})
+            state.cycles["week"] = Cycle("2026-12-20")
+            state.request(BOARD, 8, "queue")
+            state.requests[-1].plan_key = "week"
+        self.runner.count_on_start = True
+        self.runner.advance(threshold=0)
+        state = self.store.read()
+        self.assertEqual((state.pending[0].remaining, state.planner_wave[BOARD]), (5, 3))
+        self.assertEqual(state.cycles["week"].completed, {str(BOARD): 3})
+        self.scan.assert_not_called()
+        self.runner.count_on_start = False
+        self.scan.return_value = Counter({BOARD: 12})
+        self.runner.advance()
+        state = self.store.read()
+        self.assertEqual((state.stock[BOARD], state.pending[0].remaining), (12, 5))
+        self.assertFalse(state.running or state.planner_wave)
+        self.assertEqual(state.cycles["week"].completed, {str(BOARD): 3})
+        self.assertEqual(self.started, [(BOARD, 3)])
+
+    def test_partial_planner_receipts_survive_stock_dip_and_mode_change(self):
+        from src.home.planning import Cycle
+
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 9, BOARD: 7})
+            state.cycles["week"] = Cycle("2026-12-20")
+            state.request(BOARD, 3, "queue")
+            state.requests[-1].plan_key = "week"
+        self.runner.advance(threshold=0)
+        self.runner.count_on_start = True
+        self.worker.idle.return_value = False
+        for n in (8, 7, 8):
+            self.scan.return_value = Counter({BOARD: n})
+            self.runner.advance(should_yield=lambda: False)
+            state = self.store.read()
+            self.assertEqual(state.cycles["week"].completed, {str(BOARD): 1})
+            self.assertEqual(state.pending[0].in_flight, 2)
+        self.scan.return_value = Counter({BOARD: 13})
+        self.runner.advance()
+        self.assertFalse(self.store.read().unsettled)
+        self.assertEqual(self.started, [(BOARD, 3)])
+
+    def test_busy_max_without_receipts_cannot_be_issued_twice(self):
+        from datetime import date
+
+        from src.super_queue.model import Schedule
+
+        member = Member(
+            "planner",
+            "home",
+            schedule=Schedule(),
+            options={"targets": {}, "budget": 0, "inventory": {str(BOARD): ["MAX", 1, False]}},
+        )
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 9})
+        self.runner.count_on_start = True
+        self.runner.advance(threshold=0, policy=(member, date.today()))
+        self.worker.idle.return_value = False
+        self.scan.return_value = Counter({WOOD: 9})
+        visit = self.runner.advance(should_yield=lambda: False)
+        self.assertTrue(visit.check_at)
+        self.assertEqual(self.store.read().running, {BOARD: 3})
+        self.worker.idle.return_value = True
+        self.runner.advance()
+        self.assertFalse(self.store.read().unsettled)
+        self.assertEqual(self.started, [(BOARD, 3)])
+
+    def test_max_wave_respects_raw_floor_and_stops_after_receipt(self):
+        from datetime import date
+
+        from src.super_queue.model import Member, Schedule
+
+        m = Member(
+            "planner",
+            "home",
+            schedule=Schedule(),
+            options={"targets": {}, "budget": 0, "inventory": {str(BOARD): ["MAX", 1, False]}, "keep": {str(WOOD): 6}},
+        )
+        policy = (m, date.today())
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 15})
+        self.scan.return_value = Counter({WOOD: 6, BOARD: 3})
+        self.runner.advance(threshold=0, policy=policy)
+        self.assertEqual(self.store.read().running, {BOARD: 3})
+        self.assertFalse(self.store.read().pending)
+        self.runner.advance(policy=policy)
+        self.assertFalse(self.runner.advance(policy=policy).progressed)
+        self.assertEqual(self.started, [(BOARD, 3)])
+        self.assertFalse(self.store.read().unsettled)
+
     def test_dependent_waves_merge_parallel_outputs_and_capped_batches(self):
         with self.store.edit() as state:
             state.snapshot({WOOD: 15, STONE: 6})

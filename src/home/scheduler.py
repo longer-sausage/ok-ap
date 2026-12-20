@@ -9,6 +9,7 @@ from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import FOOD_PRIORITIES, output_ids
 from src.data.page import page_home
+from src.home import market, planning, waves
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
 from src.home.harvest import claim_home
@@ -41,7 +42,8 @@ def estimated_check(slots):
 
 
 class TerminalRunner:
-    def __init__(self, task, store=terminal_store):
+    def __init__(self, task, store=terminal_store, *, count_on_start=False):
+        self.count_on_start = count_on_start
         self.store = store
         self.issued = set()
         self.task = task
@@ -51,7 +53,23 @@ class TerminalRunner:
         self.current = None
 
     def _index(self, jobs, *, exhaustive=False):
-        needed = {b for job in jobs for b in job.recipe.buildings}
+        return self._locate([self._buildings(job) for job in jobs], exhaustive)
+
+    @staticmethod
+    def _buildings(job):
+        return (market.SHOP,) if job.price else job.recipe.buildings
+
+    def market_prices(self):
+        self._locate([(market.SHOP,)], False)
+        try:
+            if not self.locations[market.SHOP]:
+                return {}
+            return market.scan(self._open(market.SHOP).panel)
+        finally:
+            self._finish_visit()
+
+    def _locate(self, groups, exhaustive):
+        needed = {b for group in groups for b in group}
         self.nav.ensure_list()
         visible = Counter()
         cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
@@ -86,7 +104,7 @@ class TerminalRunner:
                             continue
                         seen[building].append((x, y))
                     self.locations[building].append((page, target))
-            if not exhaustive and all(any(b in self.locations for b in j.recipe.buildings) for j in jobs):
+            if not exhaustive and all(any(b in self.locations for b in group) for group in groups):
                 break
         self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in self.locations.items()} }")
         return visible
@@ -205,25 +223,70 @@ class TerminalRunner:
                 pending.append(job)
             occupied.update(affected)
         active = defaultdict(list)
+        free_at = defaultdict(float)
         full = set()
-        for _ in self.task.loop(3600, yield_frame=False):
-            choices = [
-                (j, [b for b in j.recipe.buildings if b in self.locations and b not in full])
-                for j in pending
-                if j.available(available)
+        planned = any(job.plan_key or job.priority for job in jobs)
+        schedule = waves.optimize(jobs, self.locations) if planned else None
+        if schedule:
+            # Keep future waves speculative. A full building invalidates the preferred
+            # assignments, so retain only jobs that are ready on this inventory scan.
+            self.task.log_info(f"Production schedule: {len(schedule)} waves, {sum(w.seconds for w in schedule)} s")
+            order = iter(schedule[0].batches)
+            pending = [
+                job for wave in schedule for job, _ in wave.batches if all(k not in products for k, _ in job.inputs)
             ]
-            choices = [(j, bs) for j, bs in choices if bs]
-            if not choices:
-                return active
-            job, buildings = min(choices, key=lambda pair: (len(pair[1]), -pair[0].seconds))
-            building = min(buildings, key=lambda b: (len(active.get(b, ())), sum(b in bs for _, bs in choices), b))
+        for _ in self.task.loop(3600, yield_frame=False):
+            if schedule:
+                choice = next(order, None)
+                if choice is None:
+                    return active
+                job, building = choice
+                if job not in pending or not job.available(available):
+                    schedule = None
+                    continue
+            else:
+                choices = [
+                    (j, [b for b in self._buildings(j) if b in self.locations and b not in full])
+                    for j in pending
+                    if j.available(available)
+                ]
+                choices = [(j, bs) for j, bs in choices if bs]
+                if not choices:
+                    return active
+                job, buildings = min(
+                    choices, key=lambda pair: (bool(pair[0].price), pair[0].priority, len(pair[1]), -pair[0].seconds)
+                )
+                building = min(
+                    buildings,
+                    key=lambda b: (
+                        free_at[b] if planned else len(active.get(b, ())),
+                        sum(b in bs for _, bs in choices),
+                        b,
+                    ),
+                )
             worker = self._open(building)
-            running = worker.enqueue(
-                replace(job, quantity=min(MAX_QUANTITY, job.available(available))),
-                before_start=lambda n, item=job.item: self._reserve_start(item, n),
-            )
+            quantity = min(MAX_QUANTITY, job.recipe.batch_limit or MAX_QUANTITY, job.available(available))
+            if job.price:
+                seconds = job.expires - max(time.time(), free_at[building])
+                quantity = min(quantity, int(seconds / max(1, job.recipe.seconds)))
+                if quantity < 1:
+                    pending.remove(job)
+                    continue
+            try:
+                running = worker.enqueue(
+                    replace(job, quantity=quantity),
+                    before_start=lambda n, item=job.item: self._reserve_start(item, n),
+                )
+            except market.OfferChanged:
+                with self.store.edit() as state:
+                    state.requests = [
+                        r for r in state.requests if not (r.price and r.item == job.item and r.expires == job.expires)
+                    ]
+                pending.remove(job)
+                continue
             if running is None:
-                # Keep concurrent batches of the same building type on one queue.
+                schedule = None
+                # Never change the indexed building for a batch we must still observe.
                 if building not in active and len(self.locations[building]) > 1:
                     self._close()
                     self.locations[building].pop(0)
@@ -234,22 +297,30 @@ class TerminalRunner:
             with self.store.edit() as state:
                 state.uncertain -= Counter({job.item: count})
                 state.running[job.item] += count
+                if job.plan_key or job.priority:
+                    state.planner_start(running.batch, self.count_on_start)
                 state.running_buildings.setdefault(job.item, {})[building.value] = visible[building]
                 state.slots.append(Slot(building.value, running.slot, job.item, count, time.time(), state.updated))
                 # Bound the first visit even for a very long production queue.
                 state.next_check = min(estimated_check(state.slots), time.time() + 300)
                 state.issued = sorted(self.issued)
             active[building].append(running)
+            free_at[building] = max(free_at[building], time.time()) + running.batch.seconds
             for key, cost in job.inputs:
                 available[key] -= cost * count
             pending.remove(job)
             if job.quantity > count:
+                schedule = None
                 pending.append(replace(job, quantity=job.quantity - count))
         return active
 
     def _can_replan(self, state):
         """Only inspect queues to prevent a duplicate start for an outstanding shortage."""
         jobs = [job for job in state.schedule().jobs if job.item in state.running]
+        # MAX and already credited targets have no pending request to reconstruct.
+        for item, count in state.planner_wave.items():
+            if item not in {j.item for j in jobs}:
+                jobs.append(Batch(item, count, ()))
         if not state.running.keys() <= {job.item for job in jobs}:
             return False
         visible = self._index(jobs, exhaustive=True)
@@ -297,6 +368,7 @@ class TerminalRunner:
                         or current.uncertain
                     ):
                         raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
+                    current.finish_planner_wave()
                     current.running.clear()
                     current.running_buildings.clear()
                     current.wave_stock = None
@@ -319,29 +391,49 @@ class TerminalRunner:
         self.task.log_info(self.task.tr("已停止。下次运行时会继续处理已开工的批次。"))
         return Visit(remaining=state.running.total())
 
-    def advance(self, *, threshold=math.inf, should_yield=None, refresh=False):
+    def advance(self, *, threshold=math.inf, should_yield=None, refresh=False, policy=None):
         """Visit at most one production wave. A later visit rebuilds all UI coordinates."""
         state = self.store.read()
         if state.running:
             return self._finish_wave(state, threshold=threshold, should_yield=should_yield)
         self.issued.update(state.issued)
-        if refresh or (not state.uncertain and (not state.updated or state.stale)):
+        if any(r.expires and r.expires <= time.time() for r in state.pending):
+            with self.store.edit() as state:
+                state.expire(time.time())
+        if refresh or (
+            not state.uncertain
+            and (not state.updated or state.stale or (policy and time.time() - state.updated >= 900))
+        ):
             state = self.refresh()
         if state.uncertain:
             raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        plan = state.schedule()
+
+        # A receipt for an ordinary stock-based request cannot also pay a planner target.
+        ordinary = {k for r in state.pending if not r.plan_key for k in output_ids(r.item)}
+
+        def schedule(particles=None):
+            plan = planning.inventory_plan(state, *policy, particles=particles) if policy else state.schedule(particles)
+            plan.jobs = [j for j in plan.jobs if not ((j.plan_key or j.priority) and j.item in ordinary)]
+            return plan
+
+        plan = schedule()
         if not plan.jobs:
             if state.pending:
                 self.task.log_warning(self.task.tr("原料不足，已保留请求。"))
             return Visit(blocked=bool(state.pending))
         visible = self._index(plan.jobs)
-        available = state.stock - state.delivery
-        if plan.used[PARTICLES]:
+        source = planning.with_reserves(state, policy[0]) if policy else state
+        available = source.stock - state.delivery
+        if any(k == PARTICLES for j in plan.jobs for k, _ in j.inputs):
             available[PARTICLES] = self._particles(plan)
-            plan = state.schedule(available[PARTICLES])
+            plan = schedule(available[PARTICLES])
         active = self._dispatch(plan.jobs, available, visible)
         if not active:
             self._finish_visit()
+            if policy and any(j.priority for j in plan.jobs):
+                return Visit(blocked=True)
+            if all(j.price for j in plan.jobs):
+                return Visit(blocked=bool(self.store.read().pending))
             raise HomeReadError(self.task.tr("没有可用的建筑、空位或原料，已保留请求。"))
         return self._finish_wave(self.store.read(), started=True, threshold=threshold, should_yield=should_yield)
 

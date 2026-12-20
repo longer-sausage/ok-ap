@@ -29,6 +29,18 @@
     "ja_JP": "次回実行",
     "ko_KR": "다음 실행"
   },
+  "仅核对下单数量": {
+    "zh_TW": "僅核對下單數量",
+    "en_US": "Count confirmed starts only",
+    "ja_JP": "生産開始時の数量のみ確認",
+    "ko_KR": "생산 시작이 확인된 수량만 집계"
+  },
+  "仅看已选": {
+    "zh_TW": "僅看已選",
+    "en_US": "Selected only",
+    "ja_JP": "選択のみ",
+    "ko_KR": "선택 항목만"
+  },
   "从开始起算": {
     "zh_TW": "從開始起算",
     "en_US": "From start",
@@ -53,11 +65,23 @@
     "ja_JP": "タスク失敗",
     "ko_KR": "작업 실패"
   },
+  "优先级": {
+    "zh_TW": "優先級",
+    "en_US": "Priority",
+    "ja_JP": "優先度",
+    "ko_KR": "우선도"
+  },
   "保存方案": {
     "zh_TW": "儲存方案",
     "en_US": "Save plan",
     "ja_JP": "プランを保存",
     "ko_KR": "계획 저장"
+  },
+  "保留量": {
+    "zh_TW": "保留量",
+    "en_US": "Reserve",
+    "ja_JP": "確保数",
+    "ko_KR": "보유량"
   },
   "允许迟到（秒）": {
     "zh_TW": "允許遲到（秒）",
@@ -89,6 +113,12 @@
     "ja_JP": "個別設定（JSON）",
     "ko_KR": "설정 재정의(JSON)"
   },
+  "双击数量列填写目标。预览使用上次背包记录，不含实时行情。": {
+    "zh_TW": "按兩下數量欄填寫目標。預覽使用上次背包記錄，不含即時行情。",
+    "en_US": "Double-click a quantity to set a goal. Preview uses the last inventory scan without live prices.",
+    "ja_JP": "数量をダブルクリックして目標を設定。前回の所持数を使い、現在の相場は含みません。",
+    "ko_KR": "수량을 두 번 클릭해 목표를 설정하세요. 최근 가방 기록을 사용하며 실시간 시세는 제외합니다."
+  },
   "只写需要覆盖的参数。": {
     "zh_TW": "只填寫需要覆蓋的參數。",
     "en_US": "Enter only the settings to override.",
@@ -107,11 +137,23 @@
     "ja_JP": "農園端末の連携先も変更する",
     "ko_KR": "홈 터미널 연결 계정도 변경"
   },
+  "含终端待办，不含实时行情。工时按配方估算。": {
+    "zh_TW": "含終端待辦，不含即時行情。工時按配方估算。",
+    "en_US": "Includes pending orders without live prices. Times use recipe durations.",
+    "ja_JP": "未処理分を含み、現在の相場は除外。時間はレシピによる概算です。",
+    "ko_KR": "대기 주문을 포함하고 실시간 시세는 제외합니다. 시간은 레시피 기준입니다."
+  },
   "启动": {
     "zh_TW": "啓動",
     "en_US": "Start",
     "ja_JP": "開始",
     "ko_KR": "시작"
+  },
+  "周目标": {
+    "zh_TW": "週目標",
+    "en_US": "Weekly goal",
+    "ja_JP": "週目標",
+    "ko_KR": "주간 목표"
   },
   "固定间隔": {
     "zh_TW": "固定間隔",
@@ -136,6 +178,12 @@
     "en_US": "Scheduled queue",
     "ja_JP": "定時キュー",
     "ko_KR": "예약 대기열"
+  },
+  "家园排产": {
+    "zh_TW": "家園排產",
+    "en_US": "Home production",
+    "ja_JP": "ホーム生産計画",
+    "ko_KR": "홈 생산 계획"
   },
   "导入旧方案": {
     "zh_TW": "導入舊方案",
@@ -220,6 +268,12 @@
     "en_US": "Expired",
     "ja_JP": "期限切れ",
     "ko_KR": "만료됨"
+  },
+  "库存目标填数字或 MAX，同一物品不再填日周量。先补库存再做 MAX，数字小的优先。勾选自动前置可制作缺少的材料，保留量不可消耗。": {
+    "zh_TW": "庫存目標填數字或 MAX，同一物品不再填日週量。先補庫存再做 MAX，數字小的優先。勾選自動前置可製作缺少的材料，保留量不可消耗。",
+    "en_US": "Enter a stock level or MAX instead of daily and weekly quantities. Restock before MAX. Lower numbers go first. Craft inputs makes missing materials. Reserves stay untouched.",
+    "ja_JP": "日・週目標の代わりに在庫数または MAX を入力。補充後に MAX を実行し、優先度は小さい数字が先です。素材製作を選ぶと不足分も作ります。確保数は使いません。",
+    "ko_KR": "일일·주간 수량 대신 목표 재고나 MAX를 입력하세요. 보충 후 MAX를 진행하며 작은 숫자가 우선입니다. 재료 제작을 선택하면 부족한 재료도 만듭니다. 보유량은 사용하지 않습니다."
   },
   "开始日期": {
     "zh_TW": "開始日期",
@@ -347,11 +401,35 @@
     "ja_JP": "最近の履歴",
     "ko_KR": "최근 기록"
   },
+  "本周完成": {
+    "zh_TW": "本週完成",
+    "en_US": "Done this week",
+    "ja_JP": "今週の実績",
+    "ko_KR": "이번 주 완료"
+  },
+  "本周期已下单，修改将在下次触发时生效。": {
+    "zh_TW": "本週期已下單，修改將在下次觸發時生效。",
+    "en_US": "Already queued. Changes take effect at the next trigger.",
+    "ja_JP": "発注済みです。変更は次回から有効です。",
+    "ko_KR": "이미 주문했습니다. 변경 사항은 다음 실행부터 적용됩니다."
+  },
+  "本轮没有可开工的批次。": {
+    "zh_TW": "本輪沒有可開工的批次。",
+    "en_US": "No batch can start this round.",
+    "ja_JP": "今回は開始できる生産がありません。",
+    "ko_KR": "이번에 시작할 생산이 없습니다."
+  },
   "正在复核": {
     "zh_TW": "正在複覈",
     "en_US": "Verifying",
     "ja_JP": "再確認中",
     "ko_KR": "재확인 중"
+  },
+  "每个方案只能启用一组库存目标和原料保留。": {
+    "zh_TW": "每個方案只能啟用一組庫存目標和原料保留。",
+    "en_US": "Enable only one set of stock targets and material reserves per plan.",
+    "ja_JP": "各プランで有効にできる在庫目標と素材確保の設定は1組です。",
+    "ko_KR": "계획마다 재고 목표와 재료 보유 설정을 한 그룹만 활성화하세요."
   },
   "每周": {
     "zh_TW": "每週",
@@ -364,6 +442,18 @@
     "en_US": "Daily",
     "ja_JP": "毎日",
     "ko_KR": "매일"
+  },
+  "每日保底": {
+    "zh_TW": "每日保底",
+    "en_US": "Daily min.",
+    "ja_JP": "日次最低数",
+    "ko_KR": "일일 최소량"
+  },
+  "每日保底计入周目标。加产上限为零时关闭，仅在运行时读取工作室售价，不自动出售。": {
+    "zh_TW": "每日保底計入週目標。加產上限為零時關閉，僅在執行時讀取工作室售價，不自動出售。",
+    "en_US": "Daily minimum counts toward the weekly goal. Set 0 to disable green-arrow extras. Workshop prices are read at run time. No auto-selling.",
+    "ja_JP": "日次最低数は週目標に含みます。上限0で緑矢印の追加生産を停止。売価は実行時に確認し、自動売却はしません。",
+    "ko_KR": "일일 최소량은 주간 목표에 포함됩니다. 상한 0은 녹색 화살표 추가 생산을 끕니다. 실행 시 가격만 확인하며 자동 판매하지 않습니다."
   },
   "没有可用目标，请检查配置。": {
     "zh_TW": "沒有可用目標，請檢查配置。",
@@ -382,6 +472,12 @@
     "en_US": "Target",
     "ja_JP": "対象",
     "ko_KR": "대상"
+  },
+  "确认开工即计入计划，扫包只更新库存。手动取消的批次不会自动补做。": {
+    "zh_TW": "確認開工即計入計畫，掃描背包只更新庫存。手動取消的批次不會自動補做。",
+    "en_US": "Count batches when production starts. Bag scans only update stock. Manually cancelled batches are not replaced automatically.",
+    "ja_JP": "生産開始の確認時に計画に反映します。バッグのスキャンは在庫のみ更新します。手動で取り消した分は自動で再生産されません。",
+    "ko_KR": "생산 시작이 확인되면 계획에 반영합니다. 가방 스캔은 재고만 갱신합니다. 직접 취소한 수량은 자동으로 다시 생산하지 않습니다."
   },
   "等待唤醒": {
     "zh_TW": "等待喚醒",
@@ -419,11 +515,29 @@
     "ja_JP": "再開",
     "ko_KR": "계속"
   },
+  "绿箭头加产售价上限": {
+    "zh_TW": "綠箭頭加產售價上限",
+    "en_US": "Extra sale value cap",
+    "ja_JP": "追加分の売価上限",
+    "ko_KR": "추가 생산 판매가 상한"
+  },
   "编辑成员": {
     "zh_TW": "編輯成員",
     "en_US": "Edit member",
     "ja_JP": "項目を編集",
     "ko_KR": "항목 편집"
+  },
+  "自动前置": {
+    "zh_TW": "自動前置",
+    "en_US": "Craft inputs",
+    "ja_JP": "素材製作",
+    "ko_KR": "재료 제작"
+  },
+  "补至 / MAX": {
+    "zh_TW": "補至 / MAX",
+    "en_US": "Fill / MAX",
+    "ja_JP": "補充 / MAX",
+    "ko_KR": "보충 / MAX"
   },
   "覆盖": {
     "zh_TW": "覆寫",
@@ -461,6 +575,12 @@
     "ja_JP": "スーパーキューまたは農園端末から開始してください。",
     "ko_KR": "슈퍼 대기열 또는 홈 단말기에서 시작하세요."
   },
+  "请先为当前账号更新背包库存。": {
+    "zh_TW": "請先為目前帳號更新背包庫存。",
+    "en_US": "Update this account’s inventory first.",
+    "ja_JP": "このアカウントの所持数を更新してください。",
+    "ko_KR": "현재 계정의 가방을 먼저 갱신하세요."
+  },
   "请先在「超级队列」中读取或保存有效方案，再运行计划任务。": {
     "zh_TW": "請先在「超級隊列」中讀取或儲存有效方案，再執行排程工作。",
     "en_US": "Load or save a valid plan in Super Queue before running the scheduled task.",
@@ -484,6 +604,12 @@
     "en_US": "Check which account owns the home terminal.",
     "ja_JP": "アカウントと農園端末の所有者を確認してください。",
     "ko_KR": "계정과 홈 단말기의 소유자를 확인하세요."
+  },
+  "请检查目标和保留量。填写 0 至 99999 的整数或 MAX，同一物品只能选一种目标。": {
+    "zh_TW": "請檢查目標和保留量。填寫 0 至 99999 的整數或 MAX，同一物品只能選一種目標。",
+    "en_US": "Check targets and reserves. Enter a whole number from 0 to 99999 or MAX. Use one target type per item.",
+    "ja_JP": "目標と確保数を確認し、0～99999 の整数または MAX を入力してください。各品目の目標は1種類です。",
+    "ko_KR": "목표와 보유량을 확인하세요. 0~99999 사이 정수 또는 MAX를 입력하고 품목별로 한 종류의 목표만 지정하세요."
   },
   "请确认游戏账号。家园终端将从「{old}」切换到「{new}」。各账号使用独立补货规则，切换后请重新盘点。": {
     "zh_TW": "請確認遊戲帳號。家園終端將從「{old}」切換到「{new}」。各帳號使用獨立補貨規則，切換後請重新盤點。",
@@ -598,5 +724,11 @@
     "en_US": "Isolation period (s)",
     "ja_JP": "隔離期間（秒）",
     "ko_KR": "격리 시간(초)"
+  },
+  "预览排程": {
+    "zh_TW": "預覽排程",
+    "en_US": "Preview schedule",
+    "ja_JP": "予定を確認",
+    "ko_KR": "일정 미리 보기"
   }
 }

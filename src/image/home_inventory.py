@@ -153,6 +153,12 @@ def _page_scroll_ticks(last_row_y: int) -> int:
 def grid(frame, tab):
     """Return matched item cells and wheel ticks to the next unread row."""
     rows = _rows(frame)
+    # A bright backdrop can cross the edge threshold just above the card.
+    # Align early edges to the preceding complete row on the fixed-pitch grid.
+    for i in range(1, len(rows)):
+        expected = rows[i - 1] + ROW_PITCH
+        if 3 <= expected - rows[i] <= 12:
+            rows[i] = expected
     cards = []
     for y in rows:
         for x in COLUMNS:

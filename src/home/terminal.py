@@ -1,4 +1,4 @@
-"""Durable terminal ledger. Only a complete backpack scan can change stock or credit a request."""
+"""Durable terminal ledger. Only a complete backpack scan can change stock."""
 
 import json
 import math
@@ -18,6 +18,7 @@ from src.core.user_data import HOME_TERMINAL_FILE
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids, stock_count
+from src.home import planning
 from src.home.planner import PARTICLES, Order, Plan, plan_items
 
 MAX_QUANTITY = 99999
@@ -44,6 +45,10 @@ class Request:
     kiln: bool = False
 
     owner: str = ""
+    plan_key: str = ""
+    price: int = 0
+    expires: float = 0
+    in_flight: int = 0
     # Exact products can only spend stock above this request's starting quantity.
     baseline: int | None = None
 
@@ -99,6 +104,9 @@ class TerminalState:
     rules: dict[int, Rule] = field(default_factory=dict)
     requests: list[Request] = field(default_factory=list)
     running: Counter[int] = field(default_factory=Counter)
+    cycles: dict[str, planning.Cycle] = field(default_factory=dict)
+    planner_wave: Counter[int] = field(default_factory=Counter)
+    counted_on_start: bool = False
     # Per product, the building types used and how many matching cards were visible at start.
     running_buildings: dict[int, dict[str, int]] = field(default_factory=dict)
     uncertain: Counter[int] = field(default_factory=Counter)
@@ -267,13 +275,67 @@ class TerminalState:
             return self.stock
         return +before
 
+    def expire(self, now):
+        self.requests = [r for r in self.pending if not r.expires or now < r.expires or r.in_flight]
+
+    def _progress(self, request, count):
+        request.done += count
+        if not request.price:
+            done = self.cycles[request.plan_key].completed
+            key = str(request.item)
+            done[key] = done.get(key, 0) + count
+
+    def planner_start(self, batch, count_on_start):
+        """Record actual starts in the same ledger transaction as the occupied slot."""
+        self.planner_wave[batch.item] += batch.quantity
+        self.counted_on_start = count_on_start
+        if not batch.plan_key:
+            return
+        for req in self.pending:
+            if (req.item, req.plan_key, req.price) == (batch.item, batch.plan_key, batch.price):
+                n = min(req.remaining - req.in_flight, batch.quantity)
+                if count_on_start:
+                    self._progress(req, n)
+                else:
+                    req.in_flight += n
+                break
+        self.requests = self.pending
+
+    def finish_planner_wave(self):
+        self.planner_wave.clear()
+        self.counted_on_start = False
+        for req in self.requests:
+            req.in_flight = 0
+
+    def _credit_planner(self, current):
+        # A partial receipt is spendable only once. A fall and recovery cannot
+        # generate new credit against the same pre-wave stock.
+        for item, remaining in list(self.planner_wave.items()):
+            baseline = self.wave_stock if self.wave_stock is not None else self.stock
+            gain = max(0, current[item] - max(self.stock[item], baseline[item]))
+            received = min(remaining, gain)
+            self.planner_wave[item] -= received
+            if not self.planner_wave[item]:
+                del self.planner_wave[item]
+            for req in self.requests:
+                if req.item == item and req.in_flight:
+                    n = min(req.in_flight, received)
+                    req.in_flight -= n
+                    received -= n
+                    self._progress(req, n)
+            if self.wave_stock is not None:
+                self.wave_stock[item] = max(baseline[item], current[item])
+        if not self.planner_wave:
+            self.counted_on_start = False
+
     def _credit_requests(self, before: Counter[int], current: Counter[int]) -> None:
         """Recompute open requests from stock, without counting a dip and recovery twice."""
+        ordinary = [r for r in self.requests if not r.plan_key]
         base = before.copy()
         for key, count in self.request_base.items():
             base[key] = count
         # Files predating request_base stored only the last quantity and partial credit.
-        for req in self.requests:
+        for req in ordinary:
             ids = output_ids(req.item)
             if req.done and self.request_base.keys().isdisjoint(ids):
                 left = req.done
@@ -290,7 +352,7 @@ class TerminalState:
         # Keep older flexible receipts below a newly added exact request's boundary.
         # Consecutive exact requests must also exclude one another's receipts after a restart.
         allocated = Counter()
-        for req in self.requests:
+        for req in ordinary:
             key = req.item
             if key in FOOD_PRIORITIES:
                 continue
@@ -305,7 +367,7 @@ class TerminalState:
             if not req.remaining:
                 base[key] += req.done
 
-        for req in self.requests:
+        for req in ordinary:
             if req.item not in FOOD_PRIORITIES:
                 continue
             req.done = min(req.quantity, max(0, stock_count(available, req.item)))
@@ -317,7 +379,9 @@ class TerminalState:
                     base[key] += used
                 left -= used
         self.requests = self.pending
-        self.request_base = Counter({key: base[key] for req in self.requests for key in output_ids(req.item)})
+        self.request_base = Counter(
+            {key: base[key] for req in self.requests if not req.plan_key for key in output_ids(req.item)}
+        )
 
     def _outstanding(self, keys) -> Counter[int]:
         """Which previously started items are still needed by the current requests?"""
@@ -344,6 +408,8 @@ class TerminalState:
         delta.subtract(before)
         self.delta = Counter({k: v for k, v in delta.items() if v})
         # A request added after an earlier partial scan cannot spend that scan's gains.
+        planned = set(self.planner_wave)
+        self._credit_planner(current)
         self._credit_requests(self.stock if self.updated and self.wave_stock is not None else before, current)
         self.stock = current
         self.updated = time.time()
@@ -355,7 +421,9 @@ class TerminalState:
 
         # Retain a duplicate-start guard for unmet demand, never an expected receipt.
         outstanding = self._outstanding(self.running.keys() | self.uncertain.keys())
-        self.running = Counter({k: outstanding[k] for k in self.running if outstanding[k]})
+        self.running = Counter({k: outstanding[k] for k in self.running if outstanding[k] and k not in planned})
+        self.running.update(self.planner_wave)
+        self.expire(self.updated)
         self.running_buildings = {k: v for k, v in self.running_buildings.items() if k in self.running}
         self.uncertain = Counter({k: outstanding[k] for k in self.uncertain if outstanding[k]})
         self.wave_stock = before if self.running or self.uncertain else None
@@ -439,6 +507,8 @@ class TerminalState:
         self.stale = True
 
     def schedule(self, particles=None):
+        if any(r.plan_key for r in self.pending):
+            return planning.schedule(self, particles)
         # Only a planning copy is debited. Keep the scanned amounts intact for the next delta.
         available = self.stock - self.delivery
         if particles is not None:
@@ -472,6 +542,10 @@ class TerminalState:
         return plan_items([Order(item, quantity)], available, kiln=kiln)
 
     def cancel_pending(self):
+        self.finish_planner_wave()
+        for key, cycle in self.cycles.items():
+            if key.endswith(f"/{self.account}"):
+                cycle.reserve.clear()
         self.requests.clear()
         self.equip_requests.clear()
         self.request_base.clear()
@@ -530,6 +604,9 @@ class TerminalStore:
                 raise ValueError("Invalid terminal data")
             state = TerminalState(
                 updated=data["updated"],
+                cycles={key: planning.Cycle(**row) for key, row in data.get("cycles", {}).items()},
+                counted_on_start=data.get("counted_on_start", False),
+                planner_wave=_counts(data.get("planner_wave", {})),
                 wave_stock=_counts(data["wave_stock"]) if data.get("wave_stock") is not None else None,
                 request_base=_counts(data.get("request_base", {})),
                 running_buildings={int(k): v for k, v in raw_buildings.items()},
@@ -565,6 +642,7 @@ class TerminalStore:
                 type(state.updated) not in (float, int)
                 or state.updated < 0
                 or type(state.stale) is not bool
+                or type(state.counted_on_start) is not bool
                 or type(state.deliver_after) is not int
                 or (state.delivery_kiln is not None and type(state.delivery_kiln) is not bool)
                 or state.deliver_after < 0
@@ -617,6 +695,9 @@ class TerminalStore:
                     or r.quantity <= 0
                     or not 0 <= r.done <= r.quantity
                     or not isinstance(r.owner, str)
+                    or not isinstance(r.plan_key, str)
+                    or (r.plan_key and r.plan_key not in state.cycles)
+                    or not 0 <= r.in_flight <= r.remaining
                     or r.source not in ("board", "manual", "rule", "queue")
                     for r in state.requests
                 )
@@ -629,6 +710,7 @@ class TerminalStore:
                         (state.request_base, BACKPACK_ITEMS),
                         (state.delivery, BACKPACK_ITEMS),
                         (state.running, TERMINAL_RECIPES),
+                        (state.planner_wave, TERMINAL_RECIPES),
                         (state.uncertain, TERMINAL_RECIPES),
                     )
                     for k, v in table.items()
@@ -728,6 +810,9 @@ class TerminalStore:
                 "wave_stock": state.wave_stock,
                 "request_base": state.request_base,
                 "running": state.running,
+                "planner_wave": state.planner_wave,
+                "counted_on_start": state.counted_on_start,
+                "cycles": {k: asdict(v) for k, v in state.cycles.items()},
                 "running_buildings": state.running_buildings,
                 "uncertain": state.uncertain,
                 "delivery": state.delivery,
