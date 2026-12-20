@@ -93,7 +93,10 @@ class BrowserInput:
             return press is None or await self._release(control, press)
         action = {"keyDown": "down", "mousePressed": "down", "mouseMoved": "move", "mouseWheel": "wheel"}.get(kind)
         keep = fields.pop("keepHeld", False)
+        park = bool(fields.pop("park", False))
         if not action or (keep and not (key and action == "down" and deadline is not None)):
+            return False
+        if park and (key or action != "move"):
             return False
         point = (0, 0) if key else (fields["x"], fields["y"])
         if not (0 <= point[0] < 1920 and 0 <= point[1] < 1080):
@@ -104,7 +107,7 @@ class BrowserInput:
             while not self.closed:
                 until_ms = None if deadline is None else (time.time() + (deadline - time.monotonic())) * 1000
                 grant = await self.page.evaluate(
-                    "args => window.__okApArm?.(...args)", [action, control, *point, until_ms]
+                    "args => window.__okApArm?.(...args)", [action, control, *point, until_ms, park]
                 )
                 if not grant or self.closed:
                     return False

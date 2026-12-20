@@ -133,7 +133,7 @@ def _park_cursor(input_obj, hwnd: int, *, delay: float | None = None) -> None:
     """Move the child-session cursor to the resting bottom-right corner after input settles."""
     import win32gui
 
-    from src.interaction.mouse import IDLE_CURSOR_RESTORE_DELAY, idle_cursor_pos
+    from src.interaction.mouse import IDLE_CURSOR_RESTORE_DELAY, idle_cursor_pos, is_cursor_visible
 
     if not hwnd:
         return
@@ -142,6 +142,8 @@ def _park_cursor(input_obj, hwnd: int, *, delay: float | None = None) -> None:
         time.sleep(settle)
     try:
         if not input_obj._is_game(win32gui.GetForegroundWindow(), hwnd):
+            return
+        if not is_cursor_visible():
             return
         _, _, width, height = win32gui.GetClientRect(hwnd)
         pos = idle_cursor_pos(width, height)

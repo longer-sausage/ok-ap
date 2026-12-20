@@ -14,7 +14,7 @@ from ok.device.interaction import BaseInteraction, PostMessageInteraction
 from pynput.keyboard import Controller, Key, KeyCode
 
 from src.interaction.key_mapping import KEYS, key_mapping, normalize_key
-from src.interaction.mouse import require_foreground, require_pointer_target
+from src.interaction.mouse import is_cursor_visible, require_foreground, require_pointer_target
 
 # 真实鼠标事件标志（pywin32 未提供常量）
 MOUSEEVENTF_MIDDLEDOWN = 0x0020
@@ -154,7 +154,7 @@ class GameInteraction(PostMessageInteraction):
         if not self._held_buttons and self._restore_position is not None:
             point, self._restore_position = self._restore_position, None
             time.sleep(0.1)
-            if win32gui.GetForegroundWindow() == self.hwnd_window.hwnd:
+            if win32gui.GetForegroundWindow() == self.hwnd_window.hwnd and is_cursor_visible():
                 try:
                     win32api.SetCursorPos(point)
                 except pywintypes.error:

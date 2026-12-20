@@ -532,6 +532,7 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         with (
             patch("win32gui.GetForegroundWindow", return_value=555),
             patch("win32gui.GetClientRect", return_value=(0, 0, 1920, 1080)),
+            patch("src.interaction.mouse.is_cursor_visible", return_value=True),
             patch.object(child_session_agent.time, "sleep") as mock_sleep,
         ):
             reply, _ = agent.handle("click", {"x": 100, "y": 200, "key": "left", "down_time": 0.02, "park": True})
@@ -539,11 +540,12 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         mock_sleep.assert_called_once_with(0.1)
         self.assertEqual(positions, [(1922, 1092)])
 
-        # Explicit park command also parks the cursor when foreground.
+        # Explicit park command also parks the cursor when foreground and visible.
         positions.clear()
         with (
             patch("win32gui.GetForegroundWindow", return_value=555),
             patch("win32gui.GetClientRect", return_value=(0, 0, 1920, 1080)),
+            patch("src.interaction.mouse.is_cursor_visible", return_value=True),
             patch.object(child_session_agent.time, "sleep") as mock_sleep,
         ):
             reply, _ = agent.handle("park", {})
@@ -551,11 +553,26 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         mock_sleep.assert_called_once_with(0.1)
         self.assertEqual(positions, [(1922, 1092)])
 
+        # Skips parking if the game hid/locked the cursor (e.g. UI popup closed back to 3D overworld camera).
+        positions.clear()
+        with (
+            patch("win32gui.GetForegroundWindow", return_value=555),
+            patch("win32gui.GetClientRect", return_value=(0, 0, 1920, 1080)),
+            patch("src.interaction.mouse.is_cursor_visible", return_value=False),
+            patch.object(child_session_agent.time, "sleep"),
+        ):
+            reply1, _ = agent.handle("click", {"x": 100, "y": 200, "key": "left", "down_time": 0.02, "park": True})
+            reply2, _ = agent.handle("park", {})
+        self.assertTrue(reply1["ok"])
+        self.assertTrue(reply2["ok"])
+        self.assertEqual(positions, [])
+
         # Skips parking if the game lost foreground before settle finished.
         positions.clear()
         with (
             patch("win32gui.GetForegroundWindow", return_value=999),
             patch("win32gui.GetClientRect", return_value=(0, 0, 1920, 1080)),
+            patch("src.interaction.mouse.is_cursor_visible", return_value=True),
             patch.object(child_session_agent.time, "sleep"),
         ):
             reply, _ = agent.handle("park", {})

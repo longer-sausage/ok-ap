@@ -225,6 +225,7 @@ class CloudInteraction(BaseInteraction):
                     y=y,
                     buttons=0,
                     modifiers=self._modifiers(self.keys),
+                    park=True,
                 )
             except Exception:
                 return

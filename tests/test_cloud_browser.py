@@ -747,6 +747,17 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(evaluate("window.welinkWheel"), [-120, -120, -120, -120, 120, 120, 120])
         self.assertEqual(evaluate("events.filter(e => e.kind === 'wheel' && e.trusted).length"), 7)
 
+        # Idle park skips when pointer lock is active or cursor is hidden ('none'), then resumes in UI cursor mode.
+        evaluate("video.requestPointerLock(); events.length = 0;")
+        device.click(300, 400, down_time=0)
+        self.assertEqual(device.position, (300, 400))
+        evaluate("document.exitPointerLock(); video.style.cursor = 'none'; events.length = 0;")
+        device.click(310, 410, down_time=0)
+        self.assertEqual(device.position, (310, 410))
+        evaluate("video.style.cursor = 'url(data:image/x-icon;base64,AA==) 0 0, auto';")
+        device.click(320, 420, down_time=0)
+        self.assertEqual(device.position, (1912, 1072))
+
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_game_track_is_bound_before_reading_and_canvas_uses_its_own_track(self):
         session, capture, _ = self.open_offline_game()

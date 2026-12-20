@@ -511,6 +511,85 @@ class CloudTests(unittest.TestCase):
         self.assertEqual([e for e in events if e[0] == "mouseWheel"], [("mouseWheel", 800, 600, 120)] * 4)
         self.assertEqual(events[-1], ("mouseMoved", 1912, 1072, None))
 
+    def test_cloud_park_passes_park_flag_and_browser_input_skips_when_locked(self):
+        import asyncio
+
+        from cloud.browser_input import BrowserInput
+
+        sent = []
+
+        def record_call(op, **fields):
+            sent.append((op, dict(fields)))
+            return not fields.get("park")
+
+        capture = SimpleNamespace(session=SimpleNamespace(call=record_call, hwnd=77), connected=lambda: True)
+        interaction = CloudInteraction(capture, SimpleNamespace(hwnd=77))
+        with patch("src.interaction.cloud_game.time.sleep"):
+            interaction.click(420, 520, down_time=0)
+        self.assertTrue(sent[-1][1].get("park"))
+        self.assertEqual(interaction.position, (420, 520))
+
+        # BrowserInput strips `park` from CDP fields and forwards it to __okApArm.
+        arm_calls = []
+        cdp_calls = []
+
+        class _FakePage:
+            def __init__(self, allow_park):
+                self.allow_park = allow_park
+
+            async def evaluate(self, expr, args):
+                if "__okApArm" in expr:
+                    arm_calls.append(list(args))
+                    if args[-1] and not self.allow_park:
+                        return None
+                    return {"stamp": 1, "token": 2, "x": args[2], "y": args[3], "buttons": 0, "modifiers": 0}
+                return True
+
+        class _FakeCdp:
+            async def send(self, method, fields):
+                cdp_calls.append((method, dict(fields)))
+
+        async def run_cases():
+            # Locked/hidden cursor rejects park move before CDP dispatch.
+            locked = BrowserInput(_FakePage(allow_park=False), _FakeCdp())
+            ok = await locked.send(
+                "mouse",
+                {"type": "mouseMoved", "x": 1912, "y": 1072, "buttons": 0, "modifiers": 0, "park": True},
+                None,
+            )
+            self.assertFalse(ok)
+            self.assertEqual(cdp_calls, [])
+            self.assertIs(arm_calls[-1][-1], True)
+
+            # Invalid park on non-move action is rejected.
+            bad = await locked.send(
+                "mouse",
+                {
+                    "type": "mousePressed",
+                    "x": 100,
+                    "y": 100,
+                    "button": "left",
+                    "buttons": 1,
+                    "modifiers": 0,
+                    "park": True,
+                },
+                None,
+            )
+            self.assertFalse(bad)
+
+            # Unlocked UI cursor grants park move and strips `park` from CDP payload.
+            unlocked = BrowserInput(_FakePage(allow_park=True), _FakeCdp())
+            ok2 = await unlocked.send(
+                "mouse",
+                {"type": "mouseMoved", "x": 1912, "y": 1072, "buttons": 0, "modifiers": 0, "park": True},
+                None,
+            )
+            self.assertTrue(ok2)
+            self.assertEqual(len(cdp_calls), 1)
+            self.assertNotIn("park", cdp_calls[0][1])
+
+        asyncio.run(run_cases())
+
     def test_cloud_scroll_splits_ticks_ignores_zero_and_syncs_initial_position(self):
         events = []
 

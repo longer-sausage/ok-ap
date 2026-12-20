@@ -1,5 +1,7 @@
 """本机输入的前台检查。所有系统输入均替换为 mock。"""
 
+import ctypes
+import ctypes.wintypes
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
@@ -24,8 +26,12 @@ class GameInputTest(unittest.TestCase):
         self.mock(mouse.win32gui, "IsChild", return_value=False)
         self.post = self.mock(mouse.win32gui, "PostMessage")
         self.cursor = self.mock(mouse.win32api, "GetCursorPos", return_value=(960, 540))
+        self.cursor_info = self.mock(
+            mouse.win32gui, "GetCursorInfo", return_value=(win32con.CURSOR_SHOWING, 1, (960, 540))
+        )
+        self.clip_cursor = self.mock(mouse.user32, "GetClipCursor", return_value=0)
         self.move = self.mock(mouse.win32api, "SetCursorPos")
-        self.mock(mouse.user32, "SetCursorPos")
+        self.user32_move = self.mock(mouse.user32, "SetCursorPos")
         self.mock(mouse.user32, "GetCursorPos")
         self.event = self.mock(mouse.user32, "mouse_event")
         self.sleep = self.mock(mouse.time, "sleep")
@@ -43,6 +49,47 @@ class GameInputTest(unittest.TestCase):
             self.device._restore_cursor()
         self.move.assert_called_once_with((123, 456))
         self.assertIsNone(self.device._restore_position)
+
+    def test_is_cursor_visible_and_restore_skip_when_camera_locked(self):
+        def fill_rect(left, top, right, bottom):
+            def _get_clip(ptr):
+                rect = ctypes.cast(ptr, ctypes.POINTER(ctypes.wintypes.RECT)).contents
+                rect.left, rect.top, rect.right, rect.bottom = left, top, right, bottom
+                return 1
+
+            return _get_clip
+
+        self.clip_cursor.side_effect = fill_rect(0, 0, 1920, 1080)
+        self.assertTrue(mouse.is_cursor_visible())
+
+        self.clip_cursor.side_effect = fill_rect(960, 540, 961, 541)
+        self.assertFalse(mouse.is_cursor_visible())
+
+        self.clip_cursor.side_effect = fill_rect(0, 0, 1920, 1080)
+        self.cursor_info.return_value = (0, 0, (960, 540))
+        self.assertFalse(mouse.is_cursor_visible())
+
+        self.cursor_info.side_effect = pywintypes.error(0, "GetCursorInfo", "denied")
+        self.assertFalse(mouse.is_cursor_visible())
+
+        # _restore_cursor skips SetCursorPos when the game hid the cursor (3D camera lock).
+        self.cursor_info.side_effect = None
+        self.cursor_info.return_value = (0, 0, (960, 540))
+        self.device._restore_position = (123, 456)
+        self.device._restore_cursor()
+        self.move.assert_not_called()
+        self.assertIsNone(self.device._restore_position)
+
+        # run_at_window_pos skips restoring cursor if the callback transitioned into locked-camera mode.
+        self.cursor_info.return_value = (win32con.CURSOR_SHOWING, 1, (960, 540))
+        self.user32_move.reset_mock()
+
+        def close_popup():
+            self.cursor_info.return_value = (0, 0, (960, 540))
+
+        self.cursor.return_value = (960, 540)
+        mouse.run_at_window_pos(42, close_popup, 960, 540, 0)
+        self.assertEqual(self.user32_move.call_args_list, [call(960, 540)])
 
     def test_delayed_activation_and_minimized_restore(self):
         self.fg.side_effect = [99, 99, 42, 42]

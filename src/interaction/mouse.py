@@ -36,6 +36,23 @@ def idle_cursor_pos(width: int, height: int) -> tuple[int, int] | None:
     return (max(0, int(width) - IDLE_CURSOR_MARGIN), max(0, int(height) - IDLE_CURSOR_MARGIN))
 
 
+def is_cursor_visible() -> bool:
+    """返回 Windows 光标当前是否可见且未被锁定到极小中心区域（区分 UI 态与 3D 锁视角态）。"""
+    try:
+        flags = win32gui.GetCursorInfo()[0]
+    except Exception:
+        return False
+    if not (flags & win32con.CURSOR_SHOWING):
+        return False
+    rect = ctypes.wintypes.RECT()
+    try:
+        if user32.GetClipCursor(ctypes.byref(rect)) and rect.right - rect.left <= 4 and rect.bottom - rect.top <= 4:
+            return False
+    except Exception:
+        pass
+    return True
+
+
 # Tasks import these functions directly, sometimes before a device is configured.
 window_input_handlers: dict[str, Callable[..., object]] | None = None
 
@@ -390,7 +407,7 @@ def run_at_window_pos(hwnd, func, x, y, sleep_time=0.5, *args, **kwargs):
         time.sleep(sleep_time)
 
     finally:
-        if win32gui.GetForegroundWindow() == hwnd:
+        if win32gui.GetForegroundWindow() == hwnd and is_cursor_visible():
             user32.SetCursorPos(original[0], original[1])
 
 

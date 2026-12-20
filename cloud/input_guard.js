@@ -144,9 +144,15 @@
     const add = action === 'down' ? id : null, remove = action === 'up' ? id : null;
     return {x,y,stamp,token,held:pressed.get(id)?.token,modifiers:modifiers(add,remove),buttons:buttons(add,remove)};
   }
-  Object.defineProperty(window, '__okApArm', {value:(action, id, px, py, until) => {
+  const cursorHidden = s => {
+    if (document.pointerLockElement) return true;
+    const layer = document.getElementById('gamePlayLayer');
+    return [s.el, s.host, layer].some(el => el && getComputedStyle(el).cursor === 'none');
+  };
+  Object.defineProperty(window, '__okApArm', {value:(action, id, px, py, until, park) => {
     const s = currentSurface();
     if (!s) return null;
+    if (park && (cursorHidden(s) || [...pressed.values()].some(g => g.id.startsWith('mouse:')))) return null;
     const key = id.startsWith('key:');
     // Re-enter game keyboard control when focus drifted or Welink saw blur/mouseleave.
     const focus = key && action === 'down' ? keyboardFocus(s) : document.activeElement;
