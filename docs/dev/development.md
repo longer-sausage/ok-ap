@@ -1078,24 +1078,62 @@ META = {
 `AudioTemplate.from_fingerprint()` 加载，并放在 `user_data/audio/`。支持为每个样例单独设置
 `threshold` 和 `cooldown`。收集到实机样例后，根据有无背景音乐及战斗混音复核阈值。
 
+复制实机验证使用的两个频谱模板到 `user_data/audio/`。
+
+- [chiyo_normal_finisher.npz](examples/chiyo_audio/chiyo_normal_finisher.npz) 对应普攻最后一段。
+- [chiyo_charge_2.npz](examples/chiyo_audio/chiyo_charge_2.npz) 对应二段蓄力提示音。
+
+在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
+下面演示没有通过 E 或 R 获得加速时的普攻分支。进入尾刀识别后最多等待 7 秒、输入 14 次普攻，
+开场普攻不占用这两个上限。`normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
+
 ```python
-from pathlib import Path
+from time import perf_counter
 
 from src.audio.matching import AudioTemplate
+from src.audio.settings import sound_detection_enabled
+from src.core.user_data import AUDIO_DIR
 
-# 在调度器 run 中预先启动，charge_sample 为战斗方案提供的样例。
-charge_sample = AudioTemplate.from_wav("chiyo_charge_2", Path(__file__).with_name("chiyo_charge_2.wav"))
-audio = self.combat.listen_audio(charge_sample)
+FINISHER = "chiyo_normal_finisher"
+CHARGE_TWO = "chiyo_charge_2"
 
-# 轮到源千代重击时，在战斗循环内提早松键。max_hold 保留方案已有的超时兜底。
-chiyo.hold_attack(
-    max_hold,
-    release_when=(
-        (lambda pressed_at: audio.poll("chiyo_charge_2", since=pressed_at) is not None)
-        if audio is not None
-        else None
-    ),
-)
+
+def listen_for_chiyo(combat):
+    if not sound_detection_enabled():
+        return None
+    finisher = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{FINISHER}.npz")
+    charge_two = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{CHARGE_TWO}.npz")
+    return combat.listen_audio(finisher, charge_two)
+
+
+def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
+    if audio is None:
+        return chiyo.hold_attack(normal_hold)
+
+    first_press = None
+    next_attack = 0.0
+    attacks_sent = 0
+    max_hold = normal_hold
+
+    for _ in chiyo.action_frames(7.0):
+        if first_press is not None and audio.poll(FINISHER, since=first_press) is not None:
+            max_hold = fast_hold
+            break
+        if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
+            continue
+
+        pressed_at = perf_counter()
+        if chiyo.task.click(down_time=chiyo.ATTACK_DOWN_TIME) is False:
+            continue
+        if first_press is None:
+            first_press = pressed_at
+        attacks_sent += 1
+        next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
+
+    return chiyo.hold_attack(
+        max_hold,
+        release_when=lambda pressed_at: audio.poll(CHARGE_TWO, since=pressed_at) is not None,
+    )
 ```
 
 `poll()` 只消费新鲜命中，可用 `since` 排除本次按下鼠标前开始的声音。
