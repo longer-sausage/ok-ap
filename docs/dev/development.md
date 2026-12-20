@@ -1119,11 +1119,11 @@ AudioTemplate.from_fingerprint(output)
 
 #### 千代示例
 
-随应用提供的两个实机频谱模板位于 `assets/audio/`。
-千代示例优先读取方案自己的 `audio/` 子目录。
-如需随工坊方案分发模板，将该子目录与 `meta.py` 一同打包。安装或回退方案时会带上该版本的模板。
-本机共享的模板可以继续放在 `user_data/audio/`。
+按上节步骤从实机声音制作两份模板，放在战斗方案自己的 `audio/` 子目录。
+将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
+本机共享的模板可以存放在 `user_data/audio/`，由方案指定加载路径。
 二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
+以下是实测用的文件名和参考参数。
 
 - `chiyo_normal_finisher.npz` 对应普攻最后一段，片段长 230 ms，阈值 0.827。
 - `chiyo_charge_2.npz` 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
@@ -1148,11 +1148,10 @@ PLAN_AUDIO = Path(__file__).with_name("audio")
 def listen_for_chiyo(combat):
     if not combat.audio_enabled:
         return None
-    audio_dir = PLAN_AUDIO if PLAN_AUDIO.is_dir() else Path("assets/audio")
     try:
-        finisher = AudioTemplate.from_fingerprint(audio_dir / f"{FINISHER}.npz")
+        finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
         charge_two = AudioTemplate.from_fingerprint(
-            audio_dir / f"{CHARGE_TWO}.npz"
+            PLAN_AUDIO / f"{CHARGE_TWO}.npz"
         )
     except (OSError, ValueError) as exc:
         combat.task.log_info(f"无法加载千代音效模板，使用定时蓄力。{exc}")

@@ -13,8 +13,10 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
+import numpy as np
 from PIL import Image
 
+from src.audio.matching import _BINS, _HOP, _WINDOW, SAMPLE_RATE, AudioTemplate
 from src.combat import registry
 from src.core.user_data import AUDIO_DIR, COMBAT_DIR
 from src.data.game_map import map_catalog
@@ -84,7 +86,6 @@ class WorkshopCoreTest(unittest.TestCase):
             self.assertEqual(meta["read"](), 1)
 
     def test_combat_fingerprints_follow_package_install_update_and_rollback(self):
-        examples = Path(__file__).resolve().parents[1] / "assets/audio"
         (self.folder / "meta.py").write_text(
             META + "\nfrom src.audio.matching import AudioTemplate\n"
             "\ndef read_cue():\n"
@@ -98,8 +99,24 @@ class WorkshopCoreTest(unittest.TestCase):
         shared = AUDIO_DIR / "cue.npz"
         shared.write_bytes(b"local shared template")
         cue = assets / "cue.npz"
+        samples = np.sin(np.arange(SAMPLE_RATE // 10, dtype=np.float32) * (2 * np.pi * 900 / SAMPLE_RATE))
+        spectrum = AudioTemplate.from_samples("cue", samples, SAMPLE_RATE).spectrum
 
-        cue.write_bytes((examples / "chiyo_charge_2.npz").read_bytes())
+        def write_cue(name):
+            np.savez_compressed(
+                cue,
+                version=1,
+                name=name,
+                spectrum=spectrum,
+                threshold=0.85,
+                cooldown=0.25,
+                match_sample_rate=SAMPLE_RATE,
+                window_samples=_WINDOW,
+                hop_samples=_HOP,
+                bins=(_BINS.start, _BINS.stop),
+            )
+
+        write_cue("chiyo_charge_2")
         data, release = self.release(1)
         self.assertEqual(package.read_package(data)[1]["audio/cue.npz"], cue.read_bytes())
         row = installer.install(data, release)
@@ -108,7 +125,7 @@ class WorkshopCoreTest(unittest.TestCase):
         with registry.load_plan(row["directory"]) as meta:
             self.assertEqual(meta["read_cue"](), "chiyo_charge_2")
 
-        cue.write_bytes((examples / "chiyo_normal_finisher.npz").read_bytes())
+        write_cue("chiyo_normal_finisher")
         installer.install(*self.release(2))
         with registry.load_plan(row["directory"]) as meta:
             self.assertEqual(meta["read_cue"](), "chiyo_normal_finisher")
