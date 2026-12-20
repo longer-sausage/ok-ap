@@ -1069,29 +1069,70 @@ META = {
 在设置的「声音检测」里开启「使用声音检测」后，调度器可以在 `run()` 中调用
 `combat.listen_audio(*templates)`，一次注册本场需要的全部样例。设置默认关闭，在下次入战时读取。
 关闭时接口返回 `None`，方案按自己的定时流程处理。
-监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标，宿主为启用的监听提供本场 Windows 授权，随监听结束撤销。
+监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
+子会话监听使用本场 Windows 授权，随监听结束撤销。
 采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
 
-`AudioTemplate.from_wav()` 支持 PCM16 单声道或双声道 WAV。随方案分发时可用 16 kHz 单声道，
-先截取能区分动作的短提示音，例如 80 到 250 ms。一段 200 ms 的样例约 6.4 KB。
-`AudioTemplate.from_samples()` 也能直接从内存中的浮点采样构建样例。已有频谱模板可以通过
-`AudioTemplate.from_fingerprint()` 加载，并放在 `user_data/audio/`。支持为每个样例单独设置
-`threshold` 和 `cooldown`。收集到实机样例后，根据有无背景音乐及战斗混音复核阈值。
+#### 制作音效模板
 
-复制实机验证使用的两个频谱模板到 `user_data/audio/`。
+多次触发目标动作，从游戏音频中截取最有辨识度的短声。可以先试 80 到 250 ms。
+`AudioTemplate.from_wav()` 接受 PCM16 单声道或双声道 WAV，
+采样率为 16 至 96 kHz，时长为 60 ms 至 1.5 秒。
+已有内存采样时，可用 `AudioTemplate.from_samples()` 传入范围为 `[-1, 1]` 的单声道浮点采样和采样率。
 
-- [chiyo_normal_finisher.npz](examples/chiyo_audio/chiyo_normal_finisher.npz) 对应普攻最后一段。
-- [chiyo_charge_2.npz](examples/chiyo_audio/chiyo_charge_2.npz) 对应二段蓄力提示音。
+用另外几次目标动作复核命中，再用普通攻击、背景音乐和人物语音检查误触发。
+如果目标声和对照声音的分数重叠，优先重新选取片段。`threshold` 控制最低匹配分数，`cooldown`
+控制同一模板两次触发之间的最短秒数。
 
-在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
-下面演示没有通过 E 或 R 获得加速时的普攻分支。进入尾刀识别后最多等待 7 秒、输入 14 次普攻，
-开场普攻不占用这两个上限。`normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
+在仓库根目录用项目环境运行下面示例，将 `cue.wav` 换成裁好的音效。导出的 `.npz` 保存频谱和匹配参数，
+可以直接通过 `AudioTemplate.from_fingerprint()` 加载。
 
 ```python
-from time import perf_counter
+from pathlib import Path
+
+import numpy as np
+
+from src.audio.matching import SAMPLE_RATE, AudioTemplate, _BINS, _HOP, _WINDOW
+from src.core.user_data import AUDIO_DIR
+
+template = AudioTemplate.from_wav(
+    "example_cue", Path("cue.wav"), threshold=0.85, cooldown=0.25
+)
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+output = AUDIO_DIR / f"{template.name}.npz"
+np.savez_compressed(
+    output,
+    version=1,
+    name=template.name,
+    spectrum=template.spectrum,
+    threshold=template.threshold,
+    cooldown=template.cooldown,
+    match_sample_rate=SAMPLE_RATE,
+    window_samples=_WINDOW,
+    hop_samples=_HOP,
+    bins=(_BINS.start, _BINS.stop),
+)
+AudioTemplate.from_fingerprint(output)
+```
+
+#### 千代示例
+
+复制实机验证使用的两个频谱模板到 `user_data/audio/`。二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
+
+- [chiyo_normal_finisher.npz](examples/chiyo_audio/chiyo_normal_finisher.npz) 对应普攻最后一段，片段长 230 ms，阈值 0.827。
+- [chiyo_charge_2.npz](examples/chiyo_audio/chiyo_charge_2.npz) 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
+
+在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
+下面演示没有通过 E 或 R 获得加速时的普攻分支。
+进入尾刀识别后最多等待 7 秒、输入 14 次普攻，开场普攻单独计数。
+`normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
+
+```python
+from time import perf_counter, sleep
 
 from src.audio.matching import AudioTemplate
 from src.core.user_data import AUDIO_DIR
+from src.interaction.key import release_held_input
 
 FINISHER = "chiyo_normal_finisher"
 CHARGE_TWO = "chiyo_charge_2"
@@ -1115,22 +1156,32 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
     max_hold = normal_hold
 
     for _ in chiyo.action_frames(7.0):
-        if first_press is not None and audio.poll(FINISHER, since=first_press) is not None:
+        if (
+            first_press is not None
+            and audio.poll(FINISHER, since=first_press) is not None
+        ):
             max_hold = fast_hold
             break
         if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
             continue
 
-        if chiyo.task.click(down_time=chiyo.ATTACK_DOWN_TIME) is False:
-            continue
-        if first_press is None:
-            first_press = perf_counter()
+        interaction = chiyo.task.executor.interaction
+        try:
+            if interaction.mouse_down(key="left") is False:
+                continue
+            if first_press is None:
+                first_press = perf_counter()
+            sleep(chiyo.ATTACK_DOWN_TIME)
+        finally:
+            release_held_input(interaction, "left", mouse=True)
         attacks_sent += 1
         next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
 
     return chiyo.hold_attack(
         max_hold,
-        release_when=lambda pressed_at: audio.poll(CHARGE_TWO, since=pressed_at) is not None,
+        release_when=lambda pressed_at: (
+            audio.poll(CHARGE_TWO, since=pressed_at) is not None
+        ),
     )
 ```
 
