@@ -315,30 +315,19 @@ class FrameworkOverrideMixin(TaskMixinBase):
         ):
             effective_step = CLOUD_SCROLL_CHUNK_TICKS
         chunks = _scroll_chunks(int(count), effective_step)
-        park_cursor = getattr(interaction, "park_cursor", None) if px >= 0 and py >= 0 else None
         if is_child_session_interaction(interaction) or is_child_session_window(getattr(self, "hwnd", None)):
-            try:
-                for idx, chunk in enumerate(chunks):
-                    super().scroll(px, py, chunk)
-                    if idx + 1 < len(chunks) and step_sleep > 0:
-                        self.sleep(step_sleep)
-            finally:
-                if callable(park_cursor):
-                    park_cursor()
+            for idx, chunk in enumerate(chunks):
+                super().scroll(px, py, chunk)
+                if idx + 1 < len(chunks) and step_sleep > 0:
+                    self.sleep(step_sleep)
         elif len(chunks) == 1 or mouse.window_input_handlers is not None:
-            try:
-                for idx, chunk in enumerate(chunks):
-                    run_at_window_pos(
-                        self.get_game_hwnd(), super().scroll, px, py, self.scroll_cursor_delay, px, py, chunk
-                    )
-                    if idx + 1 < len(chunks):
-                        if step_sleep > 0:
-                            self.sleep(step_sleep)
-                        elif session := vars(self).get("queue_context"):
-                            session.check()
-            finally:
-                if callable(park_cursor):
-                    park_cursor()
+            for idx, chunk in enumerate(chunks):
+                run_at_window_pos(self.get_game_hwnd(), super().scroll, px, py, self.scroll_cursor_delay, px, py, chunk)
+                if idx + 1 < len(chunks):
+                    if step_sleep > 0:
+                        self.sleep(step_sleep)
+                    elif session := vars(self).get("queue_context"):
+                        session.check()
         else:
             super_scroll = super().scroll
 

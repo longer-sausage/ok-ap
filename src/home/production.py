@@ -450,12 +450,14 @@ class ProductionPanel:
                         return frame, number
             if limit is not None and number and number != limit and self.task.active_time() >= retry_at:
                 entered_from = None
-                if self.task.click(0.765, QUANTITY_ROW_Y) is not False:
-                    typed = all(self.task.send_key(digit) is not False for digit in str(limit))
-                    accepted = self.task.send_key("enter", after_sleep=0.4)
+                # 点击后先等输入框完成聚焦并全选旧值，避免首个数字抢在焦点切换前被吞；
+                # 再结合回车后等待越过约 0.5s 的点击星光涟漪，避免残影拉低 OCR 置信度。
+                if self.task.click(0.765, QUANTITY_ROW_Y, after_sleep=0.15) is not False:
+                    typed = all(self.task.send_key(digit, after_sleep=0.05) is not False for digit in str(limit))
+                    accepted = self.task.send_key("enter", after_sleep=0.5)
                     if typed and accepted is not False:
                         entered_from = number
-                retry_at = self.task.active_time() + 0.6
+                retry_at = self.task.active_time() + 0.8
                 previous = None
             else:
                 previous = number

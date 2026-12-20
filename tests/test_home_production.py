@@ -646,6 +646,13 @@ class ProductionPanelTests(unittest.TestCase):
         self.task.loop = Mock(return_value=[1, 1, 1, 2, 2, 2, 2, 12, 12])
         self.assertEqual(panel._quantity_preview(lambda _: True, 12), (12, 12))
         self.assertEqual([c.args[0] for c in self.task.send_key.call_args_list], ["1", "2", "enter"] * 4)
+        self.assertTrue(all(c.kwargs.get("after_sleep") == 0.15 for c in self.task.click.call_args_list))
+        self.assertTrue(
+            all(c.kwargs.get("after_sleep") == 0.05 for c in self.task.send_key.call_args_list if c.args[0] != "enter")
+        )
+        self.assertTrue(
+            all(c.kwargs.get("after_sleep") == 0.5 for c in self.task.send_key.call_args_list if c.args[0] == "enter")
+        )
         self.task.active_time = Mock(return_value=0.0)
         self.task.loop = Mock(return_value=[3] * 10)
         with self.assertRaises(HomeReadError):
