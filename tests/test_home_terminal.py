@@ -14,6 +14,7 @@ from ok.core.start_controller import StartController
 from ok.ui.qt.kit.buttons import Button
 from ok.ui.qt.kit.dialogs import Dialog
 from ok.ui.qt.kit.inputs import NumberBox
+from ok.ui.qt.kit.labels import Label
 from ok.ui.qt.kit.table import Table
 from ok.ui.qt.tasks.tasks_page import task_status, visible_tasks
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, Qt
@@ -805,6 +806,140 @@ class StoreTests(unittest.TestCase):
         legacy = self.store.read()
         self.assertEqual(legacy.equip_stock, {})
         self.assertEqual(legacy.equip_requests, [])
+
+    def test_stale_and_uncertain_orders_lock_baseline_without_crediting_historical_gains(self):
+        # 1. Stale exact request locks baseline on first refresh (including across store persistence).
+        with self.store.edit() as state:
+            state.snapshot({BOARD: 10})
+            state.stale = True
+            state.request(BOARD, 3)
+        loaded = self.store.read()
+        self.assertTrue(loaded.pending[0].awaiting_baseline)
+        with self.store.edit() as state:
+            state.snapshot({BOARD: 15})
+        after_first = self.store.read()
+        self.assertEqual([(r.done, r.baseline, r.awaiting_baseline) for r in after_first.pending], [(0, 15, False)])
+        with self.store.edit() as state:
+            state.snapshot({BOARD: 18})
+        self.assertFalse(self.store.read().pending)
+
+        # 2. Historical gains still credit older fresh requests while locking the newer stale request.
+        state = TerminalState()
+        state.snapshot({BOARD: 10})
+        state.request(BOARD, 2)
+        state.stale = True
+        state.request(BOARD, 3)
+        state.snapshot({BOARD: 15})
+        self.assertEqual([(r.quantity, r.done, r.baseline) for r in state.pending], [(3, 0, 15)])
+        state.snapshot({BOARD: 18})
+        self.assertFalse(state.pending)
+
+        # 3. Stale FOOD_PRIORITIES request ignores historical gains alone and alongside open exact requests.
+        state = TerminalState()
+        state.snapshot({MEATBALLS: 10})
+        state.request(MEATBALLS, 10)
+        state.stale = True
+        state.request(HIGH, 4)
+        state.snapshot({MEATBALLS: 15})
+        self.assertEqual([(r.item, r.done) for r in state.pending], [(MEATBALLS, 5), (HIGH, 0)])
+        state.snapshot({MEATBALLS: 20})
+        self.assertEqual([(r.item, r.done) for r in state.pending], [(HIGH, 0)])
+        state.snapshot({MEATBALLS: 24})
+        self.assertFalse(state.pending)
+
+        # 4. Brand-new request placed while uncertain is not credited by historical gains either.
+        state = TerminalState()
+        state.snapshot({BOARD: 10})
+        state.uncertain[BOARD] = 2
+        state.request(BOARD, 2)
+        state.snapshot({BOARD: 12})
+        self.assertEqual([(r.done, r.baseline) for r in state.pending], [(0, 12)])
+
+        # 5. Locking an exact awaiting_baseline request isolates historical gains in request_base
+        # so a subsequent FOOD_PRIORITIES request cannot complete on zero-delta scans.
+        state = TerminalState()
+        state.snapshot({MEATBALLS: 10})
+        state.stale = True
+        state.request(MEATBALLS, 3)
+        state.snapshot({MEATBALLS: 15})
+        self.assertEqual([(r.item, r.done, r.baseline) for r in state.pending], [(MEATBALLS, 0, 15)])
+        self.assertEqual(state.request_base[MEATBALLS], 15)
+        state.request(HIGH, 1)
+        state.snapshot({MEATBALLS: 15})
+        self.assertEqual([(r.item, r.done) for r in state.pending], [(MEATBALLS, 0), (HIGH, 0)])
+
+        # 6. Locking an awaiting exact request still preserves partial credit on an older open priority request.
+        state = TerminalState()
+        state.snapshot({MEATBALLS: 10})
+        state.request(HIGH, 5)
+        state.stale = True
+        state.request(MEATBALLS, 3)
+        state.snapshot({MEATBALLS: 12})
+        self.assertEqual([(r.item, r.done) for r in state.pending], [(HIGH, 2), (MEATBALLS, 0)])
+        self.assertEqual(state.request_base[MEATBALLS], 10)
+
+    def test_particle_stock_counts_in_max_craftable_and_preview(self):
+        state = TerminalState()
+        # 303007 (空铁矿) via kiln uses 303004 (镜铁矿) x3 + PARTICLES x1.
+        state.snapshot({303004: 12, 702: 1, 703: 2})
+        self.assertEqual(state.max_craftable(303007, kiln=True), 3)
+        self.assertEqual(state.preview(303007, 3, kiln=True).missing, {})
+        self.assertEqual(state.preview(303007, 4, kiln=True).missing, {PARTICLES: 1})
+
+    def test_max_forgeable_uses_highest_drop_rate_recipe_recursive_inputs_and_particles(self):
+        state = TerminalState()
+        # CLOUD_RING (50045) top recipe: 云棉布(313011)x5, 镜铁锭(353002)x5, 火元素微粒(702)x200, 黄玉(353007)x16, 蓝晶(353012)x8.
+        # Provide raw 云棉(305902) for 云棉布 and raw 镜铁矿(303004)+木炭(350006) for 镜铁锭.
+        state.snapshot({305902: 30, 303004: 30, 350006: 10, 702: 450, 353007: 32, 353012: 16})
+        self.assertEqual(state.max_forgeable(CLOUD_RING), 2)
+        plan = state.preview_equipment(CLOUD_RING, 2)
+        self.assertFalse(plan.missing)
+        self.assertEqual(plan.production, {313011: 10, 353002: 10})
+        self.assertEqual(plan.used[702], 400)
+
+    def test_forging_max_is_monotonic_when_adding_alternative_ingots(self):
+        # 50137 (云啸风吟): 2-option craftable slot 镜铁锭(353002)x20 OR 空铁锭(353005)x10, both need 木炭(350006).
+        base = {313011: 20, 703: 2000, 353007: 100, 353012: 100, 303018: 100, 303004: 60, 303007: 60, 350006: 20}
+        state_zero = TerminalState()
+        state_zero.snapshot(base)
+        self.assertEqual(state_zero.max_forgeable(50137), 2)
+        self.assertFalse(state_zero.preview_equipment(50137, 2).missing)
+
+        for extra_mirror in (2, 10, 19, 20):
+            with self.subTest(extra_mirror=extra_mirror):
+                state_plus = TerminalState()
+                state_plus.snapshot(base | {353002: extra_mirror})
+                self.assertGreaterEqual(state_plus.max_forgeable(50137), 2)
+                self.assertFalse(state_plus.preview_equipment(50137, state_plus.max_forgeable(50137)).missing)
+
+    def test_kiln_and_multiple_equipment_requests_share_stock_and_particle_pool(self):
+        # Total fire particles = 400. A pending kiln request for 353005 (空铁锭) x70 consumes 210 particles
+        # (303007 x3 per ingot, 1 particle each), leaving 190 particles (< 200 needed for 1 CLOUD_RING).
+        stock = {
+            303004: 630,
+            350006: 100,
+            313011: 20,
+            353002: 20,
+            702: 400,
+            353007: 64,
+            353012: 32,
+        }
+        state = TerminalState()
+        state.snapshot(stock)
+        self.assertEqual(state.max_forgeable(CLOUD_RING), 2)
+        state.request(353005, 70, kiln=True)
+        self.assertEqual(state.max_forgeable(CLOUD_RING), 0)
+        self.assertEqual(state.preview_equipment(CLOUD_RING, 1).missing[702], 10)
+
+        # Conversely, pending equipment reserves particles and shared materials from kiln & other equipment.
+        state = TerminalState()
+        state.snapshot(stock)
+        state.request_equipment(CLOUD_RING, 1)
+        # 200 particles left -> kiln 353005 max drops from 70 (by 630 ore) to 66 (200 // 3).
+        self.assertEqual(state.max_craftable(353005, kiln=True), 66)
+        # Another equipment sharing 黄玉/蓝晶/火微粒 sees remaining pool, while editing CLOUD_RING excludes itself.
+        self.assertEqual(state.max_forgeable(CLOUD_RING), 1)
+        self.assertEqual(state.max_forgeable(CLOUD_RING, exclude_item=CLOUD_RING), 2)
 
 
 class RunnerTests(unittest.TestCase):
@@ -1895,6 +2030,9 @@ class RunnerTests(unittest.TestCase):
             on_progress: object = None,
         ) -> ForgeRunResult:
             assert callable(on_progress)
+            # Neither completed nor first-attempt equipment forges scan the ordinary backpack beforehand.
+            self.scan.assert_not_called()
+            self.claim.assert_not_called()
             cand = target_equip.candidates[0]
             if target_equip.item.item_id == CLOUD_RING:
                 self.assertEqual((additional, baseline, done), (2, 15, 0))
@@ -1948,8 +2086,9 @@ class RunnerTests(unittest.TestCase):
         with patch.object(ForgeRunner, "run", autospec=True, side_effect=fake_forge_run):
             self.runner.run()
 
-        self.scan.assert_not_called()
-        self.claim.assert_not_called()
+        # Only SWORD's OUT_OF_MATERIALS triggers a single on-demand refresh to check raw materials.
+        self.assertEqual(self.scan.call_count, 1)
+        self.assertEqual(self.claim.call_count, 1)
         after = self.store.read()
         self.assertEqual(after.equip_stock, {CLOUD_RING: 17, SWORD: 3})
         self.assertEqual(len(after.equip_requests), 1)
@@ -1994,6 +2133,232 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(after.pending), 1)
         self.assertEqual(after.equip_requests, [])
         self.assertEqual(after.equip_stock[GOLD_BLADE], 1)
+
+    def test_equipment_run_auto_crafts_intermediates_before_forge_and_after_locked_candidate(self):
+        def started_totals() -> Counter[int]:
+            totals: Counter[int] = Counter()
+            for item_id, qty in self.started:
+                totals[item_id] += qty
+            return totals
+
+        # 1. Fresh stock has raw materials for 云棉布(313011) and 镜铁锭(353002), 0 crafted intermediates.
+        with self.store.edit() as state:
+            state.snapshot({305902: 15, 303004: 15, 350006: 5, 702: 200, 353007: 16, 353012: 8})
+            state.request_equipment(CLOUD_RING, 1)
+
+        self.scan.return_value = {313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8}
+        target_ring = EQUIPMENT_TARGETS_BY_ID[CLOUD_RING]
+        cand0 = target_ring.candidates[0]
+        done_res = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=1,
+            checked=True,
+            baseline=0,
+            done=1,
+            started=1,
+            active_recipe_key=cand0.recipe_key,
+            active_recipe=cand0.recipe,
+            status=ForgeStatus.COMPLETED,
+        )
+        with patch.object(ForgeRunner, "run", return_value=done_res) as forge_mock:
+            self.assertTrue(self.runner.run())
+        self.assertEqual(started_totals(), Counter({313011: 5, 353002: 5}))
+        forge_mock.assert_called_once()
+        after = self.store.read()
+        self.assertEqual(after.requests, [])
+        self.assertEqual(after.equip_requests, [])
+
+        # 2. Candidate 0 is locked -> ForgeRunner reports locked_recipes & OUT_OF_MATERIALS ->
+        # runner skips locked candidate 0, refreshes stock, crafts candidate 1's 精鞣皮革(313002), and retries forge.
+        self.started.clear()
+        cand1 = target_ring.candidates[1]
+        with self.store.edit() as state:
+            # Candidate 0 is ready in stock, candidate 1 lacks 精鞣皮革(313002) but has raw 完整的兽皮(302002).
+            state.snapshot({313011: 5, 353002: 5, 302002: 15, 702: 400, 353007: 24, 353012: 12, 303018: 12})
+            state.request_equipment(CLOUD_RING, 1)
+        self.scan.side_effect = [
+            {313011: 5, 353002: 5, 302002: 15, 702: 400, 353007: 24, 353012: 12, 303018: 12},
+            {313011: 5, 353002: 5, 313002: 5, 702: 400, 353007: 24, 353012: 12, 303018: 12},
+        ]
+        out_locked = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=0,
+            checked=True,
+            baseline=0,
+            done=0,
+            active_recipe_key=cand1.recipe_key,
+            active_recipe=cand1.recipe,
+            status=ForgeStatus.OUT_OF_MATERIALS,
+            locked_recipes=(cand0.recipe_key,),
+        )
+        done_cand1 = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=1,
+            checked=True,
+            baseline=0,
+            done=1,
+            started=1,
+            active_recipe_key=cand1.recipe_key,
+            active_recipe=cand1.recipe,
+            status=ForgeStatus.COMPLETED,
+        )
+        with patch.object(ForgeRunner, "run", side_effect=[out_locked, done_cand1]) as forge_mock:
+            self.assertTrue(self.runner.run())
+        self.assertEqual(started_totals(), Counter({313002: 5}))
+        self.assertEqual(forge_mock.call_count, 2)
+        self.assertEqual(self.store.read().equip_requests, [])
+        self.assertEqual(self.store.read().requests, [])
+
+        # 3. Competing equipment requests sharing raw ore do not deadlock each other at runtime.
+        self.started.clear()
+        with self.store.edit() as state:
+            # Enough raw materials for 1 CLOUD_RING only; queue CLOUD_RING and another piece sharing 云棉(305902).
+            state.snapshot({305902: 15, 303004: 15, 350006: 5, 702: 200, 353007: 16, 353012: 8})
+            state.request_equipment(CLOUD_RING, 1)
+            state.request_equipment(50137, 1)
+        self.scan.side_effect = None
+        self.scan.return_value = {313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8}
+        target_wind = EQUIPMENT_TARGETS_BY_ID[50137]
+        wind_out = ForgeRunResult(
+            equipment=target_wind,
+            target=1,
+            current_count=0,
+            checked=True,
+            baseline=0,
+            done=0,
+            status=ForgeStatus.OUT_OF_MATERIALS,
+        )
+        with patch.object(ForgeRunner, "run", side_effect=[done_res, wind_out]):
+            self.assertTrue(self.runner.run())
+        self.assertEqual(started_totals(), Counter({313011: 5, 353002: 5}))
+        self.assertEqual([r.item for r in self.store.read().equip_requests], [50137])
+
+    def test_equipment_prep_handles_unscanned_refresh_locked_reprep_resumed_progress_and_orphans(self):
+        def started_totals() -> Counter[int]:
+            totals: Counter[int] = Counter()
+            for item_id, qty in self.started:
+                totals[item_id] += qty
+            return totals
+
+        target_ring = EQUIPMENT_TARGETS_BY_ID[CLOUD_RING]
+        cand0, cand1 = target_ring.candidates[0], target_ring.candidates[1]
+        done_res = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=1,
+            checked=True,
+            baseline=0,
+            done=1,
+            started=1,
+            active_recipe_key=cand0.recipe_key,
+            active_recipe=cand0.recipe,
+            status=ForgeStatus.COMPLETED,
+        )
+
+        # 1. Pure equipment order on an unscanned ledger (updated == 0): after OUT_OF_MATERIALS,
+        # refresh once on demand, craft missing intermediates, and complete forge.
+        with self.store.edit() as state:
+            state.request_equipment(CLOUD_RING, 1)
+        out_first = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=0,
+            checked=True,
+            baseline=0,
+            done=0,
+            active_recipe_key=cand0.recipe_key,
+            active_recipe=cand0.recipe,
+            status=ForgeStatus.OUT_OF_MATERIALS,
+        )
+        self.scan.side_effect = [
+            {305902: 15, 303004: 15, 350006: 5, 702: 200, 353007: 16, 353012: 8},
+            {313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8},
+        ]
+        with patch.object(ForgeRunner, "run", side_effect=[out_first, done_res]) as forge_mock:
+            self.assertTrue(self.runner.run())
+        self.assertEqual(started_totals(), Counter({313011: 5, 353002: 5}))
+        self.assertEqual(forge_mock.call_count, 2)
+        self.assertEqual(self.store.read().equip_requests, [])
+
+        # 2. Pre-prep crafted cand0's inputs, then cand0 turned out locked -> narrowed candidate set
+        # must re-allow prep for cand1's 精鞣皮革(313002).
+        self.started.clear()
+        with self.store.edit() as state:
+            state.snapshot(
+                {305902: 15, 303004: 15, 350006: 5, 302002: 15, 702: 400, 353007: 24, 353012: 12, 303018: 12}
+            )
+            state.request_equipment(CLOUD_RING, 1)
+        self.scan.side_effect = [
+            {313011: 5, 353002: 5, 302002: 15, 702: 400, 353007: 24, 353012: 12, 303018: 12},
+            {313011: 5, 353002: 5, 302002: 15, 702: 400, 353007: 24, 353012: 12, 303018: 12},
+            {313011: 5, 353002: 5, 313002: 5, 702: 400, 353007: 24, 353012: 12, 303018: 12},
+        ]
+        out_locked = ForgeRunResult(
+            equipment=target_ring,
+            target=1,
+            current_count=0,
+            checked=True,
+            baseline=0,
+            done=0,
+            active_recipe_key=cand1.recipe_key,
+            active_recipe=cand1.recipe,
+            status=ForgeStatus.OUT_OF_MATERIALS,
+            locked_recipes=(cand0.recipe_key,),
+        )
+        done_cand1 = replace(done_res, active_recipe_key=cand1.recipe_key, active_recipe=cand1.recipe)
+        with patch.object(ForgeRunner, "run", side_effect=[out_locked, done_cand1]) as forge_mock:
+            self.assertTrue(self.runner.run())
+        self.assertEqual(started_totals(), Counter({313011: 5, 353002: 5, 313002: 5}))
+        self.assertEqual(forge_mock.call_count, 2)
+        self.assertEqual(self.store.read().equip_requests, [])
+
+        # 3. Resumed equipment request (baseline already set) checks equipment progress before prepping,
+        # so an already-satisfied request does not wastefully craft intermediates.
+        self.started.clear()
+        with self.store.edit() as state:
+            state.snapshot({305902: 15, 303004: 15, 350006: 5, 702: 200, 353007: 16, 353012: 8})
+            state.equip_requests.append(
+                EquipRequest(item=CLOUD_RING, quantity=16, done=15, baseline=0, current=15, checked=True)
+            )
+        already_done = ForgeRunResult(
+            equipment=target_ring,
+            target=16,
+            current_count=16,
+            checked=True,
+            baseline=0,
+            done=16,
+            active_recipe_key=cand0.recipe_key,
+            active_recipe=cand0.recipe,
+            status=ForgeStatus.COMPLETED,
+        )
+        with patch.object(ForgeRunner, "run", return_value=already_done) as forge_mock:
+            self.assertTrue(self.runner.run())
+        self.assertEqual(self.started, [])
+        forge_mock.assert_called_once()
+        self.assertEqual(self.store.read().equip_requests, [])
+
+        # 4. Leftover source="equip" requests are reconciled when active, then cleared by non-equipment
+        # advance() so they neither trigger unauthorized new batches nor orphan-block future prep.
+        self.started.clear()
+        with self.store.edit() as state:
+            state.snapshot({305902: 30, 313011: 0})
+            state.request(313011, 5, source="equip", kiln=False)
+            state.requests[-1].owner = f"equip:{CLOUD_RING}"
+            state.running[313011] = 2
+            state.running_buildings[313011] = {TERMINAL_RECIPES[313011].buildings[0].value: 1}
+        self.scan.side_effect = None
+        self.scan.return_value = {305902: 24, 313011: 2}
+        self.worker.idle.return_value = True
+        visit = self.runner.advance()
+        self.assertTrue(visit.progressed)
+        self.assertEqual(self.store.read().requests, [])
+        self.assertEqual(self.store.read().running, {})
+        # Follow-up non-equipment advance() must not spawn new batches for the dropped equip prep.
+        self.runner.advance()
+        self.assertEqual(self.started, [])
 
 
 class TerminalGuiTests(unittest.TestCase):
@@ -2293,22 +2658,48 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(self.tab.details.item(0, 4).text(), "订单预留 3")
         self.assertIn("未全部确认交付", self.tab.caption.text())
 
-    def test_two_step_confirmation_and_cancel(self):
+    def test_single_page_confirmation_and_cancel(self):
         self.assertTrue(self.tab.grid.index_for_key(BOARD).isValid())
         opened = []
 
-        def choose(dialog):
+        def choose(dialog: Dialog) -> bool:
             opened.append(dialog.title_label.text())
             self.assertFalse(self.store.read().requests)
-            if len(opened) == 1:
-                next(button for button in dialog.findChildren(Button) if button.text() == "+10").click()
+            self.assertEqual(dialog.ok_button.text(), "确认")
+            self.assertEqual(dialog.cancel_button.text(), "取消")
+            box = dialog.findChild(NumberBox)
+            assert box is not None
+            box_layout = box.layout()
+            assert box_layout is not None
+            box_layout.activate()
+            self.assertEqual(box.minus_button.text(), "MIN")
+            self.assertEqual(box.plus_button.text(), "MAX")
+            self.assertGreaterEqual(box.minus_button.width(), box.minus_button.sizeHint().width())
+            self.assertGreaterEqual(box.plus_button.width(), box.plus_button.sizeHint().width())
+            self.assertEqual(box.minus_button.width(), box.plus_button.width())
+            self.assertTrue(box.plus_button.isEnabled())
+            table = dialog.findChild(Table)
+            assert table is not None
+            self.assertGreaterEqual(table.rowCount(), 2)
+            first_cell = table.item(0, 0)
+            assert first_cell is not None
+            self.assertFalse(first_cell.icon().isNull())
+            next(button for button in dialog.findChildren(Button) if button.text() == "+10").click()
+            self.assertEqual(box.value(), 11)
+            wood_row = next(
+                r for r in range(table.rowCount()) if (cell := table.item(r, 0)) is not None and cell.data(KEY) == WOOD
+            )
+            used_cell = table.item(wood_row, 1)
+            assert used_cell is not None
+            self.assertEqual(used_cell.text(), "33")
             return True
 
         with (
-            patch.object(Dialog, "exec", autospec=True, side_effect=[True, False]),
+            patch.object(Dialog, "exec", autospec=True, return_value=False),
             patch.object(self.tab, "_launch") as launch,
         ):
             self.tab._choose(BOARD)
+            self.assertFalse(self.store.read().requests)
             launch.assert_not_called()
         with (
             patch.object(Dialog, "exec", autospec=True, side_effect=choose),
@@ -2316,76 +2707,97 @@ class TerminalGuiTests(unittest.TestCase):
             patch.object(self.tab, "_launch") as launch,
         ):
             self.tab._choose(BOARD)
-            self.assertEqual(len(opened), 2)
+            self.assertEqual(opened, ["道具制作"])
             self.assertEqual(self.store.read().pending[0].quantity, 11)
             launch.assert_not_called()
-            self.assertEqual(self.tab.tabs.current_key(), "details")
+            # Stay on the current tab without jumping to details.
+            self.assertEqual(self.tab.tabs.current_key(), "inventory")
+            self.tab.tabs.set_current("details")
             self.assertEqual(self.tab.history.rowCount(), 1)
 
-    def test_missing_inputs_block_confirmation_and_recheck_after_stock_change(self):
-        def reject(dialog):
-            self.assertFalse(dialog.ok_button.isEnabled())
+    def test_missing_inputs_and_stale_stock_allow_direct_confirmation(self):
+        def accept_missing(dialog: Dialog) -> bool:
+            self.assertTrue(dialog.ok_button.isEnabled())
+            box = dialog.findChild(NumberBox)
+            assert box is not None
+            self.assertFalse(box.plus_button.isEnabled())
+            table = dialog.findChild(Table)
+            assert table is not None
+            stone_row = next(
+                r for r in range(table.rowCount()) if (cell := table.item(r, 0)) is not None and cell.data(KEY) == STONE
+            )
+            missing_cell = table.item(stone_row, 3)
+            assert missing_cell is not None
+            self.assertEqual(missing_cell.text(), "3")
+            return True
+
+        with (
+            patch.object(Dialog, "exec", autospec=True, side_effect=accept_missing),
+            patch.object(self.tab, "_launch") as launch,
+        ):
+            self.tab._choose(BRICK)
+            launch.assert_not_called()
+        self.assertEqual([(r.item, r.quantity) for r in self.store.read().pending], [(BRICK, 1)])
+
+        # Stale inventory also submits directly without launching a scan, and marks awaiting_baseline.
+        with self.store.edit() as state:
+            state.stale = True
+        self.tab._tick()
+        with (
+            patch.object(Dialog, "exec", autospec=True, return_value=True),
+            patch.object(self.tab, "_launch") as launch,
+        ):
+            self.tab._choose_quantity(BOARD, 6, True)
+            launch.assert_not_called()
+        pending = self.store.read().pending
+        self.assertEqual(
+            [(r.item, r.quantity, r.kiln, r.awaiting_baseline) for r in pending[-1:]], [(BOARD, 6, True, True)]
+        )
+
+    def test_open_dialog_refreshes_max_and_table_when_stock_changes(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 6})
+        self.tab._tick(force=True)
+
+        def inspect_live(dialog: Dialog) -> bool:
+            box = dialog.findChild(NumberBox)
+            table = dialog.findChild(Table)
+            assert box is not None and table is not None
+            box.plus_button.click()
+            self.assertEqual(box.value(), 2)
+
+            # 1. Background tick while dialog is open updates MAX and recipe table live.
+            with self.store.edit() as state:
+                state.snapshot({WOOD: 15})
+            self.tab._tick()
+            self.assertTrue(box.plus_button.isEnabled())
+            box.plus_button.click()
+            self.assertEqual(box.value(), 5)
+            wood_row = next(
+                r for r in range(table.rowCount()) if (cell := table.item(r, 0)) is not None and cell.data(KEY) == WOOD
+            )
+            used_cell = table.item(wood_row, 1)
+            assert used_cell is not None
+            self.assertEqual(used_cell.text(), "15")
+
+            # 2. Clicking MAX even before the next timer tick pulls latest store stock.
+            with self.store.edit() as state:
+                state.snapshot({WOOD: 21})
+            box.minus_button.click()
+            self.assertEqual(box.value(), 1)
+            box.plus_button.click()
+            self.assertEqual(box.value(), 7)
             return False
 
-        with patch.object(Dialog, "exec", autospec=True, side_effect=reject):
-            self.tab._plan_dialog(BRICK, 1)
-        plan = self.tab.state.preview(BOARD, 2)
-        with self.store.edit() as state:
-            state.snapshot({WOOD: 3})
-        with patch.object(self.tab, "_ready", return_value=True), patch.object(self.tab, "_launch") as launch:
-            self.tab._submit(BOARD, 2, plan)
-            launch.assert_not_called()
-        self.assertFalse(self.store.read().requests)
-
-    def test_stale_inventory_returns_to_review_without_submitting(self):
-        task, controller = self.inventory_task()
-        with self.store.edit() as state:
-            state.stale = True
+        with patch.object(Dialog, "exec", autospec=True, side_effect=inspect_live):
+            self.tab._choose(BOARD)
+        # Background inventory grid and dirty flags reflect the stock synced by MAX even after Cancel.
+        wood_tip = self.tab.grid.index_for_key(WOOD).data(Qt.ItemDataRole.ToolTipRole)
+        self.assertIsInstance(wood_tip, str)
+        self.assertIn("21", wood_tip)
+        self.assertTrue(self.tab._dirty["details"])
         self.tab._tick()
-        with patch.object(Dialog, "exec", return_value=True), patch.object(TerminalState, "preview") as preview:
-            self.tab._plan_dialog(BOARD, 6, True)
-        preview.assert_not_called()
-        self.assertTrue(controller.is_task_pending(task))
-        self.queue_pending_task(controller)
-        with (
-            patch("src.home.scheduler.claim_home") as collect,
-            patch("src.home.scheduler.HomeInventory.scan", return_value=Counter({WOOD: 18})) as scan,
-        ):
-            task.run()
-            task.disable()
-            collect.assert_called_once_with(task)
-            scan.assert_called_once_with()
-        with patch.object(self.tab, "_plan_dialog", return_value=False) as review:
-            self.tab._tick()
-            review.assert_called_once_with(BOARD, 6, True)
-        self.assertEqual(self.tab.state.stock, {WOOD: 18})
-        self.assertFalse(self.store.read().requests)
-
-    def test_failed_update_does_not_reopen_the_plan(self):
-        task, controller = self.inventory_task()
-        original = task.config = {"自动开始制作": True}
-        with self.store.edit() as state:
-            state.stale = True
-        self.tab._tick()
-        with patch.object(Dialog, "exec", return_value=True):
-            self.tab._plan_dialog(BOARD, 1)
-        self.queue_pending_task(controller)
-        with (
-            patch("src.home.scheduler.claim_home", side_effect=HomeReadError("no inventory")),
-            self.assertRaises(HomeReadError),
-        ):
-            task.run()
-        self.assertIsNone(task.requested_store)
-        self.assertIs(task.config, original)
-        self.assertTrue(task.config["自动开始制作"])
-        task.disable()
-        task.info_set("Error", "no inventory")
-        with patch.object(self.tab, "_plan_dialog") as review:
-            self.tab._tick()
-            review.assert_not_called()
-        self.assertEqual(self.tab.message.text(), "no inventory")
-        self.assertTrue(self.tab.refresh.isVisible())
-        self.assertFalse(self.store.read().requests)
+        self.assertIn("21", self.tab.grid.index_for_key(WOOD).data(Qt.ItemDataRole.ToolTipRole))
 
     def test_add_edit_disable_and_delete_rule(self):
         def create(dialog):
@@ -2544,7 +2956,7 @@ class TerminalGuiTests(unittest.TestCase):
             return True
 
         with patch.object(Dialog, "exec", side_effect=change_owner):
-            self.tab._plan_dialog(BOARD, 1)
+            self.tab._choose_quantity(BOARD, 1, False)
         self.assertEqual([req.quantity for req in self.store.read().pending], [2])
         self.assertEqual(self.store.read().account, "other")
 
@@ -2596,28 +3008,36 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual((saved.in_flight, saved.baseline, saved.current, saved.done), (0, 6, 7, 1))
         self.tab._stop()
 
-    def test_equipment_order_edit_delete_details_and_cancel(self):
+    def test_equipment_order_edit_details_and_cancel(self):
         self.tab.tabs.set_current("equipment")
         self.assertTrue(self.tab.equip_grid.index_for_key(CLOUD_RING).isValid())
 
         def place_order(dialog: Dialog) -> bool:
+            self.assertEqual(dialog.ok_button.text(), "确认")
+            self.assertEqual(dialog.cancel_button.text(), "取消")
+            self.assertFalse(any(btn.text() == "删除" for btn in dialog.findChildren(Button)))
+            self.assertFalse(any("织造图谱" in lbl.text() for lbl in dialog.findChildren(Label)))
             box = dialog.findChild(NumberBox)
             assert box is not None
             self.assertEqual(box.value(), 1)
+            self.assertEqual(box.minus_button.text(), "MIN")
+            self.assertEqual(box.plus_button.text(), "MAX")
             next(btn for btn in dialog.findChildren(Button) if btn.text() == "+5").click()
             self.assertEqual(box.value(), 6)
             recipe_table = dialog.findChild(Table)
             assert recipe_table is not None
-            self.assertEqual(recipe_table.rowCount(), len(EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates))
-            rate_cell = recipe_table.item(0, 1)
-            assert rate_cell is not None
-            self.assertTrue(rate_cell.text().endswith("%"))
+            self.assertGreater(recipe_table.rowCount(), 0)
+            first_cell = recipe_table.item(0, 0)
+            assert first_cell is not None
+            self.assertFalse(first_cell.icon().isNull())
             return True
 
         with patch.object(Dialog, "exec", autospec=True, side_effect=place_order):
             self.tab.equip_grid.item_activated.emit(CLOUD_RING)
 
-        self.assertEqual(self.tab.tabs.current_key(), "details")
+        # Stay on equipment tab after confirm.
+        self.assertEqual(self.tab.tabs.current_key(), "equipment")
+        self.tab.tabs.set_current("details")
         self.assertEqual(self.tab.tabs.item("details").count_label.text(), "1")
         self.assertTrue(self.tab.continue_button.isEnabled())
         self.assertTrue(self.tab.cancel_button.isVisible())
@@ -2653,8 +3073,9 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(active_card[4], "17")
         self.tab.tabs.set_current("details")
 
-        # Double-click in details to edit quantity from 6 -> 4 (preserving done=2)
+        # Double-click in details to edit quantity from 6 -> 4 (preserving done=2); no delete button.
         def edit_order(dialog: Dialog) -> bool:
+            self.assertFalse(any(btn.text() == "删除" for btn in dialog.findChildren(Button)))
             box = dialog.findChild(NumberBox)
             assert box is not None
             self.assertEqual(box.value(), 6)
@@ -2667,13 +3088,9 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(self.store.read().equip_requests[0].done, 2)
         self.assertEqual(self.tab.history.item(0, 2).text(), "2 / 4")
 
-        # Double-click in history to delete request -> card retains counted stock "17"
-        def delete_order(dialog: Dialog) -> bool:
-            dialog.choice = "delete"
-            return False
-
-        with patch.object(Dialog, "exec", autospec=True, side_effect=delete_order):
-            self.tab.history.cellDoubleClicked.emit(0, 0)
+        # Clearing pending requests via cancel_button removes equip_requests while keeping counted stock "17".
+        with patch.object(Dialog, "exec", return_value=True):
+            self.tab.cancel_button.click()
         self.assertEqual(self.store.read().equip_requests, [])
         self.assertEqual(self.tab.details.rowCount(), 0)
         self.assertFalse(self.tab.continue_button.isEnabled())
@@ -2683,6 +3100,50 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(updated_data[0], 17)
         self.assertEqual(updated_data[2], "")
         self.assertEqual(updated_data[4], "17")
+
+    def test_edit_equipment_max_preserves_existing_done_progress(self):
+        # Request is 3/5 done, and current stock can forge exactly 1 more CLOUD_RING.
+        with self.store.edit() as state:
+            state.snapshot({313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8})
+            state.equip_requests.append(
+                EquipRequest(item=CLOUD_RING, quantity=5, baseline=15, done=3, current=18, checked=True)
+            )
+        self.tab._tick(force=True)
+
+        def click_max(dialog: Dialog) -> bool:
+            box = dialog.findChild(NumberBox)
+            table = dialog.findChild(Table)
+            assert box is not None and table is not None
+            self.assertEqual(box.value(), 5)
+            self.assertTrue(box.plus_button.isEnabled())
+            box.plus_button.click()
+            # Target becomes done(3) + extra(1) = 4, NOT 1!
+            self.assertEqual(box.value(), 4)
+            # Live preview reflects the 1 remaining craft with zero shortfall.
+            for r in range(table.rowCount()):
+                missing_cell = table.item(r, 3)
+                assert missing_cell is not None
+                self.assertEqual(missing_cell.text(), "—")
+            return True
+
+        with patch.object(Dialog, "exec", autospec=True, side_effect=click_max):
+            self.tab._equip_dialog(CLOUD_RING)
+        req = self.store.read().equip_requests[0]
+        self.assertEqual((req.done, req.quantity, req.baseline), (3, 4, 15))
+
+        # When stock cannot forge any more (extra=0), MAX is disabled so existing progress is never wiped.
+        with self.store.edit() as state:
+            state.snapshot({})
+        self.tab._tick(force=True)
+
+        def verify_max_disabled(dialog: Dialog) -> bool:
+            box = dialog.findChild(NumberBox)
+            assert box is not None
+            self.assertFalse(box.plus_button.isEnabled())
+            return False
+
+        with patch.object(Dialog, "exec", autospec=True, side_effect=verify_max_disabled):
+            self.tab._equip_dialog(CLOUD_RING)
 
     def test_lazy_startup_and_per_tab_dirty_sync(self):
         fresh = HomeTerminalTab(self.store)
@@ -3031,6 +3492,7 @@ class ForgeCascadeAndLocaleTests(unittest.TestCase):
                 "上次盘点",
                 "上次盘点 {count}",
                 "首选配方",
+                "道具制作",
                 "装备制作",
                 "编辑装备请求",
                 "已入包 {done} / {quantity}",
@@ -3046,7 +3508,7 @@ class ForgeCascadeAndLocaleTests(unittest.TestCase):
                 "部分装备未能完成，已保留请求。",
                 "部分请求原料不足或未解锁，已保留请求。",
                 "背包相对开工前的净增量达到请求数量时，制作即完成。",
-                "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量或删除。",
+                "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量。",
                 "还没有制作请求。请在道具或装备页选择目标。",
                 "锻造铺",
             }

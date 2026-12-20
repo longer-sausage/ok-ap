@@ -99,6 +99,7 @@ class ForgeRunResult:
     active_recipe_key: str | None = None
     active_recipe: ForgingRecipe | None = None
     status: ForgeStatus = ForgeStatus.IN_PROGRESS
+    locked_recipes: tuple[str, ...] = ()
 
 
 class ForgePanel:
@@ -581,10 +582,12 @@ class ForgeRunner:
                 continue
             except ForgeRecipeLockedError as exc:
                 self.task.log_info(f"{HomeBuilding.FORGE} [{candidate.recipe_key}]: {exc}")
+                result.locked_recipes = tuple(dict.fromkeys((*result.locked_recipes, candidate.recipe_key)))
                 saw_locked = True
                 continue
             except RecipeNotFoundError as exc:
                 self.task.log_warning(f"{HomeBuilding.FORGE} [{candidate.recipe_key}]: {exc}")
+                result.locked_recipes = tuple(dict.fromkeys((*result.locked_recipes, candidate.recipe_key)))
                 continue
             return actual, None
 

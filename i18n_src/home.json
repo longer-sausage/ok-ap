@@ -961,6 +961,12 @@
     "ja_JP": "装備製作",
     "ko_KR": "장비 제작"
   },
+  "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量。": {
+    "zh_TW": "裝備在開工盤點的起始件數基礎上按新增入包件數核銷。雙擊裝備行可修改數量。",
+    "en_US": "Equipment counts new pieces received above the starting baseline. Double-click an equipment row to edit the quantity.",
+    "ja_JP": "装備は開始時に確認した所持数を基準に新規入手数で確認します。装備行をダブルクリックすると数量を変更できます。",
+    "ko_KR": "장비는 시작 시 확인한 보유 수량을 기준으로 신규 획득 수량을 계산합니다. 장비 행을 더블클릭하여 수량을 수정할 수 있습니다."
+  },
   "装备在开工盘点的起始件数基础上按新增入包件数核销。双击装备行可修改数量或删除。": {
     "zh_TW": "裝備在開工盤點的起始件數基礎上按新增入包件數核銷。雙擊裝備行可修改數量或刪除。",
     "en_US": "Equipment counts new pieces received above the starting baseline. Double-click an equipment row to edit or remove.",
@@ -1074,6 +1080,12 @@
     "en_US": "Collect hatched Kibo at each station, then use Starbond Cards to hatch eggs in list order. Skip eggs already incubating or queued.",
     "ja_JP": "各孵化台で孵化したキボを受け取り、ステラカードを使って一覧の先頭から順に卵を孵化させます。孵化中や待機中の卵は飛ばします。",
     "ko_KR": "각 부화대에서 부화한 키보를 받고 별인연 카드로 목록 순서대로 알을 부화시킵니다. 부화 중이거나 대기 중인 알은 건너뜁니다."
+  },
+  "道具制作": {
+    "zh_TW": "道具製作",
+    "en_US": "Item crafting",
+    "ja_JP": "アイテム製作",
+    "ko_KR": "아이템 제작"
   },
   "部分装备未能完成，已保留请求。": {
     "zh_TW": "部分裝備未能完成，已保留請求。",

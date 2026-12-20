@@ -25,7 +25,15 @@ from src.data.home_orders import (
     output_ids,
     stock_count,
 )
-from src.home.planner import PARTICLES, Order, Plan, plan_items
+from src.home.planner import (
+    PARTICLES,
+    Order,
+    Plan,
+    max_equipment_quantity,
+    max_item_quantity,
+    plan_equipment,
+    plan_items,
+)
 
 MAX_QUANTITY = 99999
 MIN_EQUIP_QUANTITY = 1
@@ -53,6 +61,8 @@ class Request:
     owner: str = ""
     # Exact products can only spend stock above this request's starting quantity.
     baseline: int | None = None
+    # Requests placed while inventory needs a refresh lock their baseline on the next full scan.
+    awaiting_baseline: bool = False
 
     @property
     def remaining(self):
@@ -187,8 +197,9 @@ class TerminalState:
             or quantity <= 0
         ):
             raise ValueError("Invalid crafting request")
-        baseline = self.stock[item] if self.updated and item not in FOOD_PRIORITIES else None
-        self.requests.append(Request(item, quantity, source, kiln=kiln, baseline=baseline))
+        awaiting = (not self.updated or self.stale or bool(self.uncertain)) and source != "board"
+        baseline = None if (awaiting or item in FOOD_PRIORITIES) else self.stock[item]
+        self.requests.append(Request(item, quantity, source, kiln=kiln, baseline=baseline, awaiting_baseline=awaiting))
 
     def request_equipment(self, item: int, quantity: int) -> None:
         if (
@@ -297,9 +308,11 @@ class TerminalState:
         # Keep older flexible receipts below a newly added exact request's boundary.
         # Consecutive exact requests must also exclude one another's receipts after a restart.
         allocated = Counter()
+        open_exact_done: Counter[int] = Counter()
+        open_exact_keys: set[int] = set()
         for req in self.requests:
             key = req.item
-            if key in FOOD_PRIORITIES:
+            if key in FOOD_PRIORITIES or req.awaiting_baseline:
                 continue
             # Legacy rows have only their last observed quantity and partial progress.
             start = max(before[key] - req.done, base[key]) if req.baseline is None else req.baseline
@@ -311,9 +324,23 @@ class TerminalState:
             available[key] -= req.done
             if not req.remaining:
                 base[key] += req.done
-
+            else:
+                open_exact_done[key] += req.done
+                open_exact_keys.add(key)
+        locked_exact_keys: set[int] = set()
         for req in self.requests:
-            if req.item not in FOOD_PRIORITIES:
+            key = req.item
+            if key in FOOD_PRIORITIES or not req.awaiting_baseline:
+                continue
+            req.awaiting_baseline = False
+            req.baseline = max(current[key], allocated[key])
+            req.done = 0
+            allocated[key] = req.baseline
+            locked_exact_keys.add(key)
+
+        open_priority_ids: set[int] = set()
+        for req in self.requests:
+            if req.item not in FOOD_PRIORITIES or req.awaiting_baseline:
                 continue
             req.done = min(req.quantity, max(0, stock_count(available, req.item)))
             left = req.done
@@ -323,6 +350,23 @@ class TerminalState:
                 if not req.remaining:
                     base[key] += used
                 left -= used
+            if req.remaining:
+                open_priority_ids.update(output_ids(req.item))
+        for key in locked_exact_keys:
+            if key not in open_priority_ids:
+                if key in open_exact_keys:
+                    base[key] = max(base[key], current[key] - open_exact_done[key])
+                else:
+                    base[key] = current[key]
+        for req in self.requests:
+            if req.item not in FOOD_PRIORITIES or not req.awaiting_baseline:
+                continue
+            req.awaiting_baseline = False
+            req.done = 0
+            ids = output_ids(req.item)
+            if open_priority_ids.isdisjoint(ids):
+                for key in ids:
+                    base[key] = current[key] - open_exact_done[key]
         self.requests = self.pending
         self.request_base = Counter({key: base[key] for req in self.requests for key in output_ids(req.item)})
 
@@ -354,9 +398,9 @@ class TerminalState:
         self._credit_requests(self.stock if self.updated and self.wave_stock is not None else before, current)
         self.stock = current
         self.updated = time.time()
+        self.stale = False
         if self.delivery_kiln is not None and (self.deliver_after or not self.delivery_orders):
             self._reconcile_board()
-        self.stale = False
         self.slots.clear()
         self.next_check = 0
 
@@ -471,15 +515,53 @@ class TerminalState:
             available.subtract(part.used)
         return plan
 
-    def _available_stock(self) -> Counter[int]:
+    def _available_stock(
+        self,
+        *,
+        exclude_equip: int | None = None,
+        for_equipment: bool = False,
+        include_equip: bool = True,
+    ) -> Counter[int]:
         scheduled = self.schedule()
         available = self.stock - self.delivery - scheduled.used
-        particles = sum(available[pid] for pid in PARTICLE_IDS) - scheduled.used[PARTICLES]
-        available[PARTICLES] = max(0, particles)
+        particle_pool = max(0, sum(available[pid] for pid in PARTICLE_IDS) - scheduled.used[PARTICLES])
+        if include_equip:
+            for req in self.equip_requests:
+                if req.item == exclude_equip or req.remaining <= 0:
+                    continue
+                scoped = available.copy()
+                for pid in PARTICLE_IDS:
+                    scoped[pid] = min(scoped[pid], particle_pool)
+                crafts = min(req.remaining, max_equipment_quantity(req.item, scoped, limit=req.remaining))
+                if crafts <= 0:
+                    continue
+                part = plan_equipment(req.item, crafts, scoped)
+                consumed = part.kept + part.used
+                available.subtract(consumed)
+                for key in list(available):
+                    if available[key] <= 0:
+                        del available[key]
+                particle_pool = max(0, particle_pool - sum(consumed[pid] for pid in PARTICLE_IDS))
+        if for_equipment:
+            for pid in PARTICLE_IDS:
+                available[pid] = min(available[pid], particle_pool)
+        else:
+            available[PARTICLES] = particle_pool
         return available
 
     def preview(self, item, quantity, *, kiln=False):
         return plan_items([Order(item, quantity)], self._available_stock(), kiln=kiln)
+
+    def preview_equipment(self, item: int, quantity: int, *, exclude_item: int | None = None) -> Plan:
+        available = self._available_stock(exclude_equip=exclude_item, for_equipment=True)
+        return plan_equipment(item, quantity, available)
+
+    def max_craftable(self, item: int, *, kiln: bool = False) -> int:
+        return max_item_quantity(item, self._available_stock(), kiln=kiln, limit=MAX_QUANTITY)
+
+    def max_forgeable(self, item: int, *, exclude_item: int | None = None) -> int:
+        available = self._available_stock(exclude_equip=exclude_item, for_equipment=True)
+        return max_equipment_quantity(item, available, limit=MAX_EQUIP_QUANTITY)
 
     def cancel_pending(self):
         self.requests.clear()
@@ -620,6 +702,7 @@ class TerminalStore:
                     or type(r.quantity) is not int
                     or type(r.done) is not int
                     or type(r.kiln) is not bool
+                    or type(r.awaiting_baseline) is not bool
                     or (
                         r.baseline is not None
                         and (type(r.baseline) is not int or r.baseline < 0 or r.item in FOOD_PRIORITIES)
@@ -627,7 +710,7 @@ class TerminalStore:
                     or r.quantity <= 0
                     or not 0 <= r.done <= r.quantity
                     or not isinstance(r.owner, str)
-                    or r.source not in ("board", "manual", "rule", "queue")
+                    or r.source not in ("board", "manual", "rule", "queue", "equip")
                     for r in state.requests
                 )
                 or any(k not in BACKPACK_ITEMS or type(v) is not int for k, v in state.delta.items())

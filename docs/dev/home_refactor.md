@@ -4,7 +4,7 @@
 「道具」「装备」「制作详情」「请求管理」四个页签。
 常规道具制作、低库存补货、家园订单与目标装备锻造统一在此排队，
 由顶部页签栏右侧「制作」按钮启动 `HomeProductionTask` 执行。
-顶部页签栏右侧和生产计划弹窗的「更新背包库存」都通过
+顶部页签栏右侧的「更新背包库存」通过
 ok-script 的 `start_task` 启动一次性任务 `HomeInventoryTask`
 （仅本次关闭「自动开始制作」，只扫描常规背包并应用补货规则）。
 两个页面共用同一个任务实例，等待游戏启动时也能停止。
@@ -52,12 +52,12 @@ flowchart TD
 | 模块 | 职责 |
 |---|---|
 | [home_item_grid.py](../../src/gui/home_item_grid.py) | 基于 `QListView` + `QAbstractListModel` 的虚拟化网格与可搜索长下拉控件，内置按文件路径去重的异步 HiDPI 图标缓存（`IconStore`）、主题/字体绘制缓存与单字级拼音检索。`ItemGrid` 按常规物品 ID 显示库存、变化和可制作标记；`EquipmentGrid` 展示 132 件可锻造装备与上次盘点数；`SearchableChoiceBox` / `ChoiceListModel` 供规则弹窗和超级队列下单选择器复用 |
-| [home_terminal_tab.py](../../src/gui/home_terminal_tab.py) | 「道具 / 装备 / 制作详情 / 请求管理」四页签（延迟初始化与按页签脏标记刷新）、道具数量与生产计划弹窗、装备新增数量与候选配方弹窗、规则管理及启动/停止操作 |
+| [home_terminal_tab.py](../../src/gui/home_terminal_tab.py) | 「道具 / 装备 / 制作详情 / 请求管理」四页签（延迟初始化与按页签脏标记刷新）、统一的单页实时联动道具与装备下单弹窗（含 `MIN`/`MAX`）、规则管理及启动/停止操作 |
 | [home_inventory_task.py](../../src/tasks/onetime/home_inventory_task.py) | `HomeInventoryTask` 调用 `refresh()` 扫描常规背包。开启「自动开始制作」时复用同一个 `TerminalRunner` 调用 `run()`，依次执行道具波次与装备锻造。终端「制作」按钮通过隐藏的 `HomeProductionTask` 直接调用 `run()` |
 | [home_order_task.py](../../src/tasks/onetime/home_order_task.py) | `HomeOrderTask` 提交现成订单，按整单登记缺口。开启「自动开始制作并提交」时用 `run(include_equipment=False)` 处理道具制作，与随队制作共用 `submit_reserved_orders` 核对交付 |
 | [terminal.py](../../src/home/terminal.py) | `TerminalState` 记录常规库存快照、道具请求、已盘点装备 `equip_stock`、装备新增请求 `equip_requests` 和补货规则。`TerminalStore` 用短事务原子保存到 `user_data/home/terminal.json` |
-| [planner.py](../../src/home/planner.py) | `plan_items` 递归计算常规物品缺口，`plan_orders` 选择可完整交付的订单组合。只依赖静态数据和标准库 |
-| [scheduler.py](../../src/home/scheduler.py) | `TerminalRunner.advance()` 处理单轮常规道具并行批次（供超级队列随队制作复用）；`run()` 先在存在常规工作时完成道具波次，再由 `_run_equipment()` 逐条调度装备请求 |
+| [planner.py](../../src/home/planner.py) | `plan_items` / `max_item_quantity` 递归计算常规物品缺口与最大可制作数，`plan_equipment` / `max_forging_quantity` 精确求解装备最高掉率配方的中间物与最大可锻造数，`plan_orders` 选择可完整交付的订单组合。只依赖静态数据和标准库 |
+| [scheduler.py](../../src/home/scheduler.py) | `TerminalRunner.advance()` 处理单轮常规道具并行批次（供超级队列随队制作复用）；`run()` 先完成道具波次，再由 `_run_equipment()` 逐条调度装备请求并在缺少可制作中间材料时自动补制 |
 | [workshop.py](../../src/home/workshop.py) | `Workshop` 核对木材、草药、微粒、星级，补做前确认队列空闲 |
 | [buildings.py](../../src/home/buildings.py) | `BuildingNavigator` 进入列表、检查遮挡、识别可见建筑、双向翻页、打开和关闭详情 |
 | [production.py](../../src/home/production.py) | `ProductionPanel` 绑定导航器与目标建筑，查找配方、切换页签和品质、读槽位、设置数量、核对开工结果 |
@@ -83,7 +83,10 @@ flowchart TD
 2. 每次成功扫描都更新库存，按背包净增量重算未完成请求。每件只抵一次，来源不限。未完成时消耗物品会减少进度，重新获得同一数量不会重复计入。已达标的请求自动删除。
 3. 规则仅在成功更新后检查。库存严格小于阈值时请求固定数量。同一物品有未完成请求或未核销批次时跳过。一次运行跨多轮扫描时，每条规则最多下单一次。
 4. 终端按新增件数规划。看板先提交已备齐的订单，再复用这次一键收集，扫描背包并按整单预留成品。扣除库存和已有请求后，把缺口直接加入终端。回看板交单前标记快照过期，推迟下次扫描。
-5. 首先预留固定材料，再分配可替换的木材和草药。启用元素石炉转换后可自动补制低阶材料能转换的中间物。元素微粒不在背包中，只在需要时打开选料页确认。
+5. 首先预留固定材料，再分配可替换的木材和草药。
+   启用元素石炉转换后可自动补制低阶材料能转换的中间物。
+   九种元素微粒随常规背包扫描入账并计入预览与 `MAX`，
+   在石炉开工前仍按面板核对。
 
 例如已有 3 块软木板，雕刻需要 5 块。
 计划先用 6 份软木做 2 块板，同时可以开工独立的石砖。
@@ -138,6 +141,8 @@ v2 账本兼容读取 v1。常规背包的几个字段各有用途。
   再扫到 15 块仍为 2/4，达到 17 块时第二条结单。
   即使只开工了 1 块或预计还有 100 块待做，结果都相同。
 - 指定物品的请求另存 `baseline`，按下单时的库存和前序请求已占用的数量确定起点。旧账本缺少此字段时，从上次库存扣除已记录的进度恢复。
+  库存过期或待核对期间直接下单的请求标记 `awaiting_baseline`，
+  首次完整扫描只锁定其起算基准而不抵扣历史增量。
 - `issued` 保存本轮已触发的补货规则。常规道具仍有待办、在制或待核对批次时保留。最后一项由背包更新结清时也会清除，下一次独立运行重新检查阈值。
 - `running` 在开工时记录已确认的批次。查包后按最新需求保留还需要防止重复开工的物品和缺口。
   `uncertain` 记录点击结果不明的开工，有未满足的需求时禁止自动补开。
@@ -214,6 +219,8 @@ v2 账本兼容读取 v1。常规背包的几个字段各有用途。
    依次尝试候选配方：选定套装竖卡与左对齐难度胶囊后，校验 `-`/`+` 数量控件存在且定向槽为空，
    拦截未解锁状态下的「前往委托」按钮且绝不消耗织造图谱；
    多选一原料红字不足时在选料弹窗切换替代原料，当前配方未解锁或原料不足时自动回退下一候选配方。
+   锻造前或触发缺料时，`_prepare_equipment_materials()` 会按未锁定候选配方
+   自动补制缺失的可制作中间材料（`source="equip"`），再续跑锻造。
    若配方原料与 `delivery` 重叠，每批只扫描相关堆叠，按扣除预留后的余量限制数量。
    确认数量后再次核对实际选料，无法确认余量时跳过该配方。局部扫描不替代常规库存快照。
 4. 按空闲槽位和原料上限点击 `MAX`（或 `MIN` 加 `+`）设置数量。点击开始前核对请求和预留，
