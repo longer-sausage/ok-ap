@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 from ok import TaskDisabledException
 from ok.ui.qt.kit.dialogs import Dialog
+from ok.ui.qt.kit.inputs import ComboBox
 from PIL import Image
 from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
 from PySide6.QtGui import QMouseEvent
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit
 
 from src.core.base_mixin.map_mixin import MapArrivalTimeout, MapLockedError, MapUnavailableError, WaypointLockedError
 from src.core.game_window import ManualCaptureError
+from src.data.game_map import map_catalog
 from src.gui.patrol_tab import PatrolTab
 from src.image.kibo_hunt import ShinyBadge, hunt_view, restore_shiny_badges, special_kibo_badges
 from src.image.route_navigation import MinimapLocator
@@ -37,6 +39,7 @@ from src.patrol.progress import (
     marker_position,
     save_report,
 )
+from src.patrol.store import departures
 from src.route.navigation import RouteInputReleaseError, RouteNavigationError, RouteNavigationMixin, RoutePathBlocked
 from src.super_queue.model import PRODUCTION, Member, Plan
 from src.super_queue.scheduler import Defer, Done, Scheduler, State, Yield
@@ -1137,7 +1140,7 @@ class PatrolTest(unittest.TestCase):
         pending = Future()
         with patch("src.gui.patrol_tab._REPORT_POOL.submit", return_value=pending):
             tab._select()
-        tab.subroutes.setCurrentIndex(1)
+        self._select_map(tab, other.area_id)
         folder = self._write_report(plan, "20261220-120000-legacy", completed_segments=[1, 2], position=plan.origin)
         report = replace(load_report(folder), plan=plan)
         self.assertEqual(report.subroute, 0)
@@ -1149,7 +1152,11 @@ class PatrolTest(unittest.TestCase):
         with patch.object(tab.canvas, "to_screen", wraps=tab.canvas.to_screen) as project:
             tab.canvas.grab()
             self.assertNotIn(call(plan.origin), project.call_args_list)
+        # The queue can still be busy after the patrol has ended.
         tab.task.running = True
+        tab.task.progress = report
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 1)
         tab.task.progress = replace(report, state="running", report=None)
         tab._sync()
         self.assertEqual(tab.subroute_index, 0)
@@ -1248,3 +1255,197 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(tab.areas.currentData(), 200000)
         self.assertIn("子路线 2/2", tab.status.text())
         self.assertFalse(tab.canvas.grab().isNull())
+
+    def _select_map(self, tab, area_id):
+        self.assertTrue(tab.areas.isEnabled())
+        index = tab.areas.findData(area_id)
+        self.assertGreaterEqual(index, 0)
+        tab.areas.setCurrentIndex(index)
+        tab.areas.activated.emit(index)
+
+    def test_patrol_creation_dialogs_use_all_departures_and_preserve_defaults_by_id(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        tab = PatrolTab(self.store)
+        self.addCleanup(tab.close)
+        tab.show()
+        app.processEvents()
+        available = {area.id for area in map_catalog().values() if departures(area)}
+
+        def choose_forest(dialog):
+            areas, starts = dialog.findChildren(ComboBox)
+            self.assertEqual({areas.itemData(i) for i in range(areas.count())}, available)
+            self.assertEqual((areas.currentData(), starts.currentData()), (200000, 2000001))
+            name = dialog.findChild(QLineEdit)
+            assert name is not None
+            name.setText("Forest")
+            areas.setCurrentIndex(areas.findData(100000))
+            starts.setCurrentIndex(starts.findData(1000003))
+            return True
+
+        for create in (tab._new, tab._new_subroute):
+            with self.subTest(create=create.__name__), patch.object(Dialog, "exec", choose_forest):
+                tab._refresh(self.plan.directory.name)
+                self.assertEqual(tab.areas.count(), 1)
+                create()
+                sub = tab._current_subroute()
+                self.assertEqual((sub.area_id, sub.waypoint_id), (100000, 1000003))
+                self.assertEqual(tab.starts.currentData(), sub.waypoint_id)
+                self.assertEqual(tab.areas.currentData(), sub.area_id)
+
+    def test_browsing_an_empty_subroute_does_not_change_its_origin(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        empty = PatrolSubroute(100000, 1000003, (), "Forest", start_height=4)
+        x, z = empty.origin
+        other = replace(empty, points=(PatrolPoint(x + 10, z),))
+        draft = self.store.update(self.plan, subroutes=(self.plan.subroutes[0], empty, other))
+        tab = PatrolTab(self.store)
+        self.addCleanup(tab.close)
+        tab.show()
+        app.processEvents()
+        with patch.object(self.store, "update", wraps=self.store.update) as update:
+            self._select_map(tab, 100000)
+            self.assertEqual(tab.subroute_index, 1)
+            self._select_map(tab, 200000)
+            update.assert_not_called()
+        self.assertEqual(tab.subroute_index, 0)
+        self.assertEqual(self.store.load(draft.directory.name), draft)
+
+        self._select_map(tab, 100000)
+        self.assertEqual(tab.areas.count(), 2)
+        self.assertTrue(tab.edit_origin.isVisible())
+        with patch.object(self.store, "update", wraps=self.store.update) as update:
+            with patch.object(Dialog, "exec", side_effect=[False, True]) as dialog:
+                tab.edit_origin.click()
+                tab.edit_origin.click()
+                self.assertEqual(dialog.call_count, 2)
+            update.assert_not_called()
+        self.assertEqual(self.store.load(draft.directory.name), draft)
+
+        def change_origin(dialog):
+            areas, starts = dialog.findChildren(ComboBox)
+            self.assertEqual((areas.currentData(), starts.currentData()), (100000, 1000003))
+            areas.setCurrentIndex(areas.findData(101000))
+            return True
+
+        with patch.object(Dialog, "exec", change_origin):
+            tab._edit_origin()
+        edited = replace(empty, area_id=101000, waypoint_id=departures(map_catalog()[101000])[0].id)
+        saved = self.store.load(draft.directory.name)
+        self.assertEqual(saved.subroutes, (draft.subroutes[0], edited, other))
+        self.assertEqual(tab.areas.currentData(), edited.area_id)
+        self.assertEqual(tab.starts.currentData(), edited.waypoint_id)
+        self.assertEqual(tab.areas.count(), 3)
+        tab.subroutes.setCurrentIndex(0)
+        self.assertFalse(tab.edit_origin.isVisible())
+
+    def test_single_map_selector_only_edits_empty_subroutes(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        single_map = self.store.merge("Single map", [self.plan.directory.name] * 2)
+        tab = PatrolTab(self.store)
+        self.addCleanup(tab.close)
+        tab.resize(980, 720)
+        tab.show()
+        tab._refresh(self.plan.directory.name)
+        app.processEvents()
+        self.assertFalse(tab.areas.isEnabled())
+        tab._refresh(single_map.directory.name)
+        app.processEvents()
+        self.assertFalse(tab.areas.isEnabled())
+        empty = self.store.update(single_map, subroutes=(*single_map.subroutes, PatrolSubroute(200000, 2000001)))
+        tab._refresh(empty.directory.name, subroute=2)
+        app.processEvents()
+        self.assertTrue(tab.areas.isEnabled())
+        self.assertGreater(tab.areas.count(), 1)
+        self._select_map(tab, 100000)
+        saved = self.store.load(empty.directory.name)
+        self.assertEqual(saved.subroutes[:2], empty.subroutes[:2])
+        self.assertEqual(saved.subroutes[2].area_id, 100000)
+        self.assertEqual(saved.subroutes[2].waypoint_id, departures(map_catalog()[100000])[0].id)
+
+    def test_multi_subroute_map_selector_browses_duplicate_areas_after_completion(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        first = self.store.create("Forest A", 100000, 1000003)
+        second = self.store.create("Forest B", 100000, 1000003)
+        fx, fz = first.origin
+        first = self.store.update(first, points=(PatrolPoint(fx + 15, fz + 5),))
+        second = self.store.update(second, points=(PatrolPoint(fx + 20, fz + 8),))
+        merged = self.store.merge("Multi map", [self.plan.directory.name, first.directory.name, second.directory.name])
+        self.assertEqual([sub.area_id for sub in merged.subroutes], [200000, 100000, 100000])
+        tab = PatrolTab(self.store)
+        self.addCleanup(tab.close)
+        tab.resize(980, 720)
+        tab.show()
+        tab._refresh(merged.directory.name)
+        app.processEvents()
+        self.assertTrue(tab.areas.isEnabled())
+        self.assertEqual({tab.areas.itemData(i) for i in range(tab.areas.count())}, set(merged.areas))
+
+        # While running, the view follows the active subroute. Once the run is
+        # finished it must not pull the view back when another map is opened,
+        # even when the patrol has two subroutes on one map.
+        progress = Progress(
+            merged,
+            "running",
+            None,
+            frozenset(range(len(merged.points) - 1)),
+            merged.subroutes[2].origin,
+            (),
+            30,
+            subroute=2,
+        )
+        task = SimpleNamespace(enabled=True, running=True, progress=progress)
+        tab.executor = Mock(current_task=task)
+        tab.executor.get_task_by_class.return_value = task
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 2)
+        last_position = (fx + 21, fz + 8)
+        progress = replace(
+            progress,
+            state="completed",
+            completed=frozenset(range(len(merged.points))),
+            position=last_position,
+            remaining=None,
+        )
+        task.enabled = task.running = False
+        task.progress = progress
+        tab.executor.current_task = None
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 2)
+        self._select_map(tab, 100000)
+        self.assertEqual(tab.subroute_index, 1)
+        with patch.object(tab.canvas, "to_screen", wraps=tab.canvas.to_screen) as project:
+            tab.canvas.grab()
+            self.assertIn(call(last_position), project.call_args_list)
+        self._select_map(tab, 200000)
+        app.processEvents()
+        self.assertEqual(tab.subroute_index, 0)
+        self.assertEqual(tab.areas.currentData(), 200000)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 200000)
+        for state in ("stopped", "failed", "yielded", "completed"):
+            with self.subTest(state=state):
+                task.progress = replace(progress, state=state)
+                tab._sync()
+                self.assertEqual(tab.subroute_index, 0)
+        with patch.object(tab.canvas, "to_screen", wraps=tab.canvas.to_screen) as project:
+            tab.canvas.grab()
+            self.assertNotIn(call(last_position), project.call_args_list)
+        tab.canvas.fit()
+        view = tab.canvas.center, tab.canvas.zoom
+        tab.canvas.progress = replace(task.progress, position=None)
+        tab.canvas.fit()
+        self.assertEqual((tab.canvas.center, tab.canvas.zoom), view)
+        tab._sync()
+
+        self._select_map(tab, 100000)
+        app.processEvents()
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 1)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 100000)
+        tab.subroutes.setCurrentIndex(2)
+        app.processEvents()
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 2)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 100000)

@@ -108,7 +108,8 @@ class PatrolMap(QWidget):
                 for _, _, sub in area_subs:
                     points.extend(sub.path)
                 points.extend(d.xz for d in self.progress.discoveries if d.area_id in (None, self.area.id))
-                if position := self.progress.position_on(self.area.id):
+                position = self.progress.position_on(self.area.id)
+                if position is not None:
                     points.append(position)
             else:
                 active = self._active_subroute()
@@ -278,7 +279,8 @@ class PatrolMap(QWidget):
                 painter.drawPolygon(star)
                 for slot, number in enumerate(numbers):
                     dot(pos + QPointF(16 + 22 * slot, -14), color, 10, str(number))
-            if position := progress.position_on(self.area.id):
+            position = progress.position_on(self.area.id)
+            if position is not None:
                 # A field-only sighting starts exactly under the player. Keep the
                 # blue centre visible inside the star until the player moves away.
                 pos = self.to_screen(position)

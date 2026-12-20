@@ -61,9 +61,7 @@ class Progress:
         return None
 
     def position_on(self, area_id):
-        # The editor may be browsing another map after the flight.
-        sub = self.plan.subroutes[self.active_subroute or 0]
-        return self.position if sub.area_id == area_id else None
+        return player_position(self.plan, self, area_id)
 
 
 def _marker_offset(x, y):
@@ -155,6 +153,14 @@ def terrain(area):
         return ImageOps.colorize(reference.convert("L"), "#142d40", "#e7e8bb", "#587d6a")
 
 
+def player_position(plan, progress, area_id):
+    """Resolve the player's map from the run, independently of the editor selection."""
+    if not progress or progress.position is None:
+        return None
+    sub_index = progress.active_subroute or 0
+    return progress.position if plan.subroutes[sub_index].area_id == area_id else None
+
+
 def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)):
     """Render all subroutes, tracks and discoveries belonging to one map area."""
     area = map_catalog()[area_id]
@@ -173,8 +179,8 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         *(pt for pts in area_tracks for pt in pts),
         *(xz for xz, _ in area_discoveries),
     ]
-    position = progress.position_on(area_id) if progress else None
-    if position:
+    position = player_position(plan, progress, area_id)
+    if position is not None:
         extent.append(position)
     xs, ys = zip(*(projection.world_to_pixel(*p) for p in extent), strict=True)
     width, height = size
@@ -232,7 +238,7 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         for local_i, xy in enumerate(coords[1:]):
             draw.circle(xy, dot_r, fill="white", outline=INK, width=2)
             draw.text(xy, str(base_offset + local_i + 1), font=font, anchor="mm", fill=INK)
-    if position:
+    if position is not None:
         draw.circle(screen(position), max(5, round(8 * k)), fill=PLAYER, outline=INK, width=2)
     outer_r, inner_r = max(12, round(21 * k)), max(6, round(10 * k))
     label_offset = max(11, round(18 * k))

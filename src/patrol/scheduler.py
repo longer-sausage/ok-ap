@@ -21,7 +21,14 @@ from src.data.map_images import request_map
 from src.image.kibo_hunt import ShinyBadge, ShinyConfirmation, draw_shiny_badges
 from src.image.route_navigation import MinimapLocator, minimap_heading
 from src.patrol.progress import Discoveries, Progress, marker_bearing, marker_position, save_report
-from src.route.navigation import DIRECTIONS, FlightControl, RouteKeys, RouteNavigationError, RoutePathBlocked
+from src.route.navigation import (
+    DIRECTIONS,
+    FlightControl,
+    RouteFocusError,
+    RouteKeys,
+    RouteNavigationError,
+    RoutePathBlocked,
+)
 from src.route.store import RoutePose
 
 
@@ -195,6 +202,8 @@ class PatrolScheduler:
             if sub_index < start:
                 self.completed.update(indices)
                 continue
+            if ctx:
+                ctx.replay_checkpoint = {"next_subroute": sub_index}
             self.go_to_start(sub_index)
             for index in indices:
                 self.go_to_point(index)
@@ -271,7 +280,10 @@ class PatrolScheduler:
     def _check_control(self):
         self.task.executor.check_enabled()
         if not self._can_move():
-            raise RouteNavigationError(self.task.tr("游戏窗口已失去焦点。"))
+            handle = getattr(self.task, "_handle_drive_blocked", None)
+            if callable(handle) and handle() is True and self._can_move():
+                return
+            raise RouteFocusError(self.task.tr("游戏窗口已失去焦点。"))
 
     def _confirm_rest(self):
         # Never retry a movement from the last fix before a stall or HUD loss.
@@ -306,7 +318,11 @@ class PatrolScheduler:
             reverse = math.degrees(math.atan2(anchor[0] - here[0], anchor[1] - here[1]))
             relative = reverse - camera + locator.area.projection.rotation_deg
             self._check_control()
-            with RouteKeys(self.task.executor.interaction, self._can_move) as keys:
+            with RouteKeys(
+                self.task.executor.interaction,
+                self._can_move,
+                on_blocked=getattr(self.task, "_handle_drive_blocked", None),
+            ) as keys:
                 keys.set(*DIRECTIONS[round(relative / 45) % 8], max_hold=0.18)
                 self.task.sleep(0.18)
             return
@@ -341,7 +357,11 @@ class PatrolScheduler:
         if self.locator is None:
             raise ValueError("Start the patrol before approaching a point")
         climbed = False
-        with RouteKeys(self.task.executor.interaction, self._can_move) as keys:
+        with RouteKeys(
+            self.task.executor.interaction,
+            self._can_move,
+            on_blocked=getattr(self.task, "_handle_drive_blocked", None),
+        ) as keys:
             for attempt in range(3):
                 self._check_control()
                 failure = None
@@ -415,12 +435,19 @@ class PatrolScheduler:
         key = "space" if height > 0 else "ctrl"
         anchor = self.locator.position
         try:
-            with RouteKeys(self.task.executor.interaction, self._can_move) as keys:
+            with RouteKeys(
+                self.task.executor.interaction,
+                self._can_move,
+                on_blocked=getattr(self.task, "_handle_drive_blocked", None),
+            ) as keys:
                 for attempt in range(2):
                     self._lifting_until = self.task.active_time() + seconds
                     keys.set(key, max_hold=seconds)
+                    if key not in keys.held and self._can_move():
+                        self._lifting_until = self.task.active_time() + seconds
+                        keys.set(key, max_hold=seconds)
                     if key not in keys.held:
-                        raise RouteNavigationError(self.task.tr("游戏窗口已失去焦点。"))
+                        raise RouteFocusError(self.task.tr("游戏窗口已失去焦点。"))
                     for frame in self.task.loop(time_out=seconds, raise_if_time_out=False):
                         here = self.locator.locate(frame)
                         remaining = self._lifting_until - self.task.active_time()
