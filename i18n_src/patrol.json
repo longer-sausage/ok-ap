@@ -35,6 +35,12 @@
     "ja_JP": "現在地を追加",
     "ko_KR": "게임 내 위치 추가"
   },
+  "修改起点": {
+    "zh_TW": "修改起點",
+    "en_US": "Edit starting point",
+    "ja_JP": "出発地点を変更",
+    "ko_KR": "시작 지점 변경"
+  },
   "停止巡游": {
     "zh_TW": "停止巡遊",
     "en_US": "Stop patrol",
