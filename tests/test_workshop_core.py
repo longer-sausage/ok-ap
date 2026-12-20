@@ -18,7 +18,7 @@ from PIL import Image
 
 from src.audio.matching import _BINS, _HOP, _WINDOW, SAMPLE_RATE, AudioTemplate
 from src.combat import registry
-from src.core.user_data import AUDIO_DIR, COMBAT_DIR
+from src.core.user_data import COMBAT_DIR
 from src.data.game_map import map_catalog
 from src.route.registry import route_labels, route_scheduler
 from src.route.store import RoutePose, RouteStore
@@ -95,9 +95,6 @@ class WorkshopCoreTest(unittest.TestCase):
         )
         assets = self.folder / "audio"
         assets.mkdir()
-        AUDIO_DIR.mkdir(parents=True)
-        shared = AUDIO_DIR / "cue.npz"
-        shared.write_bytes(b"local shared template")
         cue = assets / "cue.npz"
         samples = np.sin(np.arange(SAMPLE_RATE // 10, dtype=np.float32) * (2 * np.pi * 900 / SAMPLE_RATE))
         spectrum = AudioTemplate.from_samples("cue", samples, SAMPLE_RATE).spectrum
@@ -135,7 +132,6 @@ class WorkshopCoreTest(unittest.TestCase):
             self.assertEqual(meta["read_cue"](), "chiyo_charge_2")
         installer.uninstall(row["id"])
         self.assertFalse(installed.exists())
-        self.assertEqual(shared.read_bytes(), b"local shared template")
 
     def test_legacy_approval_is_ignored_and_dropped_on_update(self):
         row = installer.install(*self.release(1))

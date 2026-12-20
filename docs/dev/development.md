@@ -1086,8 +1086,8 @@ META = {
 如果目标声和对照声音的分数重叠，优先重新选取片段。`threshold` 控制最低匹配分数，`cooldown`
 控制同一模板两次触发之间的最短秒数。
 
-在仓库根目录用项目环境运行下面示例，将 `cue.wav` 换成裁好的音效。导出的 `.npz` 保存频谱和匹配参数，
-可以直接通过 `AudioTemplate.from_fingerprint()` 加载。
+在仓库根目录用项目环境运行下面示例，将 `cue.wav` 换成裁好的音效，将 `my_plan` 换成战斗方案目录名。
+导出的 `.npz` 保存在方案的 `audio/` 子目录，可通过 `AudioTemplate.from_fingerprint()` 加载。
 
 ```python
 from pathlib import Path
@@ -1095,13 +1095,13 @@ from pathlib import Path
 import numpy as np
 
 from src.audio.matching import SAMPLE_RATE, AudioTemplate, _BINS, _HOP, _WINDOW
-from src.core.user_data import AUDIO_DIR
 
 template = AudioTemplate.from_wav(
     "example_cue", Path("cue.wav"), threshold=0.85, cooldown=0.25
 )
-AUDIO_DIR.mkdir(parents=True, exist_ok=True)
-output = AUDIO_DIR / f"{template.name}.npz"
+plan_audio = Path("user_data/combat/my_plan/audio")
+plan_audio.mkdir(parents=True, exist_ok=True)
+output = plan_audio / f"{template.name}.npz"
 np.savez_compressed(
     output,
     version=1,
@@ -1124,7 +1124,6 @@ AudioTemplate.from_fingerprint(output)
 制作二段蓄力模板时，将 `name` 设为 `chiyo_charge_2`。
 导出脚本用该名称生成 `.npz` 文件名，同时写入文件内部供 `poll()` 查询。
 将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
-本机共享的模板可以存放在 `user_data/audio/`，由方案指定加载路径。
 二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
 以下是实测用的文件名和参考参数。
 
