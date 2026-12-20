@@ -1071,6 +1071,8 @@ META = {
 关闭时接口返回 `None`，方案按自己的定时流程处理。
 监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
 子会话监听使用本场 Windows 授权，随监听结束撤销。
+子会话的游戏音频通过现有 Agent 连接传给宿主，信任范围是同一 Windows 账户。
+声音检测开关控制 OK-AP 的战斗调度。
 采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
 
 #### 制作音效模板
@@ -1147,8 +1149,14 @@ def listen_for_chiyo(combat):
     if not combat.audio_enabled:
         return None
     audio_dir = PLAN_AUDIO if PLAN_AUDIO.is_dir() else Path("assets/audio")
-    finisher = AudioTemplate.from_fingerprint(audio_dir / f"{FINISHER}.npz")
-    charge_two = AudioTemplate.from_fingerprint(audio_dir / f"{CHARGE_TWO}.npz")
+    try:
+        finisher = AudioTemplate.from_fingerprint(audio_dir / f"{FINISHER}.npz")
+        charge_two = AudioTemplate.from_fingerprint(
+            audio_dir / f"{CHARGE_TWO}.npz"
+        )
+    except (OSError, ValueError) as exc:
+        combat.task.log_info(f"无法加载千代音效模板，使用定时蓄力。{exc}")
+        return None
     return combat.listen_audio(finisher, charge_two)
 
 
@@ -1171,15 +1179,16 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
         if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
             continue
 
-        interaction = chiyo.task.executor.interaction
-        try:
-            if interaction.mouse_down(key="left") is False:
-                continue
-            if first_press is None:
-                first_press = perf_counter()
-            sleep(chiyo.ATTACK_DOWN_TIME)
-        finally:
-            release_held_input(interaction, "left", mouse=True)
+        with chiyo.combat.input_lock:
+            interaction = chiyo.task.executor.interaction
+            try:
+                if interaction.mouse_down(key="left") is False:
+                    continue
+                if first_press is None:
+                    first_press = perf_counter()
+                sleep(chiyo.ATTACK_DOWN_TIME)
+            finally:
+                release_held_input(interaction, "left", mouse=True)
         attacks_sent += 1
         next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
 

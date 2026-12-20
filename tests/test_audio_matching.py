@@ -16,7 +16,16 @@ from ok.child_session.protocol import AgentError
 from src.audio.child_audio import ChildAudioRelay, _open_permission, allow_child_audio
 from src.audio.game_audio import _child_source, game_audio_listener
 from src.audio.listener import AudioListener
-from src.audio.matching import SAMPLE_RATE, AudioPacket, AudioTemplate, StreamMatcher
+from src.audio.matching import (
+    _BINS,
+    _HOP,
+    _MAX_SECONDS,
+    _WINDOW,
+    SAMPLE_RATE,
+    AudioPacket,
+    AudioTemplate,
+    StreamMatcher,
+)
 
 
 def chirp(rate, frequency, sweep):
@@ -37,7 +46,38 @@ def wav(samples, rate):
     return output
 
 
+def fingerprint(template, spectrum):
+    output = io.BytesIO()
+    np.savez_compressed(
+        output,
+        version=1,
+        name=template.name,
+        spectrum=spectrum,
+        threshold=template.threshold,
+        cooldown=template.cooldown,
+        match_sample_rate=SAMPLE_RATE,
+        window_samples=_WINDOW,
+        hop_samples=_HOP,
+        bins=(_BINS.start, _BINS.stop),
+    )
+    output.seek(0)
+    return output
+
+
 class AudioMatchingTests(unittest.TestCase):
+    def test_fingerprint_accepts_the_maximum_duration_and_bounds_expanded_arrays(self):
+        samples = np.resize(chirp(SAMPLE_RATE, 800, 5600), int(_MAX_SECONDS * SAMPLE_RATE))
+        template = AudioTemplate.from_samples("rise", samples, SAMPLE_RATE)
+        wide_spectrum = template.spectrum.astype(np.float64)
+        restored = AudioTemplate.from_fingerprint(fingerprint(template, wide_spectrum))
+        self.assertEqual(restored.name, template.name)
+        np.testing.assert_array_equal(restored.spectrum, template.spectrum)
+        self.assertFalse(restored.spectrum.flags.writeable)
+
+        too_long = np.tile(wide_spectrum, (3, 1))
+        with self.assertRaisesRegex(ValueError, "fingerprint field is too large: spectrum"):
+            AudioTemplate.from_fingerprint(fingerprint(template, too_long))
+
     def test_two_templates_share_stream_and_match_low_rate_reference_in_noise(self):
         low_rate = 16_000
         rising = AudioTemplate.from_wav("rise", wav(chirp(low_rate, 800, 5600), low_rate))
