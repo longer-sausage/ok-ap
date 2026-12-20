@@ -997,3 +997,94 @@ class PatrolTest(unittest.TestCase):
         self.assertEqual(tab.areas.currentData(), 200000)
         self.assertIn("子路线 2/2", tab.status.text())
         self.assertFalse(tab.canvas.grab().isNull())
+
+    def test_multi_subroute_map_selector_browses_duplicate_areas_after_completion(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        first = self.store.create("Forest A", 100000, 1000003)
+        second = self.store.create("Forest B", 100000, 1000003)
+        fx, fz = first.origin
+        first = self.store.update(first, points=(PatrolPoint(fx + 15, fz + 5),))
+        second = self.store.update(second, points=(PatrolPoint(fx + 20, fz + 8),))
+        merged = self.store.merge("Multi map", [self.plan.directory.name, first.directory.name, second.directory.name])
+        self.assertEqual([sub.area_id for sub in merged.subroutes], [200000, 100000, 100000])
+        single_map = self.store.merge("Single map", [first.directory.name, second.directory.name])
+        tab = PatrolTab(self.store)
+        self.addCleanup(tab.close)
+        tab.resize(980, 720)
+        tab.show()
+        tab._refresh(self.plan.directory.name)
+        app.processEvents()
+        self.assertFalse(tab.areas.isEnabled())
+        tab._refresh(single_map.directory.name)
+        app.processEvents()
+        self.assertFalse(tab.areas.isEnabled())
+        empty = self.store.update(
+            single_map, subroutes=(*single_map.subroutes, PatrolSubroute(100000, 1000003, (), "Empty"))
+        )
+        tab._refresh(empty.directory.name, subroute=2)
+        app.processEvents()
+        self.assertTrue(tab.areas.isEnabled())
+        self.assertGreater(tab.areas.count(), 1)
+        tab._refresh(merged.directory.name)
+        app.processEvents()
+        self.assertTrue(tab.areas.isEnabled())
+        self.assertEqual({tab.areas.itemData(i) for i in range(tab.areas.count())}, set(merged.areas))
+
+        # While running, the view follows the active subroute. Once the run is
+        # finished it must not pull the view back when another map is opened,
+        # even when the patrol has two subroutes on one map.
+        progress = Progress(
+            merged,
+            "running",
+            None,
+            frozenset(range(len(merged.points) - 1)),
+            merged.subroutes[2].origin,
+            (),
+            30,
+            subroute=2,
+        )
+        task = SimpleNamespace(enabled=True, running=True, progress=progress)
+        tab.executor = Mock(current_task=task)
+        tab.executor.get_task_by_class.return_value = task
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 2)
+        progress = Progress(
+            merged,
+            "completed",
+            None,
+            frozenset(range(len(merged.points))),
+            None,
+            (),
+            None,
+            subroute=2,
+        )
+        task.enabled = task.running = False
+        task.progress = progress
+        tab.executor.current_task = None
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 2)
+        index = tab.areas.findData(200000)
+        self.assertGreaterEqual(index, 0)
+        tab.areas.setCurrentIndex(index)
+        tab.areas.activated.emit(index)
+        app.processEvents()
+        self.assertEqual(tab.subroute_index, 0)
+        self.assertEqual(tab.areas.currentData(), 200000)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 200000)
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 0)
+
+        tab.subroutes.setCurrentIndex(1)
+        app.processEvents()
+        tab._sync()
+        self.assertEqual(tab.subroute_index, 1)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 100000)
+        index = tab.areas.findData(100000)
+        tab.areas.setCurrentIndex(index)
+        tab.areas.activated.emit(index)
+        app.processEvents()
+        self.assertEqual(tab.subroute_index, 1)
+        assert tab.canvas.area is not None
+        self.assertEqual(tab.canvas.area.id, 100000)
