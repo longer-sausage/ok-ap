@@ -250,6 +250,22 @@ class RuntimeTests(unittest.TestCase):
             interaction.park_cursor()
             send.assert_called_once_with("park")
 
+    def test_flash_tap_only_runs_on_an_available_live_interaction(self):
+        from cloud.child_session_cloud import CloudChildSessionInteraction, GameChildSessionInteraction
+
+        interaction = CloudChildSessionInteraction(MagicMock(), MagicMock(), client=MagicMock())
+        cancelled = threading.Event().is_set
+        args = ("mouse_right", "right", 0.08, 0.25)
+        with patch.object(GameChildSessionInteraction, "tap_flash_control", return_value=True) as send:
+            self.assertTrue(interaction.tap_flash_control(*args, cancelled=cancelled))
+            with patch.object(interaction, "input_lock") as lock:
+                lock.acquire.return_value = False
+                self.assertFalse(interaction.tap_flash_control(*args, cancelled=cancelled))
+                lock.acquire.assert_called_once_with(blocking=False)
+            self.assertTrue(interaction.release_inputs())
+            self.assertFalse(interaction.tap_flash_control(*args, cancelled=cancelled))
+            send.assert_called_once_with(*args, cancelled=cancelled)
+
     def test_cancel_while_waiting_for_process_exit(self):
         from cloud import child_session_cloud as backend
 

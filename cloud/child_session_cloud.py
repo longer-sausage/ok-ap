@@ -214,6 +214,17 @@ class CloudChildSessionInteraction(GameChildSessionInteraction):
     send_key_up = _guarded(GameChildSessionInteraction.send_key_up)
     input_text = _guarded(GameChildSessionInteraction.input_text)
 
+    def tap_flash_control(self, key, button, duration, timeout, *, cancelled=None):
+        # The dodge or parry window can expire while another gesture holds the lock.
+        if not self.input_lock.acquire(blocking=False):
+            return False
+        try:
+            if self._destroying:
+                return False
+            return super().tap_flash_control(key, button, duration, timeout, cancelled=cancelled)
+        finally:
+            self.input_lock.release()
+
     def send_key(self, key, down_time=0.02):
         # Short presses are one RPC chosen inside the parent; wrap them so the teardown
         # check and that RPC are atomic, and keep the parent's mapping/held-key logic.
