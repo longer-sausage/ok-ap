@@ -270,8 +270,27 @@ class PatrolTab(CustomTab):
         if self.plan and 0 <= index < len(self.plan.subroutes):
             self.subroutes.setCurrentIndex(index)
 
+    def _populate_areas(self):
+        sub = self._current_subroute()
+        current = self.areas.currentData()
+        if self.plan and sub and sub.points:
+            # Only maps present in the patrol are valid view shortcuts. An empty
+            # subroute may still choose any map as its future starting area.
+            areas = [map_catalog()[area_id] for area_id in self.plan.areas]
+        else:
+            areas = [area for area in map_catalog().values() if departures(area)]
+        with QSignalBlocker(self.areas):
+            self.areas.clear()
+            for area in areas:
+                self.areas.addItem(self.tr(area.name), area.id)
+            index = self.areas.findData(current)
+            if index < 0 and sub:
+                index = self.areas.findData(sub.area_id)
+            self.areas.setCurrentIndex(max(0, index))
+
     def _load_subroute(self, point_index, *, fit=False):
         sub = self._current_subroute()
+        self._populate_areas()
         if sub:
             with QSignalBlocker(self.areas):
                 self.areas.setCurrentIndex(self.areas.findData(sub.area_id))
@@ -293,10 +312,24 @@ class PatrolTab(CustomTab):
     def _change_area(self):
         sub = self._current_subroute()
         area_id = self.areas.currentData()
-        if not self.plan or not sub or sub.points or area_id == sub.area_id:
+        if not self.plan or not sub or area_id == sub.area_id:
             return
-        first_wp = departures(map_catalog()[area_id])[0].id
-        self._save_subroute(0, area_id=area_id, waypoint_id=first_wp)
+        if not sub.points:
+            first_wp = departures(map_catalog()[area_id])[0].id
+            self._save_subroute(0, area_id=area_id, waypoint_id=first_wp)
+            self._load_subroute(0, fit=True)
+            return
+        # A merged patrol can revisit one map in several subroutes. The map
+        # selector is a view shortcut there, not an edit of the current area.
+        target = next((i for i, item in enumerate(self.plan.subroutes) if item.area_id == area_id), None)
+        if target is None:
+            self.message.setText(self.tr("当前巡游没有这张地图的子路线，请先新增子路线。"))
+            self._load_subroute(0)
+            return
+        self.message.clear()
+        self.subroute_index = target
+        with QSignalBlocker(self.subroutes):
+            self.subroutes.setCurrentIndex(target)
         self._load_subroute(0, fit=True)
 
     def _pick_start(self, key):
@@ -377,7 +410,7 @@ class PatrolTab(CustomTab):
         self.subroute_down.setEnabled(edit and 0 <= self.subroute_index < sub_count - 1)
         self.rename_subroute.setEnabled(edit)
         self.remove_subroute.setEnabled(edit and sub_count > 1)
-        self.areas.setEnabled(idle and (not self.plan or not sub_points))
+        self.areas.setEnabled(idle and (not self.plan or not sub_points or len(self.plan.areas) > 1))
         self.starts.setEnabled(idle)
         self.canvas.editable = idle
         self.capture.setEnabled(edit and self.task is not None)
@@ -403,6 +436,7 @@ class PatrolTab(CustomTab):
             self.canvas.progress = None
             self.message.clear()
             self._populate_subroutes()
+            self._populate_areas()
             self._list(index)
         except (OSError, ValueError) as exc:
             self.message.setText(str(exc))
@@ -812,7 +846,8 @@ class PatrolTab(CustomTab):
             if target_sub is None and progress.segment is not None and 0 <= progress.segment < len(self.plan.points):
                 target_sub = self.plan.subroute_of(progress.segment)[0]
             if (
-                target_sub is not None
+                progress.state in ("starting", "running")
+                and target_sub is not None
                 and target_sub != self.subroute_index
                 and 0 <= target_sub < len(self.plan.subroutes)
             ):

@@ -1696,6 +1696,9 @@ msgstr "Prepare at least two runnable patrols first."
 msgid "没有可导入的巡游路线。"
 msgstr "No patrols available to import."
 
+msgid "当前巡游没有这张地图的子路线，请先新增子路线。"
+msgstr "This patrol has no sub-route on this map. Add a sub-route first."
+
 msgid "从巡游中移除子路线「{name}」及其 {count} 个途径点？"
 msgstr ""
 "Remove sub-route “{name}” and its {count} waypoint(s) from this patrol?"

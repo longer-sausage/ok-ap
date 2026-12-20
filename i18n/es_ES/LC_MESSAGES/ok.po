@@ -1734,6 +1734,9 @@ msgstr "Prepara primero al menos dos patrullas ejecutables."
 msgid "没有可导入的巡游路线。"
 msgstr "No hay patrullas disponibles para importar."
 
+msgid "当前巡游没有这张地图的子路线，请先新增子路线。"
+msgstr "Esta patrulla no tiene una subruta en este mapa. Añade primero una subruta."
+
 msgid "从巡游中移除子路线「{name}」及其 {count} 个途径点？"
 msgstr "¿Eliminar la subruta «{name}» y sus {count} puntos de esta patrulla?"
 
