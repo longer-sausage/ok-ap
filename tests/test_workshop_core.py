@@ -84,7 +84,7 @@ class WorkshopCoreTest(unittest.TestCase):
             self.assertEqual(meta["read"](), 1)
 
     def test_combat_fingerprints_follow_package_install_update_and_rollback(self):
-        examples = Path(__file__).resolve().parents[1] / "docs/dev/examples/chiyo_audio"
+        examples = Path(__file__).resolve().parents[1] / "assets/audio"
         (self.folder / "meta.py").write_text(
             META + "\nfrom src.audio.matching import AudioTemplate\n"
             "\ndef read_cue():\n"

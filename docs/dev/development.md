@@ -1117,12 +1117,14 @@ AudioTemplate.from_fingerprint(output)
 
 #### 千代示例
 
-将实机验证使用的两个频谱模板放入战斗方案的 `audio/` 子目录，与 `meta.py` 一同打包。
-工坊安装或回退方案时会带上该版本的模板。本机共享的模板可以继续放在 `user_data/audio/`。
+随应用提供的两个实机频谱模板位于 `assets/audio/`。
+千代示例优先读取方案自己的 `audio/` 子目录。
+如需随工坊方案分发模板，将该子目录与 `meta.py` 一同打包。安装或回退方案时会带上该版本的模板。
+本机共享的模板可以继续放在 `user_data/audio/`。
 二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
 
-- [chiyo_normal_finisher.npz](examples/chiyo_audio/chiyo_normal_finisher.npz) 对应普攻最后一段，片段长 230 ms，阈值 0.827。
-- [chiyo_charge_2.npz](examples/chiyo_audio/chiyo_charge_2.npz) 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
+- `chiyo_normal_finisher.npz` 对应普攻最后一段，片段长 230 ms，阈值 0.827。
+- `chiyo_charge_2.npz` 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
 
 在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
 下面演示没有通过 E 或 R 获得加速时的普攻分支。
@@ -1144,8 +1146,9 @@ PLAN_AUDIO = Path(__file__).with_name("audio")
 def listen_for_chiyo(combat):
     if not combat.audio_enabled:
         return None
-    finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
-    charge_two = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{CHARGE_TWO}.npz")
+    audio_dir = PLAN_AUDIO if PLAN_AUDIO.is_dir() else Path("assets/audio")
+    finisher = AudioTemplate.from_fingerprint(audio_dir / f"{FINISHER}.npz")
+    charge_two = AudioTemplate.from_fingerprint(audio_dir / f"{CHARGE_TWO}.npz")
     return combat.listen_audio(finisher, charge_two)
 
 
