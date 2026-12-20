@@ -650,8 +650,12 @@ class TestCombatRotations(unittest.TestCase):
             device.mouse_up.assert_not_called()
             return True
 
+        def clock_after_input():
+            device.mouse_down.assert_called_once_with(key="left")
+            return 345.0
+
         before = combat.task.active_time()
-        with patch("src.char.base_char.perf_counter", return_value=345.0):
+        with patch("src.char.base_char.perf_counter", side_effect=clock_after_input):
             self.assertTrue(actor.hold_attack(1.4, release_when=release_when))
         self.assertLess(combat.task.active_time() - before, 0.2)
         device.mouse_up.assert_called_once_with(key="left")
@@ -1517,6 +1521,30 @@ class TestCombatScheduling(unittest.TestCase):
                 combat.combat_once()
             run.assert_called_once()
         self.assertIsNone(combat.scheduler)
+
+    def test_sound_setting_is_snapshotted_on_entry(self):
+        combat = make_combat()
+        device = combat.task.executor.device_manager = object()
+        template = Mock()
+        listener = Mock()
+
+        with (
+            patch("src.combat.combat.sound_detection_enabled") as setting,
+            patch("src.audio.game_audio.game_audio_listener", return_value=nullcontext(listener)) as listen,
+        ):
+
+            def register_after_setting_changes(_scheduler):
+                setting.return_value = not enabled
+                self.assertIs(combat.audio_enabled, enabled)
+                self.assertIs(combat.listen_audio(template), listener if enabled else None)
+
+            with patch.object(combat, "_run_scheduler", side_effect=register_after_setting_changes):
+                for enabled in (False, True):
+                    setting.return_value = enabled
+                    self.assertTrue(combat.combat_once())
+                    self.assertFalse(combat.audio_enabled)
+
+        listen.assert_called_once_with(device, (template,))
 
     def test_nested_combat_once_cannot_replace_the_running_scheduler(self):
         def factory(combat):

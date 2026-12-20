@@ -220,15 +220,15 @@ class BaseChar:
         settle: float = 0.0,
         release_when: Callable[[float], bool] | None = None,
     ) -> bool:
-        """保持左键直到超时或判据命中。判据接收本次按下时的 perf_counter 时间。"""
+        """保持左键直到超时或判据命中。判据接收输入后端确认按下后的 perf_counter 时间。"""
         if any(t < 0 or not isfinite(t) for t in (duration, settle)):
             raise ValueError("Hold and settle times must be finite and nonnegative")
         for _ in self.action_frames(1.0):
             interaction = self.task.executor.interaction
             try:
-                pressed_at = perf_counter() if release_when is not None else 0.0
                 if interaction.mouse_down(key="left") is False:
                     continue
+                pressed_at = perf_counter() if release_when is not None else 0.0
                 for frame in self.task.loop(time_out=duration, raise_if_time_out=False):
                     self.check_combat()
                     if (

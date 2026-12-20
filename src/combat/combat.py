@@ -103,6 +103,7 @@ class Combat:
         self._use_selected_plan = meta is None
         self._plan_modules = ExitStack()
         self._audio_listener: AudioListener | None = None
+        self._allow_audio = False
         factory = self.team_manager.factory
         self.meta, self.char_overrides = validate_meta(META, factory) if meta is None else validate_meta(meta, factory)
         self._scheduler: BaseScheduler | None = None
@@ -201,6 +202,11 @@ class Combat:
         """本场调度器，从开始调度到收尾结束期间可用。"""
         return self._scheduler
 
+    @property
+    def audio_enabled(self) -> bool:
+        """Whether the sound detection setting allowed audio when this fight began."""
+        return self.state.active and self._allow_audio
+
     def listen_audio(self, *templates: AudioTemplate) -> AudioListener | None:
         """开始侦听本场战斗的音效，由调度器或角色按帧读取，随本场战斗收尾关闭。"""
         if not self.state.active or self._scheduler is None:
@@ -208,7 +214,7 @@ class Combat:
         if self._audio_listener is not None:
             raise RuntimeError("Register all audio templates in one listen_audio call")
 
-        if not sound_detection_enabled():
+        if not self.audio_enabled:
             return None
 
         from src.audio.game_audio import game_audio_listener
@@ -716,6 +722,7 @@ class Combat:
                 if not self.detect_in_combat():
                     return self._leave("combat ended")
         elif self.detect_enter_combat() and self.load_chars():
+            self._allow_audio = sound_detection_enabled()
             self.state.active = True
         else:
             return False

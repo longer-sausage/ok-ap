@@ -1069,7 +1069,7 @@ META = {
 在设置的「声音检测」里开启「使用声音检测」后，调度器可以在 `run()` 中调用
 `combat.listen_audio(*templates)`，一次注册本场需要的全部样例。设置默认关闭，在下次入战时读取。
 关闭时接口返回 `None`，方案按自己的定时流程处理。
-监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
+监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标，宿主为启用的监听提供本场 Windows 授权，随监听结束撤销。
 采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
 
 `AudioTemplate.from_wav()` 支持 PCM16 单声道或双声道 WAV。随方案分发时可用 16 kHz 单声道，
@@ -1091,7 +1091,6 @@ META = {
 from time import perf_counter
 
 from src.audio.matching import AudioTemplate
-from src.audio.settings import sound_detection_enabled
 from src.core.user_data import AUDIO_DIR
 
 FINISHER = "chiyo_normal_finisher"
@@ -1099,7 +1098,7 @@ CHARGE_TWO = "chiyo_charge_2"
 
 
 def listen_for_chiyo(combat):
-    if not sound_detection_enabled():
+    if not combat.audio_enabled:
         return None
     finisher = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{FINISHER}.npz")
     charge_two = AudioTemplate.from_fingerprint(AUDIO_DIR / f"{CHARGE_TWO}.npz")
@@ -1122,11 +1121,10 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
         if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
             continue
 
-        pressed_at = perf_counter()
         if chiyo.task.click(down_time=chiyo.ATTACK_DOWN_TIME) is False:
             continue
         if first_press is None:
-            first_press = pressed_at
+            first_press = perf_counter()
         attacks_sent += 1
         next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
 
@@ -1136,7 +1134,7 @@ def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
     )
 ```
 
-`poll()` 只消费新鲜命中，可用 `since` 排除本次按下鼠标前开始的声音。
+`poll()` 只消费新鲜命中，可用 `since` 排除输入确认前开始的声音。
 `ready`、`peak` 和 `error` 可用于检查是否收到采样、最新分块的峰值音量、采集故障。
 子会话的静音状态和应用自身的游戏音效设置需要在实机上验证。
 

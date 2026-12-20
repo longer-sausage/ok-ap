@@ -5,9 +5,16 @@ import unittest
 import wave
 from threading import Event
 from time import perf_counter
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
+import win32api
+import win32event
+from ok.child_session.protocol import AgentError
 
+from src.audio.child_audio import ChildAudioRelay, _open_permission, allow_child_audio
+from src.audio.game_audio import _child_source, game_audio_listener
 from src.audio.listener import AudioListener
 from src.audio.matching import SAMPLE_RATE, AudioPacket, AudioTemplate, StreamMatcher
 
@@ -92,6 +99,70 @@ class AudioMatchingTests(unittest.TestCase):
                 self.assertIsNone(listener.poll("rise", since=started_at + 0.01))
         finally:
             release.set()
+
+    def test_revoked_child_audio_permission_allows_next_fight_before_rpc_cleanup(self):
+        project_dir = "audio-test-project"
+        relay = ChildAudioRelay(SimpleNamespace(hwnd=101), session_id=5, project_dir=project_dir)
+        self.addCleanup(relay.close)
+        with (
+            patch("src.audio.child_audio.win32process.GetWindowThreadProcessId", return_value=(9, 42)),
+            patch("ok.child_session.win_api.process_session_id", return_value=5),
+            patch("src.audio.child_audio.Thread") as worker,
+            patch("src.audio.child_audio.perf_counter", return_value=100.0),
+        ):
+            with allow_child_audio(project_dir) as prior:
+                self.assertIsNone(_open_permission("other-project", prior))
+                self.assertEqual(relay.read(prior), ({"packets": []}, b""))
+            expired, payload = relay.read(prior)
+            self.assertIn("error", expired)
+            self.assertIsNone(payload)
+            worker.reset_mock()
+            with allow_child_audio(project_dir) as first:
+                self.assertEqual(relay.read(first), ({"packets": []}, b""))
+            with allow_child_audio(project_dir) as second:
+                # The preceding fight never delivered its stop RPC.
+                self.assertEqual(relay.read(second), ({"packets": []}, b""))
+                relay.close(first)
+                self.assertEqual(relay.read(second), ({"packets": []}, b""))
+            self.assertEqual(worker.call_count, 2)
+
+    def test_listener_revokes_child_audio_when_the_read_is_blocked(self):
+        device = Mock()
+        project_dir = device.child_session_client.return_value.project_dir = "audio-test-project"
+        sample = AudioTemplate.from_samples("rise", chirp(SAMPLE_RATE, 800, 5600), SAMPLE_RATE)
+        received = Event()
+        release = Event()
+        permission = None
+
+        def source(_project_dir, token, _stopped, _push):
+            nonlocal permission
+            permission = _open_permission(project_dir, token)
+            received.set()
+            release.wait(2)
+
+        try:
+            with (
+                patch("src.audio.game_audio.is_child_session_window", return_value=True),
+                patch("src.audio.game_audio._child_source", side_effect=source),
+                game_audio_listener(device, (sample,)),
+            ):
+                self.assertTrue(received.wait(1))
+                assert permission is not None
+                self.assertEqual(win32event.WaitForSingleObject(permission, 0), win32event.WAIT_TIMEOUT)
+            self.assertEqual(win32event.WaitForSingleObject(permission, 0), win32event.WAIT_OBJECT_0)
+        finally:
+            release.set()
+            if permission is not None:
+                win32api.CloseHandle(permission)
+
+    def test_child_audio_stops_even_when_first_read_reply_is_lost(self):
+        with patch("src.audio.game_audio.AgentClient") as create_client:
+            client = create_client.return_value
+            client.request.side_effect = AgentError("child-session audio response lost")
+            with self.assertRaises(AgentError):
+                _child_source("project", "listener", lambda: False, Mock())
+            client.call.assert_called_once_with("audio_stop", listener="listener")
+            client.close.assert_called_once()
 
     def test_rejects_silent_wav_and_duplicate_template_names(self):
         with self.assertRaises(ValueError):

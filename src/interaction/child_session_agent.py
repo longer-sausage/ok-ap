@@ -600,7 +600,7 @@ def install_agent_enhancements() -> None:
                 lock.release()
         if cmd in ("audio_read", "audio_stop"):
             token = req.get("listener")
-            if not isinstance(token, str) or len(token) != 32:
+            if not isinstance(token, str) or len(token) != 32 or any(c not in "0123456789abcdef" for c in token):
                 return {"error": "Invalid audio listener"}, None
             with audio_lock:
                 relay = getattr(self, "_audio_relay", None)
@@ -613,7 +613,7 @@ def install_agent_enhancements() -> None:
                 if relay is None:
                     from src.audio.child_audio import ChildAudioRelay
 
-                    relay = self._audio_relay = ChildAudioRelay(self.window, self.session)
+                    relay = self._audio_relay = ChildAudioRelay(self.window, self.session, self.project_dir)
                 return relay.read(token)
         if cmd == "launch":
             path = req.get("path") or ""
