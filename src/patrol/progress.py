@@ -3,7 +3,8 @@
 import json
 import math
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
+from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
@@ -50,6 +51,19 @@ class Progress:
     subroute: int | None = None
     started: datetime | None = None
     finished: datetime | None = None
+
+    @property
+    def active_subroute(self):
+        if self.subroute is not None and 0 <= self.subroute < len(self.plan.subroutes):
+            return self.subroute
+        if self.segment is not None and 0 <= self.segment < len(self.plan.points):
+            return self.plan.subroute_of(self.segment)[0]
+        return None
+
+    def position_on(self, area_id):
+        # The editor may be browsing another map after the flight.
+        sub = self.plan.subroutes[self.active_subroute or 0]
+        return self.position if sub.area_id == area_id else None
 
 
 def _marker_offset(x, y):
@@ -141,17 +155,6 @@ def terrain(area):
         return ImageOps.colorize(reference.convert("L"), "#142d40", "#e7e8bb", "#587d6a")
 
 
-def _active_area_id(plan, progress):
-    if not progress:
-        return None
-    if progress.subroute is not None and 0 <= progress.subroute < len(plan.subroutes):
-        return plan.subroutes[progress.subroute].area_id
-    if progress.segment is not None and 0 <= progress.segment < len(plan.points):
-        sub_index, _ = plan.subroute_of(progress.segment)
-        return plan.subroutes[sub_index].area_id
-    return plan.area_id
-
-
 def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)):
     """Render all subroutes, tracks and discoveries belonging to one map area."""
     area = map_catalog()[area_id]
@@ -170,8 +173,9 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         *(pt for pts in area_tracks for pt in pts),
         *(xz for xz, _ in area_discoveries),
     ]
-    if progress and progress.position and _active_area_id(plan, progress) == area_id:
-        extent.append(progress.position)
+    position = progress.position_on(area_id) if progress else None
+    if position:
+        extent.append(position)
     xs, ys = zip(*(projection.world_to_pixel(*p) for p in extent), strict=True)
     width, height = size
     margin_x = min(140, max(48, width // 6))
@@ -228,8 +232,8 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         for local_i, xy in enumerate(coords[1:]):
             draw.circle(xy, dot_r, fill="white", outline=INK, width=2)
             draw.text(xy, str(base_offset + local_i + 1), font=font, anchor="mm", fill=INK)
-    if progress and progress.position and _active_area_id(plan, progress) == area_id:
-        draw.circle(screen(progress.position), max(5, round(8 * k)), fill=PLAYER, outline=INK, width=2)
+    if position:
+        draw.circle(screen(position), max(5, round(8 * k)), fill=PLAYER, outline=INK, width=2)
     outer_r, inner_r = max(12, round(21 * k)), max(6, round(10 * k))
     label_offset = max(11, round(18 * k))
     for (xz, source), numbers in area_discoveries.items():
@@ -306,7 +310,10 @@ REPORT_STATES = frozenset(("starting", "running", "completed", "yielded", "stopp
 
 
 def _finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _report_time(value):
@@ -398,19 +405,40 @@ def load_report(folder):
     )
 
 
+@lru_cache(maxsize=512)
+def _cached_report(folder, modified_ns, size):
+    """Cache display snapshots, never tracks. File changes invalidate the entry."""
+    return load_report(folder)
+
+
+def _report_order(report, folder, stat):
+    started = report.started
+    if started is None:
+        try:
+            started = datetime.strptime(folder.name[:15], "%Y%m%d-%H%M%S")
+        except ValueError:
+            started = report.finished or datetime.fromtimestamp(stat.st_mtime, UTC)
+    return started.astimezone(UTC), (report.finished or started).astimezone(UTC), stat.st_mtime_ns
+
+
 def latest_report(plan, root=None):
     """Return the newest saved report whose plan still matches, or None."""
     root = Path(root) if root is not None else REPORTS_DIR / "patrol"
     try:
-        folders = sorted((path for path in root.iterdir() if path.is_dir()), key=lambda path: path.name, reverse=True)
+        folders = list(root.iterdir())
     except OSError:
         return None
-    expected = plan.document()
+    latest = order = None
     for folder in folders:
         try:
-            report = load_report(folder)
-        except (OSError, ValueError, TypeError):
+            stat = (folder / "report.json").stat()
+            report = _cached_report(folder.absolute(), stat.st_mtime_ns, stat.st_size)
+            if replace(report.plan, directory=plan.directory) != plan:
+                continue
+            rank = _report_order(report, folder, stat)
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             continue
-        if report.plan.document() == expected:
-            return replace(report, plan=plan)
-    return None
+        if order is None or rank > order:
+            latest = replace(report, plan=plan, report=folder)
+            order = rank
+    return latest
