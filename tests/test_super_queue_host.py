@@ -16,6 +16,7 @@ from ok import Box, TaskDisabledException, WaitFailedException, og
 from ok.core.start_controller import StartController
 from ok.feature.FeatureSet import FeatureSet
 from ok.ui.qt.kit.theme import Theme, theme
+from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QListView
@@ -28,6 +29,7 @@ from src.data.feature_list import FeatureList
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
 from src.data.page import Page, PageNotFoundError
 from src.gui.account_config_tab import AccountConfigTab
+from src.gui.home_item_grid import SearchableChoiceBox
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
@@ -1026,6 +1028,22 @@ class GuiCase(QueueFixture):
             Plan((self.member, Member("order", str(ITEM)), Member("patrol", "missing", schedule=Schedule())))
         )
 
+    def test_schedule_dialog_offers_queue_alongside_daily_and_emits_original_index(self):
+        daily = DailyTask(self.executor, self.app)
+        self.executor.onetime_tasks = [daily, self.child, self.host, self.production]
+        dialog = CreateScheduleTaskDialog(self.tab)
+        self.addCleanup(self.close_tab, dialog)
+        self.assertEqual(dialog.tasks, [daily, self.host])
+        dialog.task_combo.setCurrentIndex(1)
+        self.assertEqual(dialog.task_combo.currentText(), "超级队列")
+        created = Mock()
+        dialog.task_created.connect(created)
+        dialog.on_create()
+        created.assert_called_once()
+        name, index = created.call_args.args[:2]
+        self.assertEqual((name, index), ("超级队列", 3))
+        self.assertEqual(ScheduleTaskTab._task_identifier(index), "src.tasks.onetime.super_queue_task.SuperQueueTask")
+
     def test_account_editor_only_persists_changes_for_the_edited_account(self):
         accounts.sync_account_list_text("first\nsecond")
         daily = DailyTask(self.executor, self.app)
@@ -1287,22 +1305,50 @@ class GuiCase(QueueFixture):
             self.assertFalse(dlg.hint.isVisible())
         dlg.kind.setCurrentIndex(dlg.kind.findData("order"))
         self.qt_app.processEvents()
-        self.assertTrue(dlg.target_search.isVisible())
+        self.assertFalse(hasattr(dlg, "target_search"))
+        self.assertIsInstance(dlg.target, SearchableChoiceBox)
+        self.assertTrue(dlg.target.isEditable())
         target_view = dlg.target.view()
         self.assertIsInstance(target_view, QListView)
         assert isinstance(target_view, QListView)
         self.assertTrue(target_view.uniformItemSizes())
+        self.assertTrue(dlg.target.popup_view().uniformItemSizes())
         self.assertTrue(dlg.kiln.isVisible())
         self.assertLess(dlg.quantity.geometry().bottom(), dlg.kiln.y())
-        dlg.target_search.setText("ruanmub")
+        target_edit = dlg.target.lineEdit()
+        assert target_edit is not None
+        target_edit.setText("ruanmub")
         self.assertEqual(dlg.target.currentData(), "350000")
+        self.assertEqual(dlg.target.currentData(Qt.ItemDataRole.DisplayRole), "软木板")
+        target_edit.setText("普通派派粉")
+        self.assertEqual(dlg.target.currentData(), "1400601")
+        self.assertEqual(dlg.target.currentData(Qt.ItemDataRole.DisplayRole), "普通派派粉  1★")
+        self.assertEqual(self.tab.choices("order")["1400601"], "普通派派粉  1★")
+        self.assertEqual(self.tab.choices("order")["1400605"], "臻品派派粉  5★")
         self.assertTrue(dlg.ok_button.isEnabled())
-        dlg.target_search.setText("zzzz_nonexistent")
+        target_edit.setText("zzzz_nonexistent")
         self.assertEqual(dlg.target.count(), 0)
+        self.assertIsNone(dlg.target.currentData())
+        self.assertTrue(dlg.target.isEnabled())
         self.assertFalse(dlg.ok_button.isEnabled())
+        self.assertTrue(dlg.hint.isVisible())
+        self.assertEqual(dlg.hint.text(), "没有匹配的物品")
+        target_edit.setText("")
+        self.assertIsNone(dlg.target.currentData())
+        self.assertFalse(dlg.ok_button.isEnabled())
+        self.assertFalse(dlg.hint.isVisible())
+        # Missing saved order target keeps the unavailable-target hint visible.
+        missing_dlg = MemberDialog(self.tab, Member("order", "999999"))
+        self.addCleanup(missing_dlg.deleteLater)
+        missing_dlg.open()
+        self.qt_app.processEvents()
+        self.assertFalse(missing_dlg.ok_button.isEnabled())
+        self.assertTrue(missing_dlg.hint.isVisible())
+        self.assertEqual(missing_dlg.hint.text(), "没有可用目标，请检查配置。")
+        missing_dlg.close()
         dlg.kind.setCurrentIndex(dlg.kind.findData("task"))
         self.qt_app.processEvents()
-        self.assertFalse(dlg.target_search.isVisible())
+        self.assertFalse(dlg.target.isEditable())
         self.assertTrue(dlg.options.isVisible())
         self.assertFalse(dlg.kiln.isVisible())
         self.assertEqual(dlg.pages.verticalScrollBar().maximum(), 0)

@@ -49,11 +49,13 @@ from src.data.home_orders import (
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
     KEY,
-    ChoiceListModel,
     EquipmentGrid,
     ItemGrid,
-    attach_combo_icon_loader,
+    SearchableChoiceBox,
+    backpack_item_names,
     build_recipe_choices,
+    format_graded_name,
+    item_grade,
     item_icon,
     priority_names,
     warm_pinyin_async,
@@ -129,12 +131,7 @@ class HomeTerminalTab(CustomTab):
         self._initialized = False
         self._pinyin_warmed = False
         self._dirty = {"inventory": True, "equipment": True, "details": True, "rules": True}
-        self.names = {}
-        for key, item in BACKPACK_ITEMS.items():
-            name = item.name
-            if item.grade and name.startswith(("普通", "优质", "卓越", "完美", "臻品")):
-                name = name[2:]
-            self.names[key] = self.tr(name) + (f"  {item.grade}★" if item.grade else "")
+        self.names = backpack_item_names(self)
         self.names.update(priority_names(self))
         self.equip_names = {key: self.tr(target.item.name) for key, target in EQUIPMENT_TARGETS_BY_ID.items()}
         self.vBoxLayout.setSpacing(12)
@@ -459,7 +456,7 @@ class HomeTerminalTab(CustomTab):
         )
         self.cancel_button.setVisible(show_cancel)
         self.toolbar.setVisible(key in ("inventory", "equipment", "rules") or show_cancel)
-        self.refresh.setVisible(not self._busy and key != "equipment")
+        self.refresh.setVisible(not self._busy)
         self.stop.setVisible(self._busy)
         if key == "inventory":
             self._filter()
@@ -517,7 +514,9 @@ class HomeTerminalTab(CustomTab):
         self.caption.setText("   ·   ".join((status, self.tr("制作时按目标部位自动盘点"), "+ " + self.tr("可制作"))))
 
     def _item_name(self, key):
-        return self.tr("元素微粒") if key == PARTICLES else self.names[key]
+        if key == PARTICLES:
+            return self.tr("元素微粒")
+        return format_graded_name(self.names[key], item_grade(key))
 
     def _equip_status(self, req: EquipRequest) -> tuple[str, str]:
         if req.needs_review:
@@ -611,7 +610,7 @@ class HomeTerminalTab(CustomTab):
                 _row(
                     self.history,
                     req.item,
-                    self.names[req.item],
+                    self._item_name(req.item),
                     sources[req.source],
                     f"{req.done} / {req.quantity}",
                     self.tr("制作中") if state.running[req.item] else self.tr("排队中"),
@@ -751,7 +750,7 @@ class HomeTerminalTab(CustomTab):
                 _row(
                     self.rules,
                     key,
-                    self.names[key],
+                    self._item_name(key),
                     count,
                     rule.threshold,
                     rule.quantity,
@@ -776,33 +775,29 @@ class HomeTerminalTab(CustomTab):
             cancel_text=self.tr("取消"),
             width=460,
         )
-        choices = ComboBox()
-        if key is None:
-            search = QLineEdit()
-            search.setPlaceholderText(self._search_placeholder("inventory"))
-            search.setClearButtonEnabled(True)
-            dialog.body.addWidget(search)
-            chinese = self.chinese
-            available = [k for k in TERMINAL_RECIPES if k not in self.state.rules]
-            choice_model = ChoiceListModel(choices)
-            choice_model.set_choices(build_recipe_choices(self.names, available), with_icons=True)
-            attach_combo_icon_loader(choices, choice_model)
-            if choice_model.rowCount():
-                choices.setCurrentIndex(0)
-
-            def filter_choices(text):
-                count = choice_model.filter_choices(text, chinese=chinese)
-                choices.setCurrentIndex(0 if count else -1)
-                dialog.ok_button.setEnabled(bool(count))
-
-            search.textChanged.connect(filter_choices)
-            dialog.ok_button.setEnabled(bool(choice_model.rowCount()))
-            choices.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            dialog.body.addWidget(choices)
-        else:
-            dialog.body.addWidget(Label(self.names[key], "strong"))
-            dialog.add_button("delete", self.tr("删除"), variant="danger")
+        choices: SearchableChoiceBox | None = None
         form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        if key is None:
+            available = [k for k in TERMINAL_RECIPES if k not in self.state.rules]
+            choices = SearchableChoiceBox(
+                searchable=True,
+                chinese=self.chinese,
+                placeholder=self._search_placeholder("inventory"),
+                empty_text=self.tr("没有匹配的物品"),
+            )
+            choices.set_choices(build_recipe_choices(self.names, available), with_icons=True)
+            if choices.count():
+                choices.setCurrentIndex(0)
+            choices.selection_changed.connect(
+                lambda box=choices: dialog.ok_button.setEnabled(box.currentData() is not None)
+            )
+            dialog.ok_button.setEnabled(choices.currentData() is not None)
+            choices.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+            form.addRow(self.tr("物品"), choices)
+        else:
+            dialog.body.addWidget(Label(self._item_name(key), "strong"))
+            dialog.add_button("delete", self.tr("删除"), variant="danger")
         threshold = NumberBox(rule.threshold, 1, MAX_QUANTITY)
         quantity = NumberBox(rule.quantity, 1, MAX_QUANTITY)
         enabled = QCheckBox(self.tr("启用"))
@@ -817,10 +812,12 @@ class HomeTerminalTab(CustomTab):
         _restore_default_cursors(dialog)
         try:
             if dialog.exec():
-                with self.store.edit(account=account) as state:
-                    state.rules[key or choices.currentData()] = Rule(
-                        int(threshold.value()), int(quantity.value()), enabled.isChecked(), kiln.isChecked()
-                    )
+                selected_key = key if key is not None else (choices.currentData() if choices is not None else None)
+                if selected_key is not None:
+                    with self.store.edit(account=account) as state:
+                        state.rules[selected_key] = Rule(
+                            int(threshold.value()), int(quantity.value()), enabled.isChecked(), kiln.isChecked()
+                        )
             elif dialog.choice == "delete":
                 with self.store.edit(account=account) as state:
                     state.rules.pop(key, None)
@@ -834,7 +831,7 @@ class HomeTerminalTab(CustomTab):
         if not isinstance(key, int):
             key = key.data(KEY)
         if key not in TERMINAL_RECIPES:
-            self.message.setText(self.names[key] + "  ·  " + self.tr("此物品没有家园制作配方。"))
+            self.message.setText(self._item_name(key) + "  ·  " + self.tr("此物品没有家园制作配方。"))
             return
         self._choose_quantity(key, 1, False)
 
@@ -845,7 +842,7 @@ class HomeTerminalTab(CustomTab):
             art = Label()
             art.setPixmap(item_icon(key).pixmap(48, 48))
             heading.addWidget(art)
-            heading.addWidget(Label(self.names[key], "strong"), 1)
+            heading.addWidget(Label(self._item_name(key), "strong"), 1)
             dialog.body.addLayout(heading)
             number = NumberBox(quantity, 1, MAX_QUANTITY)
             number.spin_box.setAccessibleName(self.tr("制作数量"))
@@ -880,7 +877,7 @@ class HomeTerminalTab(CustomTab):
         state = self.state
         needs_refresh = not state.updated or state.stale or bool(state.uncertain or (state.running and not state.slots))
         title = self.tr("生产计划")
-        description = f"{self.names[key]}  ×  {quantity:,}"
+        description = f"{self._item_name(key)}  ×  {quantity:,}"
         dialog = Dialog(self, title, description, ok_text=self.tr("确认下单"), cancel_text=self.tr("取消"), width=650)
         dialog.add_button("back", self.tr("上一步"))
         if needs_refresh:

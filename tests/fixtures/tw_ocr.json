@@ -166,6 +166,14 @@
         "優先高品質食材"
       ]
     },
+    "kibo_pair": {
+      "title": [
+        "奇波好夥伴"
+      ],
+      "remaining_label": [
+        "剩餘奇波"
+      ]
+    },
     "login": {
       "resource_update": [
         "偵測到遊戲更新，需要重新啟動遊戲完成更新",
