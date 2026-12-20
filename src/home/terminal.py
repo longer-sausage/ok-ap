@@ -17,7 +17,14 @@ from PySide6.QtCore import QLockFile
 from src.core.user_data import HOME_TERMINAL_FILE
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids, stock_count
+from src.data.home_orders import (
+    BACKPACK_ITEMS,
+    FOOD_PRIORITIES,
+    PARTICLE_IDS,
+    TERMINAL_RECIPES,
+    output_ids,
+    stock_count,
+)
 from src.home.planner import PARTICLES, Order, Plan, plan_items
 
 MAX_QUANTITY = 99999
@@ -441,8 +448,7 @@ class TerminalState:
     def schedule(self, particles=None):
         # Only a planning copy is debited. Keep the scanned amounts intact for the next delta.
         available = self.stock - self.delivery
-        if particles is not None:
-            available[PARTICLES] = particles
+        available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS) if particles is None else particles
         plan = Plan()
         # Plan whole groups when possible so flexible ingredients never take a
         # mandatory stack. A blocked request must not starve independent work.
@@ -463,13 +469,17 @@ class TerminalState:
             plan.used.update(part.used)
             plan.jobs.extend(part.jobs)
             available.subtract(part.used)
-            if particles is None:
-                available.pop(PARTICLES, None)
         return plan
 
+    def _available_stock(self) -> Counter[int]:
+        scheduled = self.schedule()
+        available = self.stock - self.delivery - scheduled.used
+        particles = sum(available[pid] for pid in PARTICLE_IDS) - scheduled.used[PARTICLES]
+        available[PARTICLES] = max(0, particles)
+        return available
+
     def preview(self, item, quantity, *, kiln=False):
-        available = self.stock - self.delivery - self.schedule().used
-        return plan_items([Order(item, quantity)], available, kiln=kiln)
+        return plan_items([Order(item, quantity)], self._available_stock(), kiln=kiln)
 
     def cancel_pending(self):
         self.requests.clear()
