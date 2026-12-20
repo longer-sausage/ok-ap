@@ -758,6 +758,25 @@ class BrowserTests(unittest.TestCase):
         device.click(320, 420, down_time=0)
         self.assertEqual(device.position, (1912, 1072))
 
+        # Race: pointer lock activates between __okApArm and CDP mouseMoved dispatch.
+        released = False
+
+        async def lock_on_park(method, fields):
+            nonlocal released
+            if fields.get("type") == "mouseReleased":
+                released = True
+            elif released and fields.get("type") == "mouseMoved":
+                await session.page.evaluate("video.requestPointerLock()")
+            return await dispatch(method, fields)
+
+        evaluate("window.parkMoves = 0; video.addEventListener('mousemove', () => window.parkMoves++);")
+        with patch.object(session.inputs.cdp, "send", side_effect=lock_on_park):
+            device.click(330, 430, down_time=0)
+        self.assertTrue(released)
+        self.assertEqual(device.position, (330, 430))
+        self.assertEqual(evaluate("window.parkMoves"), 1)
+        evaluate("document.exitPointerLock()")
+
     @unittest.skipUnless(os.environ.get("OK_AP_CLOUD_TEST") == "1", "requires Windows with Microsoft Edge")
     def test_game_track_is_bound_before_reading_and_canvas_uses_its_own_track(self):
         session, capture, _ = self.open_offline_game()

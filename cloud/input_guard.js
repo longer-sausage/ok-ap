@@ -161,7 +161,7 @@
     if (!target || editable(target) || !(key ? keyTarget(s.host,target) : s.host.contains(target))) return null;
     if (action === 'move' && [...pressed.values()].some(g =>
         g.id.startsWith('mouse:') && (!sameSurface(g) || !safeFocus(g) || !dragTarget(g,target)))) return null;
-    return arm(action,id,{el:s.el,host:s.host,focus,target,path:location.pathname,px,py,until},x,y);
+    return arm(action,id,{el:s.el,host:s.host,focus,target,path:location.pathname,px,py,until,park:!!park},x,y);
   }});
   Object.defineProperty(window, '__okApReleaseState', {value:(id, surfaceStamp, owner, px, py) => {
     currentSurface();
@@ -218,8 +218,9 @@
         allowed = s?.el === g.el && e.composedPath().includes(g.target) && (key ?
           g.id === 'key:'+e.code && g.focus === document.activeElement && keyTarget(s.host,e.target) :
           atPoint(s,g,e) && g.target === document.elementFromPoint(e.clientX,e.clientY));
-        if (allowed && g.action === 'move') allowed = [...pressed.values()].every(p =>
-          !p.id.startsWith('mouse:') || (safeFocus(p) && dragTarget(p,e.target)));
+        if (allowed && g.action === 'move') allowed = g.park
+          ? !cursorHidden(s) && [...pressed.values()].every(p => !p.id.startsWith('mouse:'))
+          : [...pressed.values()].every(p => !p.id.startsWith('mouse:') || (safeFocus(p) && dragTarget(p,e.target)));
       }
       const mask = (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.shiftKey ? 8 : 0);
       const add = g.action === 'down' ? g.id : null, remove = g.action === 'up' ? g.id : null;

@@ -561,8 +561,10 @@ class CloudTests(unittest.TestCase):
             self.assertEqual(cdp_calls, [])
             self.assertIs(arm_calls[-1][-1], True)
 
-            # Invalid park on non-move action is rejected.
-            bad = await locked.send(
+            # Invalid park on non-move action is rejected before calling __okApArm or CDP.
+            unlocked = BrowserInput(_FakePage(allow_park=True), _FakeCdp())
+            arms_before = len(arm_calls)
+            bad = await unlocked.send(
                 "mouse",
                 {
                     "type": "mousePressed",
@@ -576,9 +578,10 @@ class CloudTests(unittest.TestCase):
                 None,
             )
             self.assertFalse(bad)
+            self.assertEqual(len(arm_calls), arms_before)
+            self.assertEqual(cdp_calls, [])
 
             # Unlocked UI cursor grants park move and strips `park` from CDP payload.
-            unlocked = BrowserInput(_FakePage(allow_park=True), _FakeCdp())
             ok2 = await unlocked.send(
                 "mouse",
                 {"type": "mouseMoved", "x": 1912, "y": 1072, "buttons": 0, "modifiers": 0, "park": True},
