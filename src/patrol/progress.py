@@ -139,15 +139,17 @@ def terrain(area):
         return ImageOps.colorize(reference.convert("L"), "#142d40", "#e7e8bb", "#587d6a")
 
 
-def _active_area_id(plan, progress):
-    if not progress:
+def player_position(plan, progress, area_id):
+    """Resolve the player's map from the run, independently of the editor selection."""
+    if not progress or progress.position is None:
         return None
     if progress.subroute is not None and 0 <= progress.subroute < len(plan.subroutes):
-        return plan.subroutes[progress.subroute].area_id
-    if progress.segment is not None and 0 <= progress.segment < len(plan.points):
+        sub_index = progress.subroute
+    elif progress.segment is not None and 0 <= progress.segment < len(plan.points):
         sub_index, _ = plan.subroute_of(progress.segment)
-        return plan.subroutes[sub_index].area_id
-    return plan.area_id
+    else:
+        sub_index = 0
+    return progress.position if plan.subroutes[sub_index].area_id == area_id else None
 
 
 def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)):
@@ -168,8 +170,9 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         *(pt for pts in area_tracks for pt in pts),
         *(xz for xz, _ in area_discoveries),
     ]
-    if progress and progress.position and _active_area_id(plan, progress) == area_id:
-        extent.append(progress.position)
+    position = player_position(plan, progress, area_id)
+    if position is not None:
+        extent.append(position)
     xs, ys = zip(*(projection.world_to_pixel(*p) for p in extent), strict=True)
     width, height = size
     margin_x = min(140, max(48, width // 6))
@@ -226,8 +229,8 @@ def area_map_image(plan, area_id, *, progress=None, tracks=(), size=(1920, 1080)
         for local_i, xy in enumerate(coords[1:]):
             draw.circle(xy, dot_r, fill="white", outline=INK, width=2)
             draw.text(xy, str(base_offset + local_i + 1), font=font, anchor="mm", fill=INK)
-    if progress and progress.position and _active_area_id(plan, progress) == area_id:
-        draw.circle(screen(progress.position), max(5, round(8 * k)), fill=PLAYER, outline=INK, width=2)
+    if position is not None:
+        draw.circle(screen(position), max(5, round(8 * k)), fill=PLAYER, outline=INK, width=2)
     outer_r, inner_r = max(12, round(21 * k)), max(6, round(10 * k))
     label_offset = max(11, round(18 * k))
     for (xz, source), numbers in area_discoveries.items():

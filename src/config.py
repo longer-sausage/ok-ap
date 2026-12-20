@@ -22,8 +22,10 @@ from src.interaction.child_session import (  # noqa: E402
     device_uses_child_session,
 )
 from src.interaction.game_interaction import GameInteraction  # noqa: E402
+from src.patches.language_patch import install_language_patch  # noqa: E402
 from src.patches.window_capture_patch import install_window_capture_patch  # noqa: E402
 
+install_language_patch()
 install_window_capture_patch()
 
 version = "dev"
@@ -226,7 +228,6 @@ config: AppConfig = {
         ["src.gui.account_config_tab", "AccountConfigTab"],
     ],
     "trigger_tasks": [  # 不断执行的触发式任务
-        ["src.tasks.trigger.auto_flash_defense_task", "AutoFlashDefenseTask"],
         ["src.tasks.trigger.auto_combat_task", "AutoCombatTask"],
         ["src.tasks.trigger.skip_dialog_task", "SkipDialogTask"],
         ["src.tasks.trigger.star_link_assist_task", "StarLinkAssistTask"],

@@ -2,40 +2,52 @@
 
 from collections import Counter
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 
 import cv2
 from cv2.typing import MatLike
 
 from src.data.home_forging import EQUIPMENT_TARGETS, EquipmentTarget
-from src.data.home_orders import BACKPACK_ITEMS
+from src.data.home_orders import BACKPACK_ITEMS, PARTICLE_IDS
 from src.data.home_recipes import Item
 from src.data.page import page_menu
-from src.home.reading import HomeReadError, item_name, recognize
+from src.home.reading import HomeReadError, item_name, ratio, recognize
 from src.image.home_inventory import (
     EQUIP_TABS,
+    PARTICLE_PILL,
     TABS,
     active_equip_tab,
     active_tab,
     backpack_tab,
+    backpack_visible,
     detect_overlap_rows,
     equip_rows,
     equip_scroll_ticks,
     equip_viewport_signature,
     grid,
     match_equip_cells,
+    particle_pill_pos,
+    particle_popup_left,
+    particle_popup_visible,
+    particle_slots,
 )
 from src.image.home_items import reference_frame
+from src.image.stability import RegionSettle
 
 COMPASS_NAMES = {1830001: "praise_compass", 1830002: "fertility_compass"}
+PARTICLE_DISMISS_POS = (1912, 1072)
 # Backpack grids use a virtual ScrollRect with ~1.5-2 pre-instantiated buffer rows.
 # Chunking into 4-tick (~1 row) bursts spaced by 60ms lets the game spawn rows without Elastic rollback.
 SCROLL_CHUNK_TICKS = 4
 SCROLL_CHUNK_SLEEP = 0.06
+SCROLL_BOUNCE_MIN_RATIO = 0.12
+SCROLL_MIN_WAIT = 0.36
 
 
 class HomeInventory:
     def __init__(self, task) -> None:
         self.task = task
+        self._last_scroll_bounced = False
 
     def _scroll_page(self, ticks: int, *, after_sleep: float) -> None:
         self.task.scroll_relative(
@@ -81,22 +93,42 @@ class HomeInventory:
         timeout: float,
         select: bool,
         error_label: str,
+        before_sample: MatLike | None = None,
     ) -> MatLike:
         x, y = tabs[target_id]
         next_click = 0.0
         last_target: tuple[int, int] | None = None
         baseline: MatLike | None = None
         stable_since = 0.0
+        self._last_scroll_bounced = False
+        settle = (
+            RegionSettle(
+                before_sample,
+                self.task.active_time(),
+                settle_seconds=0.18,
+                min_wait=SCROLL_MIN_WAIT,
+                min_bounce_ratio=SCROLL_BOUNCE_MIN_RATIO,
+                max_settle_mean=1.0,
+            )
+            if before_sample is not None
+            else None
+        )
         for frame in self.task.loop(timeout, raise_if_time_out=False):
             if frame is None:
-                baseline = None
+                if settle is not None:
+                    settle.reset_baseline()
+                else:
+                    baseline = None
                 continue
             image = reference_frame(frame)
             current = detect_active(image)
             other = detect_other(image) if current is None else None
             now = self.task.active_time()
             if current != target_id:
-                baseline = None
+                if settle is not None:
+                    settle.reset_baseline()
+                else:
+                    baseline = None
                 current_y: int | None = None
                 if current is not None:
                     current_y = tabs[current][1]
@@ -113,7 +145,11 @@ class HomeInventory:
                 # Two consecutive captures may show the same animation frame.
                 # Compare against a fixed sample throughout the settling interval.
                 sample = image[241:sample_bottom:8, 265:1310:8]
-                if baseline is None or cv2.absdiff(baseline, sample).mean() >= 1.0:
+                if settle is not None:
+                    if settle.update(sample, now):
+                        self._last_scroll_bounced = settle.bounced(sample)
+                        return image
+                elif baseline is None or cv2.absdiff(baseline, sample).mean() >= 1.0:
                     baseline = sample.copy()
                     stable_since = now
                 elif now - stable_since >= 0.18:
@@ -121,7 +157,13 @@ class HomeInventory:
             self.task.sleep(0.05)
         raise HomeReadError(error_label)
 
-    def _tab_frame(self, tab: int, *, select: bool = False) -> MatLike:
+    def _tab_frame(
+        self,
+        tab: int,
+        *,
+        select: bool = False,
+        before_sample: MatLike | None = None,
+    ) -> MatLike:
         return self._read_tab_frame(
             target_id=tab,
             tabs=TABS,
@@ -132,9 +174,16 @@ class HomeInventory:
             timeout=5 if select else 4,
             select=select,
             error_label=f"Backpack tab did not open: {tab}",
+            before_sample=before_sample,
         )
 
-    def _equipment_frame(self, slot: int, *, select: bool = False) -> MatLike:
+    def _equipment_frame(
+        self,
+        slot: int,
+        *,
+        select: bool = False,
+        before_sample: MatLike | None = None,
+    ) -> MatLike:
         return self._read_tab_frame(
             target_id=slot,
             tabs=EQUIP_TABS,
@@ -145,6 +194,7 @@ class HomeInventory:
             timeout=6 if select else 4,
             select=select,
             error_label=f"Backpack equipment tab did not open: {slot}",
+            before_sample=before_sample,
         )
 
     def _inspect(self, cell, tab):
@@ -186,14 +236,17 @@ class HomeInventory:
         previous = None
         ticks = 0
         misses = 0
+        self._last_scroll_bounced = False
         for page, _ in enumerate(self.task.loop(45, yield_frame=False, raise_if_time_out=False)):
             signature = cv2.resize(image[235:919, 260:1320], (144, 90), interpolation=cv2.INTER_AREA)
             if previous is not None and cv2.absdiff(previous, signature).mean() < 1.5:
                 misses += 1
-                if misses >= 3:
+                if self._last_scroll_bounced or misses >= 3:
                     return
-                self._scroll_page(ticks, after_sleep=0.35)
-                image = self._tab_frame(tab)
+                before_sample = image[241:912:8, 265:1310:8].copy()
+                self._last_scroll_bounced = False
+                self._scroll_page(ticks, after_sleep=0)
+                image = self._tab_frame(tab, before_sample=before_sample)
                 continue
             misses = 0
             previous = signature
@@ -214,8 +267,10 @@ class HomeInventory:
             )
             if not ticks or not wanted:
                 return
-            self._scroll_page(ticks, after_sleep=0.19)
-            image = self._tab_frame(tab)
+            before_sample = image[241:912:8, 265:1310:8].copy()
+            self._last_scroll_bounced = False
+            self._scroll_page(ticks, after_sleep=0)
+            image = self._tab_frame(tab, before_sample=before_sample)
         raise HomeReadError(f"Backpack tab {tab} did not settle")
 
     def _read_equip_tab(self, slot: int, image: MatLike, icon: str) -> int:
@@ -225,14 +280,17 @@ class HomeInventory:
         prev_rows: list[int] = []
         ticks = 0
         misses = 0
+        self._last_scroll_bounced = False
         for page, _ in enumerate(self.task.loop(60, yield_frame=False, raise_if_time_out=False)):
             sig = equip_viewport_signature(image)
             if prev_sig is not None and cv2.absdiff(prev_sig, sig).mean() < 1.5:
                 misses += 1
-                if misses >= 3:
+                if self._last_scroll_bounced or misses >= 3:
                     return total
-                self._scroll_page(ticks, after_sleep=0.35)
-                image = self._equipment_frame(slot)
+                before_sample = image[241:865:8, 265:1310:8].copy()
+                self._last_scroll_bounced = False
+                self._scroll_page(ticks, after_sleep=0)
+                image = self._equipment_frame(slot, before_sample=before_sample)
                 continue
             misses = 0
             rows = equip_rows(image)
@@ -254,9 +312,106 @@ class HomeInventory:
             prev_sig = sig
             prev_image = image
             prev_rows = rows
-            self._scroll_page(ticks, after_sleep=0.19)
-            image = self._equipment_frame(slot)
+            before_sample = image[241:865:8, 265:1310:8].copy()
+            self._last_scroll_bounced = False
+            self._scroll_page(ticks, after_sleep=0)
+            image = self._equipment_frame(slot, before_sample=before_sample)
         raise HomeReadError(f"Backpack equipment tab {slot} did not settle")
+
+    def _dismiss_particles_popup(self) -> None:
+        next_move = 0.0
+        for frame in self.task.loop(3, raise_if_time_out=False):
+            if frame is None:
+                continue
+            image = reference_frame(frame)
+            if not particle_popup_visible(image):
+                if backpack_visible(image):
+                    return
+            else:
+                now = self.task.active_time()
+                if now >= next_move:
+                    self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
+                    next_move = now + 0.4
+            self.task.sleep(0.05)
+        raise HomeReadError("Elemental particles popup did not close")
+
+    def _parse_particle_counts(self, image: MatLike, slots, wanted: set[int]) -> dict[int, int] | None:
+        targets = [slot for slot in slots if slot.item in wanted]
+        if not targets:
+            return {}
+        texts = recognize(self.task, [slot.number(image) for slot in targets])
+        counts: dict[int, int] = {}
+        for slot, text in zip(targets, texts, strict=True):
+            pair = ratio(text)
+            if not pair or not pair[0].isdecimal():
+                return None
+            counts[slot.item] = int(pair[0])
+        return counts
+
+    def _read_particles(self, wanted: set[int], stock: Counter[int]) -> None:
+        next_click = 0.0
+        baseline: MatLike | None = None
+        stable_since = 0.0
+        dismissed = False
+        last_stage = "no_frame"
+        try:
+            for frame in self.task.loop(6, raise_if_time_out=False):
+                if frame is None:
+                    baseline = None
+                    continue
+                image = reference_frame(frame)
+                now = self.task.active_time()
+                left = particle_popup_left(image)
+                if left is None:
+                    baseline = None
+                    last_stage = "popup_not_visible"
+                    if backpack_visible(image) and now >= next_click:
+                        pill_x, pill_y = particle_pill_pos(image) or PARTICLE_PILL
+                        self.task.click(
+                            pill_x / 1920,
+                            pill_y / 1080,
+                            after_sleep=0.2,
+                            keep_cursor=True,
+                        )
+                        next_click = now + 0.75
+                    self.task.sleep(0.05)
+                    continue
+                sample = image[106:660:8, left : left + 590 : 8]
+                if baseline is None or cv2.absdiff(baseline, sample).mean() >= 1.0:
+                    baseline = sample.copy()
+                    stable_since = now
+                    last_stage = "settling"
+                    self.task.sleep(0.05)
+                    continue
+                if now - stable_since < 0.18:
+                    last_stage = "settling"
+                    self.task.sleep(0.05)
+                    continue
+                slots = particle_slots(image)
+                if not slots:
+                    baseline = None
+                    last_stage = "slots_unreadable"
+                    self.task.sleep(0.05)
+                    continue
+                counts = self._parse_particle_counts(image, slots, wanted)
+                if counts is None:
+                    baseline = None
+                    last_stage = "ocr_unreadable"
+                    self.task.sleep(0.05)
+                    continue
+                for key, quantity in counts.items():
+                    if quantity > 0:
+                        stock[key] = quantity
+                self.task.log_debug(f"Backpack elemental particles: {len(slots)} visible, {len(counts)} read")
+                self._dismiss_particles_popup()
+                dismissed = True
+                return
+            self.task.log_warning(f"Elemental particles popup did not become readable ({last_stage})")
+            raise HomeReadError("Elemental particles popup did not become readable")
+        finally:
+            if not dismissed:
+                with suppress(Exception):
+                    self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
 
     def _close_backpack(self) -> None:
         for frame in self.task.loop(5, raise_if_time_out=False):
@@ -272,12 +427,15 @@ class HomeInventory:
     def scan(self, items=None) -> Counter[int]:
         """Read all catalogued home items by default. Never visits equipment tabs."""
         wanted = set(BACKPACK_ITEMS if items is None else items)
-        tabs = {backpack_tab(i) for i in wanted}
+        tabs = {backpack_tab(i) for i in wanted} & TABS.keys()
+        wanted_particles = wanted & PARTICLE_IDS
         stock: Counter[int] = Counter()
-        if not tabs:
+        if not tabs and not wanted_particles:
             return stock
         self._open()
         try:
+            if wanted_particles:
+                self._read_particles(wanted_particles, stock)
             for tab in TABS:
                 if tab in tabs:
                     image = self._tab_frame(tab, select=True)

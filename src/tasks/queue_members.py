@@ -73,6 +73,13 @@ def registered(executor):
     }
 
 
+def _queue_config(task, scope, options=None):
+    config = scope.config_for(task, options)
+    # Queue-managed work must stay with the scheduler, even for explicit row overrides.
+    config.update(getattr(task, "queue_config_overrides", {}))
+    return config
+
+
 def task_settings(task, options, account):
     """Determine the login mode before selecting anyone's overrides."""
     if not options.keys() <= task.default_config.keys():
@@ -87,7 +94,7 @@ def task_settings(task, options, account):
         "" if controls.get("多账户模式") else account,
         independent=controls.get("多账户独立配置", True),
     )
-    return scope, scope.config_for(task, options)
+    return scope, _queue_config(task, scope, options)
 
 
 def task_options(task, options, account):
@@ -197,25 +204,31 @@ class MemberSession:
             return True
         return False
 
+    @contextmanager
+    def bind_task(self, task, scope, config=None):
+        """Daily subtasks share the session, but resolve their own account settings."""
+        if config is None:
+            config = _queue_config(task, scope)
+        binding = (
+            task.use_account(scope, config=config)
+            if isinstance(task, AccountOverrideMixin)
+            else _temporary(task, config=config, current_account_id=scope.account_id, current_user="")
+        )
+        with binding, _temporary(task, queue_context=self, queue_production=self.queue.state.plan.production):
+            yield
+
     def task(self):
         task = registered(self.host.executor).get(self.member.target)
         if task is None:
             raise InvalidMember(self.member.target)
         plan = self.queue.state.plan
         scope, config = task_settings(task, self.member.options, plan.account)
-        binding = (
-            task.use_account(scope, config=config)
-            if isinstance(task, AccountOverrideMixin)
-            else _temporary(task, config=config, current_account_id=scope.account_id, current_user="")
-        )
         with (
-            binding,
+            self.bind_task(task, scope, config),
             _temporary(
                 task,
                 info={},
                 _logged_in=False,
-                queue_context=self,
-                queue_production=plan.production,
                 active_time=self.host.active_time,
                 daily_runner=None,
                 running=True,

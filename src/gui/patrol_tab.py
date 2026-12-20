@@ -82,9 +82,7 @@ class PatrolTab(CustomTab):
 
         origin = QHBoxLayout()
         self.areas, self.starts = ComboBox(), ComboBox()
-        for area in map_catalog().values():
-            if departures(area):
-                self.areas.addItem(self.tr(area.name), area.id)
+        self._populate_areas()
         self.areas.currentIndexChanged.connect(self._area)
         self.areas.activated.connect(self._change_area)
         self.starts.activated.connect(self._change_start)
@@ -92,6 +90,7 @@ class PatrolTab(CustomTab):
         origin.addWidget(self.areas, 1)
         origin.addWidget(Label(self.tr("起始传送点")))
         origin.addWidget(self.starts, 2)
+        self.edit_origin = button(origin, self.tr("修改起点"), self._edit_origin)
         self.start_height = QLineEdit()
         self.start_height.setAccessibleName(self.tr("起点升降（米）"))
         self.start_height.setPlaceholderText("meta.py")
@@ -270,34 +269,61 @@ class PatrolTab(CustomTab):
         if self.plan and 0 <= index < len(self.plan.subroutes):
             self.subroutes.setCurrentIndex(index)
 
-    def _load_subroute(self, point_index, *, fit=False):
+    def _fill_areas(self, combo, selected, area_ids=None):
+        catalog = map_catalog()
+        if area_ids is None:
+            area_ids = [area.id for area in catalog.values() if departures(area)]
+        with QSignalBlocker(combo):
+            combo.clear()
+            for area_id in area_ids:
+                combo.addItem(self.tr(catalog[area_id].name), area_id)
+            combo.setCurrentIndex(max(0, combo.findData(selected)))
+
+    def _populate_areas(self):
         sub = self._current_subroute()
-        if sub:
-            with QSignalBlocker(self.areas):
-                self.areas.setCurrentIndex(self.areas.findData(sub.area_id))
+        selected = sub.area_id if sub else self.areas.currentData()
+        area_ids = self.plan.areas if self.plan else None
+        if sub and not sub.points and area_ids == (sub.area_id,):
+            area_ids = None
+        self._fill_areas(self.areas, selected, area_ids)
+
+    def _load_subroute(self, point_index, *, fit=False):
+        self._populate_areas()
         self._area()
         self._list(point_index)
         if fit:
             self.canvas.fit()
 
+    def _fill_starts(self, combo, area, selected):
+        combo.clear()
+        for p in departures(area):
+            combo.addItem(f"{self.tr(p.name)} · {p.id}", p.id)
+        combo.setCurrentIndex(max(0, combo.findData(selected)))
+
     def _area(self):
         area = map_catalog()[self.areas.currentData()]
         self.canvas.set_area(area)
-        self.starts.clear()
-        for p in departures(area):
-            self.starts.addItem(f"{self.tr(p.name)} · {p.id}", p.id)
         sub = self._current_subroute()
-        if sub and sub.area_id == area.id:
-            self.starts.setCurrentIndex(self.starts.findData(sub.waypoint_id))
+        self._fill_starts(self.starts, area, sub.waypoint_id if sub and sub.area_id == area.id else None)
 
     def _change_area(self):
         sub = self._current_subroute()
         area_id = self.areas.currentData()
-        if not self.plan or not sub or sub.points or area_id == sub.area_id:
+        if not self.plan or not sub:
             return
-        first_wp = departures(map_catalog()[area_id])[0].id
-        self._save_subroute(0, area_id=area_id, waypoint_id=first_wp)
-        self._load_subroute(0, fit=True)
+        if len(self.plan.areas) == 1:
+            if not sub.points and area_id != sub.area_id:
+                self._save_subroute(0, area_id=area_id, waypoint_id=self.starts.currentData())
+                self._load_subroute(0, fit=True)
+            return
+        # Browsing must stay read-only even when the destination is an empty subroute.
+        target = next((i for i, item in enumerate(self.plan.subroutes) if item.area_id == area_id), None)
+        if target is None:
+            self.message.setText(self.tr("当前巡游没有这张地图的子路线，请先新增子路线。"))
+            self._load_subroute(0)
+            return
+        self.message.clear()
+        self.subroutes.setCurrentIndex(target)
 
     def _pick_start(self, key):
         self.starts.setCurrentIndex(self.starts.findData(key))
@@ -377,7 +403,10 @@ class PatrolTab(CustomTab):
         self.subroute_down.setEnabled(edit and 0 <= self.subroute_index < sub_count - 1)
         self.rename_subroute.setEnabled(edit)
         self.remove_subroute.setEnabled(edit and sub_count > 1)
-        self.areas.setEnabled(idle and (not self.plan or not sub_points))
+        multi_area = bool(self.plan and len(self.plan.areas) > 1)
+        self.areas.setEnabled(idle and (not sub_points or multi_area))
+        self.edit_origin.setVisible(multi_area and not sub_points)
+        self.edit_origin.setEnabled(edit and multi_area and not sub_points)
         self.starts.setEnabled(idle)
         self.canvas.editable = idle
         self.capture.setEnabled(edit and self.task is not None)
@@ -403,6 +432,7 @@ class PatrolTab(CustomTab):
             self.canvas.progress = None
             self.message.clear()
             self._populate_subroutes()
+            self._populate_areas()
             self._list(index)
         except (OSError, ValueError) as exc:
             self.message.setText(str(exc))
@@ -488,26 +518,43 @@ class PatrolTab(CustomTab):
                 continue
         return choices
 
+    def _origin_fields(self, dialog):
+        areas, starts = ComboBox(), ComboBox()
+        self._fill_areas(areas, self.areas.currentData())
+
+        def refresh():
+            self._fill_starts(starts, map_catalog()[areas.currentData()], self.starts.currentData())
+
+        areas.currentIndexChanged.connect(refresh)
+        refresh()
+        dialog.body.addWidget(areas)
+        dialog.body.addWidget(starts)
+        return areas, starts
+
+    def _edit_origin(self):
+        sub = self._current_subroute()
+        if not sub or sub.points or self._busy() or self.job:
+            return
+        dialog = Dialog(self, self.tr("修改起点"), "", ok_text=self.tr("保存"), cancel_text=self.tr("取消"))
+        areas, starts = self._origin_fields(dialog)
+        try:
+            if not dialog.exec() or self._current_subroute() != sub:
+                return
+            area_id, waypoint_id = areas.currentData(), starts.currentData()
+            if (area_id, waypoint_id) != (sub.area_id, sub.waypoint_id):
+                self._save_subroute(0, area_id=area_id, waypoint_id=waypoint_id)
+                self._load_subroute(0, fit=True)
+        finally:
+            dialog.deleteLater()
+
     def _new_subroute(self):
         if not self.plan or self._busy() or self.job:
             return
         dialog = Dialog(self, self.tr("新增子路线"), "", ok_text=self.tr("添加子路线"), cancel_text=self.tr("取消"))
-        name, areas, starts = QLineEdit(), ComboBox(), ComboBox()
+        name = QLineEdit()
         name.setPlaceholderText(self.tr("子路线名称（可选，留空使用传送点名称）"))
-        for i in range(self.areas.count()):
-            areas.addItem(self.areas.itemText(i), self.areas.itemData(i))
-        areas.setCurrentIndex(self.areas.currentIndex())
-
-        def refresh():
-            starts.clear()
-            for p in departures(map_catalog()[areas.currentData()]):
-                starts.addItem(f"{self.tr(p.name)} · {p.id}", p.id)
-
-        areas.currentIndexChanged.connect(refresh)
-        refresh()
-        starts.setCurrentIndex(starts.findData(self.starts.currentData()))
-        for widget in (name, areas, starts):
-            dialog.body.addWidget(widget)
+        dialog.body.addWidget(name)
+        areas, starts = self._origin_fields(dialog)
         QTimer.singleShot(0, name.setFocus)
         try:
             if dialog.exec():
@@ -648,24 +695,11 @@ class PatrolTab(CustomTab):
         self._load_subroute(0, fit=True)
 
     def _new(self):
-        # Always let the user choose the map, including when another patrol is selected.
         dialog = Dialog(self, self.tr("新建巡游"), "", ok_text=self.tr("创建路线"), cancel_text=self.tr("取消"))
-        name, areas, starts = QLineEdit(), ComboBox(), ComboBox()
+        name = QLineEdit()
         name.setPlaceholderText(self.tr("路线名称"))
-        for i in range(self.areas.count()):
-            areas.addItem(self.areas.itemText(i), self.areas.itemData(i))
-        areas.setCurrentIndex(self.areas.currentIndex())
-
-        def refresh():
-            starts.clear()
-            for p in departures(map_catalog()[areas.currentData()]):
-                starts.addItem(f"{self.tr(p.name)} · {p.id}", p.id)
-
-        areas.currentIndexChanged.connect(refresh)
-        refresh()
-        starts.setCurrentIndex(starts.findData(self.starts.currentData()))
-        for widget in (name, areas, starts):
-            dialog.body.addWidget(widget)
+        dialog.body.addWidget(name)
+        areas, starts = self._origin_fields(dialog)
         dialog.ok_button.setEnabled(False)
         name.textChanged.connect(lambda text: dialog.ok_button.setEnabled(bool(text.strip())))
         QTimer.singleShot(0, name.setFocus)
@@ -812,7 +846,8 @@ class PatrolTab(CustomTab):
             if target_sub is None and progress.segment is not None and 0 <= progress.segment < len(self.plan.points):
                 target_sub = self.plan.subroute_of(progress.segment)[0]
             if (
-                target_sub is not None
+                progress.state in ("starting", "running")
+                and target_sub is not None
                 and target_sub != self.subroute_index
                 and 0 <= target_sub < len(self.plan.subroutes)
             ):

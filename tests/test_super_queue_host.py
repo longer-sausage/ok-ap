@@ -16,6 +16,7 @@ from ok import Box, TaskDisabledException, WaitFailedException, og
 from ok.core.start_controller import StartController
 from ok.feature.FeatureSet import FeatureSet
 from ok.ui.qt.kit.theme import Theme, theme
+from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QListView
@@ -28,10 +29,11 @@ from src.data.feature_list import FeatureList
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
 from src.data.page import Page, PageNotFoundError
 from src.gui.account_config_tab import AccountConfigTab
+from src.gui.home_item_grid import SearchableChoiceBox
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
-from src.home.terminal import Rule, TerminalStore
+from src.home.terminal import Rule, Slot, TerminalStore, terminal_store
 from src.route.default_scheduler import DefaultScheduler, PointResult
 from src.route.navigation import RouteInputReleaseError, RouteNavigationError, RoutePathBlocked
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
@@ -41,7 +43,8 @@ from src.tasks.daily.daily_task_runner import DailyTaskRunner
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
-from src.tasks.onetime.home_inventory_task import HomeProductionTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
+from src.tasks.onetime.home_order_task import HomeOrderTask
 from src.tasks.onetime.seed_shop_task import SeedShopTask
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 from src.tasks.queue_members import MemberSession, ReviewRequired, _panel_exit_button, registered
@@ -363,6 +366,33 @@ class HostCase(QueueFixture):
             self.host._load(Plan())
             self.assertTrue(self.home.read().stale)
 
+    def test_daily_rechecks_new_requests_before_switching_to_the_next_account(self):
+        daily = DailyTask(self.executor, self.app)
+        daily.config = {
+            "多账户模式": True,
+            "账号列表": "a\nb",
+            "更新背包库存": True,
+            "家园每日": False,
+            "生成汇总文件": False,
+        }
+        daily.login_flow = Mock(return_value=True)
+        daily.ensure_main = Mock()
+        daily.screenshot = Mock()
+        inventory = HomeInventoryTask(self.executor, self.app)
+        inventory.config = {"自动开始制作": False}
+        self.executor.onetime_tasks.append(inventory)
+        with self.home.edit() as state:
+            state.rules[ITEM] = Rule(1, 1)
+        with (
+            patch.object(terminal_store, "path", self.home.path),
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", return_value={}),
+            self.assertRaisesRegex(RuntimeError, "请先完成或取消家园待办"),
+        ):
+            daily.run()
+        daily.login_flow.assert_called_once_with("a")
+        self.assertEqual(self.home.read().pending[0].item, ITEM)
+
     def test_selection_checks_both_the_list_and_the_collapsed_account_field(self):
         task = DailyTask(self.executor, self.app)
         task.find_one = Mock(return_value="switch")
@@ -385,6 +415,45 @@ class HostCase(QueueFixture):
         self.assertTrue(task.login_flow("13800001111"))
         self.assertTrue(task.ocr.call_args.kwargs["match"].fullmatch("138****1111"))
         task.click_at_box.assert_called_with(FeatureList.login_in)
+
+    def test_daily_does_not_use_another_accounts_terminal(self):
+        daily = DailyTask(self.executor, self.app)
+        daily.current_account_id = "second"
+        self.executor.onetime_tasks.extend(
+            [HomeOrderTask(self.executor, self.app), HomeInventoryTask(self.executor, self.app)]
+        )
+        with self.home.edit() as ledger:
+            ledger.account = "first"
+        with (
+            patch.object(terminal_store, "path", self.home.path),
+            patch("src.tasks.onetime.home_order_task.claim_home") as order_claim,
+            patch("src.home.scheduler.claim_home") as inventory_claim,
+        ):
+            for feature in (daily.home_order, daily.home_inventory):
+                with self.subTest(feature=feature.switch_key), self.assertRaisesRegex(RuntimeError, "终端的归属"):
+                    feature.run()
+            order_claim.assert_not_called()
+            inventory_claim.assert_not_called()
+
+    def test_restarted_production_checks_pending_board_stock_before_spending_materials(self):
+        wood, board = 300000, 350000
+        card = Order(board, 70)
+        with self.home.edit() as ledger:
+            ledger.snapshot({wood: 6, board: 68})
+            ledger.order({board: 70}, kiln=False, followup=[card])
+        self.host._load(Plan(production=False))
+        self.assertFalse(self.home.read().stale)
+        self.host._load(Plan())
+        with (
+            patch("src.home.scheduler.claim_home") as claim,
+            patch("src.home.scheduler.HomeInventory.scan", return_value={wood: 6, board: 70}) as scan,
+            patch("src.home.scheduler.TerminalRunner._index", side_effect=AssertionError("premature production")),
+        ):
+            self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
+        claim.assert_called_once_with(self.host)
+        scan.assert_called_once_with()
+        self.assertTrue(self.home.read().ready_to_deliver)
+        self.assertEqual(self.home.read().delivery_orders, [card])
 
     def test_rescan_that_covers_board_demand_preserves_fresh_snapshot(self):
         card = Order(ITEM, 1)
@@ -657,6 +726,265 @@ class HostCase(QueueFixture):
         self.assertFalse(host.queue.state.runs)
         self.assertEqual(host.queue.state.history[self.member.id].result, "failed")
         self.assertIsNone(host.queue.select(time.time()))
+
+    def test_queue_suppresses_inline_crafting_even_with_explicit_overrides(self):
+        for cls, key in ((HomeOrderTask, "自动开始制作并提交"), (HomeInventoryTask, "自动开始制作")):
+            task = cls(self.executor, self.app)
+            original = task.config = dict(task.default_config)
+            task.ensure_main = Mock()
+            self.executor.onetime_tasks.append(task)
+            member = Member("task", f"{cls.__module__}.{cls.__name__}", options={key: True})
+            for production in (True, False):
+                with self.subTest(task=cls.__name__, production=production):
+                    self.host._load(Plan((member,), production=production))
+                    seen = []
+                    task.run = lambda: seen.append((task.config[key], vars(task)["queue_production"]))
+                    self.host._run_member(self.host.queue.acquire(member.id, time.time()))
+                    self.assertEqual(seen, [(False, production)])
+                    self.assertIs(task.config, original)
+                    self.assertTrue(original[key])
+                    self.assertTrue(member.options[key])
+                    self.assertNotIn("queue_context", vars(task))
+
+    def test_queued_daily_uses_queue_ledger_and_only_arms_followup_with_production(self):
+        daily = DailyTask(self.executor, self.app)
+        daily.config = {**daily.default_config, "家园每日": False, "生成汇总文件": False}
+        daily.ensure_main = Mock()
+        daily.screenshot = Mock()
+        order = HomeOrderTask(self.executor, self.app)
+        inventory = HomeInventoryTask(self.executor, self.app)
+        order.config = dict(order.default_config)
+        inventory.config = dict(inventory.default_config)
+        self.executor.onetime_tasks.extend([daily, order, inventory])
+        member = Member(
+            "task", "src.tasks.onetime.daily_task.DailyTask", options={"一键家园订单": True, "更新背包库存": True}
+        )
+        card = Order(351000, 70)
+        for production in (False, True):
+            with (
+                self.subTest(production=production),
+                patch("src.tasks.onetime.home_order_task.claim_home"),
+                patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
+                patch("src.home.scheduler.claim_home"),
+                patch("src.home.scheduler.HomeInventory.scan", return_value={card.item: 70}) as scan,
+                patch("src.home.scheduler.TerminalRunner.run") as craft,
+            ):
+                board.return_value.scan.return_value = BoardScan([card], 0)
+                self.host._load(Plan((member,), production=production))
+                self.host._run_member(self.host.queue.acquire(member.id, time.time()))
+                self.assertEqual(self.host.queue.state.history[member.id].result, "done")
+                self.assertEqual(scan.call_count, 2)
+                self.assertEqual(self.home.read().delivery_orders, [card] if production else [])
+                board.return_value.scan.assert_called_once()
+                craft.assert_not_called()
+                self.assertTrue(order.config["自动开始制作并提交"])
+                self.assertTrue(inventory.config["自动开始制作"])
+                for task in (order, inventory):
+                    self.assertNotIn("queue_context", vars(task))
+                    self.assertNotIn("queue_production", vars(task))
+
+    def test_waiting_delivery_only_blocks_daily_members_that_would_replace_the_board(self):
+        daily = DailyTask(self.executor, self.app)
+        self.executor.onetime_tasks.append(daily)
+        key = "src.tasks.onetime.daily_task.DailyTask"
+        orders = Member("task", key, options={"一键家园订单": True})
+        inventory = Member("task", key, options={"更新背包库存": True})
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 1})
+            ledger.order({ITEM: 1}, kiln=False, followup=[Order(ITEM, 1)])
+        self.host._load(Plan((orders, inventory)))
+        self.host._check_home()
+        self.assertEqual(self.host.blocked, {orders.id})
+        run = self.host.queue.acquire(orders.id, time.time())
+        run.checkpoint = {"daily": {"all": ["更新背包库存"]}}
+        self.host._check_home()
+        self.assertFalse(self.host.blocked)
+
+    def test_production_wakes_to_reconcile_confirmed_counts_without_slots(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 3})
+            ledger.request(ITEM, 2)
+            ledger.running[ITEM] = 200
+        self.host._load(Plan())
+        q = self.host.queue
+        self.assertTrue(self.host._check_home())
+        self.assertNotIn(PRODUCTION.id, self.host.blocked)
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: 4}, {ITEM: 5}]),
+            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+        ):
+            run = q.acquire(PRODUCTION.id, time.time())
+            self.host._run_member(run)
+            self.assertEqual(run.phase, "waiting")
+            self.assertEqual(self.home.read().stock[ITEM], 4)
+            self.assertEqual(self.home.read().pending[0].remaining, 1)
+            self.host._run_member(q.acquire(PRODUCTION.id, run.due))
+        start.assert_not_called()
+        self.assertFalse(self.host._check_home())
+        self.assertEqual(self.home.read().stock[ITEM], 5)
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+
+    def test_partial_collections_count_as_progress_across_queue_wakes(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 5})
+            ledger.running[ITEM] = 9
+            ledger.request(ITEM, 9)
+        self.host._load(Plan())
+        q = self.host.queue
+        due = time.time()
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: n} for n in range(6, 15)]),
+            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+        ):
+            for remaining in range(8, -1, -1):
+                run = q.acquire(PRODUCTION.id, due)
+                self.host._run_member(run)
+                if remaining:
+                    self.assertEqual(run.checkpoint, {"remaining": remaining})
+                    self.assertEqual(self.home.read().stock[ITEM], 14 - remaining)
+                    self.assertEqual(self.home.read().wave_stock, {ITEM: 5})
+                    due = run.due
+        start.assert_not_called()
+        self.assertFalse(self.home.read().unsettled)
+        self.assertEqual(self.home.read().stock[ITEM], 14)
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+
+    def test_slow_partial_collections_reset_the_member_stall_timer(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 5})
+            ledger.running[ITEM] = 9
+            ledger.request(ITEM, 9)
+        now = 0
+        self.host.active_time = lambda: now
+        self.host._recover_bond_level_up = Mock()
+        self.host._load(Plan())
+        q = self.host.queue
+        due = time.time()
+
+        def collect():
+            nonlocal now
+            now += 115
+            return {ITEM: 5 + now // 115}
+
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", side_effect=collect),
+        ):
+            for _ in range(9):
+                run = q.acquire(PRODUCTION.id, due)
+                self.host._run_member(run)
+                self.assertEqual(run.attempts, 0)
+                due = run.due
+        self.assertGreater(run.active, PRODUCTION.stall_timeout)
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+        self.assertFalse(self.home.read().unsettled)
+
+    def test_queue_only_reports_a_new_best_shortfall_as_progress(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 5})
+            ledger.running[ITEM] = 4
+            ledger.request(ITEM, 4)
+        self.host._load(Plan())
+        q = self.host.queue
+        due = time.time()
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: n} for n in (5, 6, 6, 5, 6, 7)]),
+            patch.object(MemberSession, "progress") as progress,
+        ):
+            for calls in (0, 1, 1, 1, 1, 2):
+                run = q.acquire(PRODUCTION.id, due)
+                self.host._run_member(run)
+                self.assertEqual(progress.call_count, calls)
+                due = run.due
+
+    def test_production_checks_backpack_before_future_eta_or_unchanged_slots(self):
+        building = next(iter(ITEM_RECIPES[ITEM].buildings))
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 3})
+            ledger.request(ITEM, 2)
+            ledger.running[ITEM] = 200
+            ledger.slots = [Slot(building.value, 0, ITEM, 200, ledger.updated, ledger.updated)]
+            ledger.next_check = time.time() + 7200
+        self.host._load(Plan())
+        q = self.host.queue
+        with (
+            patch("src.home.scheduler.TerminalRunner._index") as locate,
+            patch("src.home.scheduler.claim_home") as collect,
+            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 5}),
+            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+        ):
+            self.host._run_member(q.acquire(PRODUCTION.id, time.time()))
+        locate.assert_not_called()
+        collect.assert_called_once()
+        start.assert_not_called()
+        self.assertFalse(self.home.read().unsettled)
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+
+    def test_delayed_surplus_after_repeated_wakes_finishes_without_isolating_or_restarting(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({ITEM: 3})
+            ledger.running[ITEM] = 2
+            ledger.request(ITEM, 2)
+        self.host._load(Plan())
+        q = self.host.queue
+        due = time.time()
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", side_effect=[{ITEM: 3}] * 8 + [{ITEM: 6}]),
+            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+        ):
+            for _ in range(8):
+                run = q.acquire(PRODUCTION.id, due)
+                self.host._run_member(run)
+                self.assertEqual(run.phase, "waiting")
+                self.assertEqual(self.home.read().stock[ITEM], 3)
+                self.assertEqual(self.home.read().running, {ITEM: 2})
+                due = run.due
+            self.host._run_member(q.acquire(PRODUCTION.id, due))
+        start.assert_not_called()
+        self.assertFalse(self.home.read().unsettled)
+        self.assertEqual(self.home.read().stock[ITEM], 6)
+        self.assertEqual(q.state.history[PRODUCTION.id].result, "done")
+
+    def test_order_member_can_finish_confirmed_work_when_production_disabled(self):
+        task = HomeOrderTask(self.executor, self.app)
+        task.ensure_main = Mock()
+        self.executor.onetime_tasks.append(task)
+        member = Member("task", "src.tasks.onetime.home_order_task.HomeOrderTask")
+        with self.home.edit() as ledger:
+            ledger.snapshot({})
+            ledger.request(ITEM, 1)
+            ledger.running[ITEM] = 1
+        self.host._load(Plan((member,)))
+        self.assertTrue(self.host._check_home())
+        self.assertIn(member.id, self.host.blocked)
+        self.host._load(Plan((member,), production=False))
+        self.host._check_home()
+        self.assertNotIn(member.id, self.host.blocked)
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}),
+            patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
+            patch("src.home.scheduler.TerminalRunner._dispatch") as start,
+        ):
+            board.return_value.scan.return_value = BoardScan([], 0)
+            self.host._run_member(self.host.queue.acquire(member.id, time.time()))
+        self.assertEqual(self.host.queue.state.history[member.id].result, "done")
+        self.assertFalse(self.home.read().unsettled)
+        board.return_value.scan.assert_called_once()
+        start.assert_not_called()
+
+    def test_production_does_not_retry_an_uncertain_start(self):
+        with self.home.edit() as ledger:
+            ledger.snapshot({})
+            ledger.uncertain[ITEM] = 1
+        self.host._load(Plan())
+        with self.assertRaisesRegex(ReviewRequired, "开工结果不明"):
+            self.host._check_home()
+        self.assertEqual(self.home.read().uncertain, {ITEM: 1})
 
     def test_stopping_mid_task_then_launching_same_or_edited_plan_starts_fresh(self):
         other = Member("task", self.member.target, options={"count": 7})
@@ -1026,6 +1354,22 @@ class GuiCase(QueueFixture):
             Plan((self.member, Member("order", str(ITEM)), Member("patrol", "missing", schedule=Schedule())))
         )
 
+    def test_schedule_dialog_offers_queue_alongside_daily_and_emits_original_index(self):
+        daily = DailyTask(self.executor, self.app)
+        self.executor.onetime_tasks = [daily, self.child, self.host, self.production]
+        dialog = CreateScheduleTaskDialog(self.tab)
+        self.addCleanup(self.close_tab, dialog)
+        self.assertEqual(dialog.tasks, [daily, self.host])
+        dialog.task_combo.setCurrentIndex(1)
+        self.assertEqual(dialog.task_combo.currentText(), "超级队列")
+        created = Mock()
+        dialog.task_created.connect(created)
+        dialog.on_create()
+        created.assert_called_once()
+        name, index = created.call_args.args[:2]
+        self.assertEqual((name, index), ("超级队列", 3))
+        self.assertEqual(ScheduleTaskTab._task_identifier(index), "src.tasks.onetime.super_queue_task.SuperQueueTask")
+
     def test_account_editor_only_persists_changes_for_the_edited_account(self):
         accounts.sync_account_list_text("first\nsecond")
         daily = DailyTask(self.executor, self.app)
@@ -1244,6 +1588,15 @@ class GuiCase(QueueFixture):
         self.assertEqual(dlg.member.schedule.mode, "weekly")
         self.assertEqual(dlg.member.options, {"count": 7})
 
+    def test_home_member_placeholder_shows_effective_crafting_switch(self):
+        for cls, key in ((HomeOrderTask, "自动开始制作并提交"), (HomeInventoryTask, "自动开始制作")):
+            task = cls(self.executor, self.app)
+            self.executor.onetime_tasks.append(task)
+            dlg = MemberDialog(self.tab, Member("task", f"{cls.__module__}.{cls.__name__}"))
+            self.addCleanup(dlg.deleteLater)
+            self.assertIs(json.loads(dlg.options.placeholderText())[key], False)
+            self.assertIs(task.default_config[key], True)
+
     def test_add_member_pages_follow_dialog_theme(self):
         self.addCleanup(theme.set_theme, theme.mode)
         key = "12345678-1234-5678-9abc-123456789abc"
@@ -1287,22 +1640,50 @@ class GuiCase(QueueFixture):
             self.assertFalse(dlg.hint.isVisible())
         dlg.kind.setCurrentIndex(dlg.kind.findData("order"))
         self.qt_app.processEvents()
-        self.assertTrue(dlg.target_search.isVisible())
+        self.assertFalse(hasattr(dlg, "target_search"))
+        self.assertIsInstance(dlg.target, SearchableChoiceBox)
+        self.assertTrue(dlg.target.isEditable())
         target_view = dlg.target.view()
         self.assertIsInstance(target_view, QListView)
         assert isinstance(target_view, QListView)
         self.assertTrue(target_view.uniformItemSizes())
+        self.assertTrue(dlg.target.popup_view().uniformItemSizes())
         self.assertTrue(dlg.kiln.isVisible())
         self.assertLess(dlg.quantity.geometry().bottom(), dlg.kiln.y())
-        dlg.target_search.setText("ruanmub")
+        target_edit = dlg.target.lineEdit()
+        assert target_edit is not None
+        target_edit.setText("ruanmub")
         self.assertEqual(dlg.target.currentData(), "350000")
+        self.assertEqual(dlg.target.currentData(Qt.ItemDataRole.DisplayRole), "软木板")
+        target_edit.setText("普通派派粉")
+        self.assertEqual(dlg.target.currentData(), "1400601")
+        self.assertEqual(dlg.target.currentData(Qt.ItemDataRole.DisplayRole), "普通派派粉  1★")
+        self.assertEqual(self.tab.choices("order")["1400601"], "普通派派粉  1★")
+        self.assertEqual(self.tab.choices("order")["1400605"], "臻品派派粉  5★")
         self.assertTrue(dlg.ok_button.isEnabled())
-        dlg.target_search.setText("zzzz_nonexistent")
+        target_edit.setText("zzzz_nonexistent")
         self.assertEqual(dlg.target.count(), 0)
+        self.assertIsNone(dlg.target.currentData())
+        self.assertTrue(dlg.target.isEnabled())
         self.assertFalse(dlg.ok_button.isEnabled())
+        self.assertTrue(dlg.hint.isVisible())
+        self.assertEqual(dlg.hint.text(), "没有匹配的物品")
+        target_edit.setText("")
+        self.assertIsNone(dlg.target.currentData())
+        self.assertFalse(dlg.ok_button.isEnabled())
+        self.assertFalse(dlg.hint.isVisible())
+        # Missing saved order target keeps the unavailable-target hint visible.
+        missing_dlg = MemberDialog(self.tab, Member("order", "999999"))
+        self.addCleanup(missing_dlg.deleteLater)
+        missing_dlg.open()
+        self.qt_app.processEvents()
+        self.assertFalse(missing_dlg.ok_button.isEnabled())
+        self.assertTrue(missing_dlg.hint.isVisible())
+        self.assertEqual(missing_dlg.hint.text(), "没有可用目标，请检查配置。")
+        missing_dlg.close()
         dlg.kind.setCurrentIndex(dlg.kind.findData("task"))
         self.qt_app.processEvents()
-        self.assertFalse(dlg.target_search.isVisible())
+        self.assertFalse(dlg.target.isEditable())
         self.assertTrue(dlg.options.isVisible())
         self.assertFalse(dlg.kiln.isVisible())
         self.assertEqual(dlg.pages.verticalScrollBar().maximum(), 0)

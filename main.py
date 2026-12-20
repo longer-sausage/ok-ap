@@ -15,10 +15,13 @@ from ok.util.GlobalConfig import (  # noqa: E402
 
 from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options  # noqa: E402
 from src.config import config  # noqa: E402
+from src.core.i18n import ensure_mo_compiled  # noqa: E402
 
 
 def main(*, debug=False, cloud_profile=None, cloud_browser=None):
     import pyappify
+
+    ensure_mo_compiled()
 
     launch_config = config.copy()
     launch_config["onetime_tasks"] = [
