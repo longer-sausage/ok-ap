@@ -13,7 +13,7 @@ import win32api
 import win32event
 from ok.child_session.protocol import AgentError
 
-from src.audio.child_audio import ChildAudioRelay, _open_permission, allow_child_audio
+from src.audio.child_audio import ChildAudioRelay, _CaptureLease, _open_permission, allow_child_audio
 from src.audio.game_audio import _child_source, game_audio_listener
 from src.audio.listener import AudioListener
 from src.audio.matching import (
@@ -99,6 +99,55 @@ class AudioMatchingTests(unittest.TestCase):
         self.assertEqual([hit.name for hit in hits], ["rise", "fall"])
         self.assertAlmostEqual(hits[0].started_at, 30 + 2800 / SAMPLE_RATE, delta=0.02)
         self.assertTrue(all(hit.score >= 0.85 for hit in hits))
+
+    def test_reanchors_estimated_start_after_a_reliable_packet(self):
+        samples = chirp(SAMPLE_RATE, 800, 5600)
+        template = AudioTemplate.from_samples("rise", samples, SAMPLE_RATE)
+        split = 1200
+        start = 30.0
+        for discontinuity in (False, True):
+            with self.subTest(discontinuity=discontinuity):
+                matcher = StreamMatcher((template,))
+                if discontinuity:
+                    matcher.push(AudioPacket(pcm(np.zeros(960)), start - 0.02))
+                first = AudioPacket(pcm(samples[:split]), start + 0.02, discontinuity, timestamp_reliable=False)
+                self.assertEqual(matcher.push(first), [])
+                hits = matcher.push(AudioPacket(pcm(samples[split:]), start + split / SAMPLE_RATE))
+                self.assertEqual(len(hits), 1)
+                self.assertAlmostEqual(hits[0].started_at, start, delta=0.001)
+
+    def test_estimates_continue_an_existing_anchor_without_shifting_it(self):
+        samples = chirp(SAMPLE_RATE, 800, 5600)
+        template = AudioTemplate.from_samples("rise", samples, SAMPLE_RATE)
+        matcher = StreamMatcher((template,))
+        self.assertEqual(matcher.push(AudioPacket(pcm(samples[:960]), 30.0)), [])
+        self.assertEqual(
+            matcher.push(AudioPacket(pcm(samples[960:2400]), 30.10, timestamp_reliable=False)),
+            [],
+        )
+        hits = matcher.push(AudioPacket(pcm(samples[2400:]), 30.05))
+        self.assertEqual(len(hits), 1)
+        self.assertAlmostEqual(hits[0].started_at, 30.0, delta=0.001)
+
+    def test_unanchored_samples_do_not_emit_timed_matches(self):
+        samples = chirp(SAMPLE_RATE, 800, 5600)
+        matcher = StreamMatcher((AudioTemplate.from_samples("rise", samples, SAMPLE_RATE),))
+        self.assertEqual(matcher.push(AudioPacket(pcm(samples), 30.02, timestamp_reliable=False)), [])
+
+    def test_child_audio_round_trips_estimated_timestamp_flags(self):
+        packets = (
+            AudioPacket(b"\x01\x00", 30.02, timestamp_reliable=False),
+            AudioPacket(b"\x02\x00", 30.03),
+        )
+        lease = _CaptureLease("listener", hwnd=101, pid=42, permission=0)
+        for packet in packets:
+            lease._push(packet)
+        reply, payload = lease.drain()
+        received = []
+        with patch("src.audio.game_audio.AgentClient") as create_client:
+            create_client.return_value.request.return_value = reply, payload
+            _child_source("project", "listener", lambda: len(received) == len(packets), received.append)
+        self.assertEqual(tuple(received), packets)
 
     def test_discontinuity_does_not_join_two_halves(self):
         samples = chirp(SAMPLE_RATE, 800, 5600)

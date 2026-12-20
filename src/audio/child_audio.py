@@ -124,7 +124,9 @@ class _CaptureLease:
             (len(packet.pcm), packet.started_at, packet.discontinuity or (dropped and i == 0))
             for i, packet in enumerate(packets)
         ]
-        return {"packets": headers}, b"".join(packet.pcm for packet in packets)
+        estimated = [i for i, packet in enumerate(packets) if not packet.timestamp_reliable]
+        timestamps = {"estimated_timestamps": estimated} if estimated else {}
+        return {"packets": headers, **timestamps}, b"".join(packet.pcm for packet in packets)
 
 
 class ChildAudioRelay:

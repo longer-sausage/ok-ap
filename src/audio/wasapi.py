@@ -180,12 +180,9 @@ def _capture_packets(pid: int, stopped: Callable[[], bool], push: Callable[[Audi
                 finally:
                     capture.ReleaseBuffer(frames)
                 if frames:
-                    started_at = (
-                        perf_counter() - frames / SAMPLE_RATE
-                        if not qpc or flags & _TIMESTAMP_ERROR
-                        else qpc / 10_000_000
-                    )
-                    push(AudioPacket(pcm, started_at, bool(flags & _DISCONTINUITY)))
+                    timestamp_reliable = bool(qpc) and not (flags & _TIMESTAMP_ERROR)
+                    started_at = qpc / 10_000_000 if timestamp_reliable else perf_counter() - frames / SAMPLE_RATE
+                    push(AudioPacket(pcm, started_at, bool(flags & _DISCONTINUITY), timestamp_reliable))
         finally:
             with suppress(Exception):
                 client.Stop()

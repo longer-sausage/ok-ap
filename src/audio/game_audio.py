@@ -29,11 +29,12 @@ def _child_source(project_dir, token: str, stopped, push) -> None:
             attempted_read = True
             reply, payload = client.request("audio_read", listener=token)
             offset = 0
-            for size, started_at, discontinuity in reply["packets"]:
+            estimated = set(reply.get("estimated_timestamps", ()))
+            for i, (size, started_at, discontinuity) in enumerate(reply["packets"]):
                 end = offset + size
                 if size <= 0 or size % 2 or end > len(payload):
                     raise ValueError("Invalid child-session audio packet")
-                push(AudioPacket(payload[offset:end], started_at, discontinuity))
+                push(AudioPacket(payload[offset:end], started_at, discontinuity, i not in estimated))
                 offset = end
             if offset != len(payload):
                 raise ValueError("Invalid child-session audio payload length")

@@ -171,6 +171,7 @@ class AudioPacket:
     pcm: bytes  # 48 kHz mono, little-endian PCM16.
     started_at: float  # perf_counter clock, shared by the two Windows sessions.
     discontinuity: bool = False
+    timestamp_reliable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,18 +199,32 @@ class StreamMatcher:
         self._history = np.empty((self._capacity * 2, _BIN_COUNT), dtype=np.float32)
         self._head = self._count = 0
         self._pending = np.empty(0, dtype=np.float32)
-        self._next_at = self._packet_end = 0.0
+        self._next_at = 0.0
+        self._packet_end: float | None = None
+        self._timestamp_anchored = False
         self._last_hit: dict[str, float] = {}
 
     def push(self, packet: AudioPacket) -> list[AudioMatch]:
         samples = np.frombuffer(packet.pcm, dtype="<i2").astype(np.float32) / 32768
         if not samples.size:
             return []
-        if packet.discontinuity or not self._packet_end or abs(packet.started_at - self._packet_end) > 0.035:
+        packet_end = self._packet_end
+        if (
+            packet.discontinuity
+            or packet_end is None
+            or (self._timestamp_anchored and packet.timestamp_reliable and abs(packet.started_at - packet_end) > 0.035)
+        ):
             self._head = self._count = 0
             self._pending = self._pending[:0]
-            self._next_at = packet.started_at
-        self._packet_end = packet.started_at + samples.size / SAMPLE_RATE
+            self._timestamp_anchored = False
+            self._next_at = packet_end = packet.started_at
+        if packet.timestamp_reliable:
+            if not self._timestamp_anchored:
+                # The pending samples precede the first reliable packet.
+                self._next_at = packet.started_at - self._pending.size / SAMPLE_RATE
+                self._timestamp_anchored = True
+            packet_end = packet.started_at
+        self._packet_end = packet_end + samples.size / SAMPLE_RATE
         data = np.concatenate((self._pending, samples))
         if data.size < _WINDOW:
             self._pending = data
@@ -223,7 +238,8 @@ class StreamMatcher:
             self._head = (head + 1) % self._capacity
             self._count = min(self._count + 1, self._capacity)
             ended_at = self._next_at + _WINDOW / SAMPLE_RATE
-            hits.extend(self._compare(ended_at))
+            if self._timestamp_anchored:
+                hits.extend(self._compare(ended_at))
             self._next_at += _HOP / SAMPLE_RATE
         self._pending = data[len(rows) * _HOP :].copy()
         return hits
