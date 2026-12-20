@@ -28,6 +28,7 @@ from src.core.user_data import REPORTS_DIR
 from src.data.game_map import map_catalog
 from src.gui.patrol_map import PatrolMap
 from src.gui.route_tab import ImportSubroutesDialog, MergeRoutesDialog, start_single_route
+from src.patrol.progress import latest_report
 from src.patrol.store import PatrolPoint, PatrolSubroute, departures, patrol_store
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 
@@ -41,7 +42,7 @@ class PatrolTab(CustomTab):
     def __init__(self, store=patrol_store):
         super().__init__()
         self.store = store
-        self.plan = self.job = None
+        self.plan = self.report = self.job = None
         self.subroute_index = 0
         self._task = None
         self.vBoxLayout.setSpacing(10)
@@ -248,12 +249,13 @@ class PatrolTab(CustomTab):
         self._select(subroute=subroute or 0)
 
     def _select(self, *_args, subroute=0):
-        self.plan = self.canvas.progress = None
+        self.plan = self.canvas.progress = self.report = None
         self.subroute_index = 0
         key = self.plans.currentData()
         if key:
             try:
                 self.plan = self.store.load(key)
+                self.report = latest_report(self.plan)
                 self.subroute_index = max(0, min(subroute, len(self.plan.subroutes) - 1))
             except (OSError, ValueError) as exc:
                 self.message.setText(str(exc))
@@ -400,7 +402,7 @@ class PatrolTab(CustomTab):
             return
         try:
             self.plan = self.store.update(self.plan, **changes)
-            self.canvas.progress = None
+            self.canvas.progress = self.report = None
             self.message.clear()
             self._populate_subroutes()
             self._list(index)
@@ -796,18 +798,27 @@ class PatrolTab(CustomTab):
             start_single_route(task, self, self.plan.directory.name, kind="patrol")
         self._sync()
 
-    def _sync(self):
-        task = self.task
-        progress = task.progress if task else None
-        if progress and self._busy() and self.plans.currentData() != progress.plan.directory.name:
-            self._refresh(progress.plan.directory.name)
-        previous = self.canvas.progress
-        if (
-            progress
-            and self.plan
+    def _matches(self, progress):
+        return bool(
+            self.plan
             and progress.plan.directory.name == self.plan.directory.name
             and replace(progress.plan, directory=self.plan.directory) == self.plan
-        ):
+        )
+
+    def _sync(self):
+        task = self.task
+        live = task.progress if task else None
+        busy = self._busy()
+        if live and busy and self.plans.currentData() != live.plan.directory.name:
+            self._refresh(live.plan.directory.name)
+        progress = None
+        if live and self._matches(live):
+            progress = live
+        elif not busy and self.report and self._matches(self.report):
+            progress = self.report
+        previous = self.canvas.progress
+        if progress:
+            assert self.plan is not None
             target_sub = progress.subroute
             if target_sub is None and progress.segment is not None and 0 <= progress.segment < len(self.plan.points):
                 target_sub = self.plan.subroute_of(progress.segment)[0]
@@ -830,9 +841,8 @@ class PatrolTab(CustomTab):
                 or previous.subroute != progress.subroute
             ):
                 self._label_points(progress)
-            self.hint.setText(
-                self.tr("绿色已完成 · 橙色当前段 · 虚线待巡游 · 蓝点为玩家 · 黄星为小地图定位 · 粉星为视野发现处")
-            )
+            legend = self.tr("绿色已完成 · 橙色当前段 · 虚线待巡游 · 蓝点为玩家 · 黄星为小地图定位 · 粉星为视野发现处")
+            self.hint.setText(legend if progress is live else f"{self.tr('巡游报告')} · {legend}")
             states = {
                 "starting": self.tr("正在传送"),
                 "running": self.tr("巡游中"),
@@ -857,6 +867,10 @@ class PatrolTab(CustomTab):
                 parts.append(self.tr("预计完成 {time}").format(time=eta.strftime("%H:%M:%S")))
             if progress.error:
                 parts.append(progress.error)
+            if progress.started:
+                parts.append(self.tr("开始 {time}").format(time=progress.started.strftime("%Y-%m-%d %H:%M:%S")))
+            if progress.finished:
+                parts.append(self.tr("结束 {time}").format(time=progress.finished.strftime("%Y-%m-%d %H:%M:%S")))
             self.status.setText("   ·   ".join(parts))
             self.status.show()
             self.canvas.update()

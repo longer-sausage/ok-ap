@@ -538,8 +538,13 @@ META = {"name": "悬停巡游", "scheduler": Survey}
 停止或异常退出后重新启动，管理页和超级队列都从第一条子路线起飞。
 每次通过 `local_package` 加载当前作品，覆盖 `run()` 的策略自行管理执行顺序。
 报告中的 `completed_segments` 记录已完成点，轨迹、发现和耗时按每次执行独立保存。
+`started`/`finished` 是带本地时区的 ISO 时间，`Progress` 的
+`started`/`finished` 和报告一致，管理页状态行据此显示开始和结束时间。
 GUI 读取任务发布的 `Progress` 快照。地图、报告和工坊预览共用世界坐标投影。
 运行结束后可通过 `task.progress.report` 取得报告目录。
+重启后巡游管理页用 `latest_report` 从匹配当前路线文档的最近报告中
+重建 `Progress` 显示，只用于查看，不参与调度。
+报告中的 `subroute` 是 1 起始的子路线号，旧报告缺失时按当前路段或最后完成点推断。
 
 ### 路线导航与类型扩展
 

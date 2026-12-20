@@ -143,6 +143,12 @@
     "ja_JP": "巡回ルート",
     "ko_KR": "순찰 경로"
   },
+  "开始 {time}": {
+    "zh_TW": "開始 {time}",
+    "en_US": "Start {time}",
+    "ja_JP": "開始 {time}",
+    "ko_KR": "시작 {time}"
+  },
   "打开巡游目录": {
     "zh_TW": "開啟巡遊目錄",
     "en_US": "Open patrol folder",
@@ -226,6 +232,12 @@
     "en_US": "Segment {number}",
     "ja_JP": "区間 {number}",
     "ko_KR": "{number}번째 구간"
+  },
+  "结束 {time}": {
+    "zh_TW": "結束 {time}",
+    "en_US": "End {time}",
+    "ja_JP": "終了 {time}",
+    "ko_KR": "종료 {time}"
   },
   "绿色已完成 · 橙色当前段 · 虚线待巡游 · 蓝点为玩家 · 黄星为小地图定位 · 粉星为视野发现处": {
     "zh_TW": "綠色已完成 · 橘色目前路段 · 虛線待巡遊 · 藍點為玩家 · 黃星為小地圖定位 · 粉星為視野發現處",

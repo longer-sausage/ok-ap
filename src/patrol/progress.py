@@ -2,7 +2,7 @@
 
 import json
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -48,6 +48,8 @@ class Progress:
     report: Path | None = None
     error: str = ""
     subroute: int | None = None
+    started: datetime | None = None
+    finished: datetime | None = None
 
 
 def _marker_offset(x, y):
@@ -263,19 +265,21 @@ def map_image(plan, *, progress=None, track=(), tracks=None, size=(1920, 1080)):
     return canvas
 
 
-def save_report(progress, started, seconds, track, *, tracks=None, root=REPORTS_DIR / "patrol"):
+def save_report(progress, started, seconds, track, *, tracks=None, root=REPORTS_DIR / "patrol", finished=None):
     folder = root / f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
     all_tracks = list(tracks) if tracks is not None else ([(progress.plan.area_id, list(track))] if track else [])
+    finished = datetime.now().astimezone() if finished is None else finished
     doc = {
         "patrol": progress.plan.document(),
         "started": started.isoformat(),
-        "finished": datetime.now().astimezone().isoformat(),
+        "finished": finished.isoformat(),
         "active_seconds": round(seconds, 2),
         "status": progress.state,
         "error": progress.error,
         "position": progress.position,
         "completed_segments": [i + 1 for i in sorted(progress.completed)],
         "current_segment": None if progress.segment is None else progress.segment + 1,
+        "subroute": None if progress.subroute is None else progress.subroute + 1,
         "discoveries": [asdict(d) for d in progress.discoveries],
         "track": track,
         "map": "map.png",
@@ -296,3 +300,117 @@ def save_report(progress, started, seconds, track, *, tracks=None, root=REPORTS_
         doc["maps"] = maps
     atomic_write(folder / "report.json", json.dumps(doc, indent=2, ensure_ascii=False, allow_nan=False).encode())
     return folder
+
+
+REPORT_STATES = frozenset(("starting", "running", "completed", "yielded", "stopped", "failed"))
+
+
+def _finite(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _report_time(value):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Invalid patrol report time")
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Invalid patrol report time") from exc
+
+
+def _report_discovery(row, plan):
+    if not isinstance(row, dict) or not _finite(row.get("seconds")) or row["seconds"] < 0:
+        raise ValueError("Invalid patrol report discovery")
+    xz = row.get("xz")
+    source = row.get("source")
+    segment = row.get("segment")
+    area_id = row.get("area_id")
+    subroute = row.get("subroute", 0)
+    bearing = row.get("bearing")
+    if (
+        not isinstance(xz, (list, tuple))
+        or len(xz) != 2
+        or not all(_finite(v) for v in xz)
+        or source not in ("minimap", "sighting")
+        or type(segment) is not int
+        or not 0 <= segment <= len(plan.points)
+        or (area_id is not None and (type(area_id) is not int or area_id not in map_catalog()))
+        or type(subroute) is not int
+        or not 0 <= subroute <= len(plan.subroutes)
+        or (bearing is not None and not _finite(bearing))
+    ):
+        raise ValueError("Invalid patrol report discovery")
+    return Discovery(tuple(xz), source, segment, row["seconds"], area_id, subroute, bearing)
+
+
+def load_report(folder):
+    """Rebuild the display snapshot from one saved report without resuming it."""
+    folder = Path(folder)
+    doc = json.loads((folder / "report.json").read_bytes())
+    if not isinstance(doc, dict):
+        raise ValueError("Invalid patrol report")
+    plan = Patrol.parse(folder, json.dumps(doc.get("patrol"), ensure_ascii=False))
+    state = doc.get("status")
+    error = doc.get("error", "")
+    if state not in REPORT_STATES or not isinstance(error, str):
+        raise ValueError("Invalid patrol report state")
+    segment = doc.get("current_segment")
+    if segment is not None:
+        if type(segment) is not int or not 1 <= segment <= len(plan.points):
+            raise ValueError("Invalid patrol report segment")
+        segment -= 1
+    completed = doc.get("completed_segments", [])
+    if not isinstance(completed, list) or not all(type(i) is int and 1 <= i <= len(plan.points) for i in completed):
+        raise ValueError("Invalid patrol report completed segments")
+    position = doc.get("position")
+    if position is not None:
+        if not isinstance(position, (list, tuple)) or len(position) != 2 or not all(_finite(v) for v in position):
+            raise ValueError("Invalid patrol report position")
+        position = tuple(position)
+    rows = doc.get("discoveries", [])
+    if not isinstance(rows, list):
+        raise ValueError("Invalid patrol report discoveries")
+    discoveries = tuple(_report_discovery(row, plan) for row in rows)
+    subroute = doc.get("subroute")
+    if subroute is None:
+        point_index = segment
+        if point_index is None and completed:
+            point_index = max(completed) - 1
+        if point_index is not None:
+            subroute = plan.subroute_of(point_index)[0] + 1
+    if subroute is not None and (type(subroute) is not int or not 1 <= subroute <= len(plan.subroutes)):
+        raise ValueError("Invalid patrol report subroute")
+    return Progress(
+        plan,
+        state,
+        segment,
+        frozenset(i - 1 for i in completed),
+        position,
+        discoveries,
+        None,
+        folder,
+        error,
+        None if subroute is None else subroute - 1,
+        _report_time(doc.get("started")),
+        _report_time(doc.get("finished")),
+    )
+
+
+def latest_report(plan, root=None):
+    """Return the newest saved report whose plan still matches, or None."""
+    root = Path(root) if root is not None else REPORTS_DIR / "patrol"
+    try:
+        folders = sorted((path for path in root.iterdir() if path.is_dir()), key=lambda path: path.name, reverse=True)
+    except OSError:
+        return None
+    expected = plan.document()
+    for folder in folders:
+        try:
+            report = load_report(folder)
+        except (OSError, ValueError, TypeError):
+            continue
+        if report.plan.document() == expected:
+            return replace(report, plan=plan)
+    return None
