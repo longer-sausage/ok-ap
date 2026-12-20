@@ -147,6 +147,9 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
             with self._watch_frames(instance, control):
                 yield instance
 
+    def _pause_on_shiny(self):
+        return True
+
     @contextmanager
     def _watch_frames(self, instance, control):
         self._control = control
@@ -155,13 +158,16 @@ class BaseRouteTask(RouteNavigationMixin, BaseGameTask):
         try:
             yield
         except RoutePause as exc:
-            self.executor.pause()
+            pause = not isinstance(exc, ShinyAlert) or self._pause_on_shiny()
+            if pause:
+                self.executor.pause()
             if isinstance(exc, ShinyAlert):
                 try:
                     exc.save_notification()
                 except Exception:
                     self.logger.exception("Could not save shiny notification")
-            self.log_info(str(exc), notify=True, images=exc.notification_frame)
+            message = str(exc) if pause else self.tr("发现闪光奇波！已停止路线。")
+            self.log_info(message, notify=True, images=exc.notification_frame)
             raise
         finally:
             self.scheduler = None

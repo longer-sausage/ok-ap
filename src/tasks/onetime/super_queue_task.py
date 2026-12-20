@@ -23,6 +23,7 @@ from src.patrol import Patrol, PatrolPoint, PatrolScheduler
 from src.patrol.store import patrol_store
 from src.route.base_scheduler import RoutePause
 from src.route.navigation import RouteInputReleaseError, RouteNavigationError
+from src.route.shiny_alert import ShinyAlert
 from src.route.store import route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
@@ -323,6 +324,13 @@ class SuperQueueTask(BaseRouteTask):
                 return
             self.sleep(0.25)
 
+    def _pause_on_shiny(self):
+        ctx = self.queue_context
+        if self.trial or not ctx or ctx.member.kind != "route":
+            return True
+        plan = ctx.queue.state.plan
+        return not (plan.shiny_enter_home or (plan.production and plan.shiny_home_only))
+
     def _run_member(self, run):
         queue = self.queue
         member = queue.members[run.member_id]
@@ -338,6 +346,19 @@ class SuperQueueTask(BaseRouteTask):
             if self.skip_id == run.id and member != PRODUCTION:
                 result = Done("skipped")
             queue.apply(run, result, time.time())
+        except ShinyAlert:
+            if self._pause_on_shiny():
+                raise
+            # Route inputs and the frame watcher have both been released here.
+            plan = queue.state.plan
+            if plan.shiny_enter_home:
+                self._switch_home(entering_only=True)
+            if not (plan.production and plan.shiny_home_only):
+                self.executor.pause()
+                raise
+            queue.state.home_only = True
+            queue.apply(run, Done("stopped"), time.time())
+            self.log_info(self.tr("闪光停队，仅运行家园排产"))
         except (FinishedException, TaskDisabledException, RouteInputReleaseError, InputFocusError, ReviewRequired):
             raise
         except Exception as exc:

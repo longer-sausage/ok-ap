@@ -6,10 +6,11 @@ from contextlib import suppress
 from difflib import SequenceMatcher
 from itertools import chain
 
-from ok import Box
+from ok import Box, WaitFailedException
 from opencc import OpenCC
 
 from src.core.base_mixin._typing import TaskMixinBase
+from src.data.feature_list import FeatureList
 from src.data.game_map import map_catalog
 from src.data.page import page_main, page_menu
 from src.image.button_detector import ButtonThresholds
@@ -275,6 +276,41 @@ class MapMixin(TaskMixinBase):
                         check_after = self.active_time() + 1
             self.sleep(0.12)
         raise MapArrivalTimeout("The game HUD did not appear after travel")
+
+    def _switch_home(self, *, entering_only=False):
+        """仅在主界面按 H。确认后旧 HUD 可能持续数秒，必须见到加载页才允许移动。"""
+        entering = None
+        retry_at = 0.0
+        start = self.active_time()
+        for frame in self.loop(time_out=40, raise_if_time_out=False):
+            if entering is None and self.active_time() - start > 10:
+                break
+            if frame is None:
+                continue
+            if self.is_loading_screen(frame):
+                if entering is not None:
+                    self._arrival_hud()
+                    return entering
+                continue
+            now = self.active_time()
+            confirm = self.find_one(
+                FeatureList.confirm_button_2, box=self.box_of_screen(0.565, 0.58, 0.61, 0.65), frame=frame
+            )
+            if confirm:
+                prompt = (0.27, 0.43, 0.73, 0.56)
+                direction = bool(self._map_text(frame, "enter_home", prompt))
+                if not direction and (entering_only or not self._map_text(frame, "leave_home", prompt)):
+                    continue
+                if entering is None or (direction == entering and now >= retry_at):
+                    if self.click(confirm) is not False:
+                        entering = direction
+                    retry_at = now + 1
+            elif entering is None and now >= retry_at and self._map_hud(frame):
+                self.send_key("h", down_time=0.09)
+                retry_at = now + 1
+        if entering is None:
+            raise WaitFailedException(self.tr("无法确认进出家园的提示。"))
+        raise WaitFailedException(self.tr("进出家园后未检测到加载画面，已停止移动。"))
 
     def _enter_map_home(self, home):
         self._return_map_hud()

@@ -89,6 +89,24 @@
     "ja_JP": "個別設定（JSON）",
     "ko_KR": "설정 재정의(JSON)"
   },
+  "发现闪光后仅继续家园排产": {
+    "zh_TW": "發現閃光後僅繼續家園排產",
+    "en_US": "Continue only Home production after spotting a Shiny",
+    "ja_JP": "輝くキボを発見したらホーム生産のみ続行",
+    "ko_KR": "이색 키보 발견 후 홈 생산만 계속"
+  },
+  "发现闪光后按 H 进入家园脱战": {
+    "zh_TW": "發現閃光後按 H 進入家園脫戰",
+    "en_US": "Press H to enter Home and leave combat when a Shiny is spotted",
+    "ja_JP": "輝くキボを発見したら H でホームに入り戦闘を離脱",
+    "ko_KR": "이색 키보 발견 시 H 키로 홈에 입장해 전투 이탈"
+  },
+  "发现闪光奇波！已停止路线。": {
+    "zh_TW": "發現閃光奇波！已停止路線。",
+    "en_US": "Shiny Kibo spotted! Route stopped.",
+    "ja_JP": "輝くキボを発見！ルートを停止しました。",
+    "ko_KR": "이색 키보를 발견했습니다! 경로 실행을 중지했습니다."
+  },
   "只写需要覆盖的参数。": {
     "zh_TW": "只填寫需要覆蓋的參數。",
     "en_US": "Enter only the settings to override.",
@@ -574,6 +592,12 @@
     "en_US": "Pause the queue when retries run out",
     "ja_JP": "再試行の上限に達したらキューを一時停止",
     "ko_KR": "재시도 횟수 소진 시 대기열 일시 정지"
+  },
+  "闪光停队，仅运行家园排产": {
+    "zh_TW": "閃光停隊，僅執行家園排產",
+    "en_US": "Shiny spotted · Home production only",
+    "ja_JP": "輝くキボを発見・ホーム生産のみ実行中",
+    "ko_KR": "이색 키보 발견 · 홈 생산만 진행 중"
   },
   "间隔（秒）": {
     "zh_TW": "間隔（秒）",

@@ -156,6 +156,8 @@ class Plan:
     failure_limit: int = 3
     isolate_seconds: int = 1800
     version: int = 1
+    shiny_enter_home: bool = False
+    shiny_home_only: bool = False
 
     def __post_init__(self):
         if (
@@ -163,6 +165,8 @@ class Plan:
             or self.version != 1
             or not valid_id(self.id)
             or type(self.production) is not bool
+            or type(self.shiny_enter_home) is not bool
+            or type(self.shiny_home_only) is not bool
             or not isinstance(self.account, str)
             or (self.offset is not None and (type(self.offset) is not int or not -720 <= self.offset <= 840))
             or not all(

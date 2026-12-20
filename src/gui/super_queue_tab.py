@@ -557,6 +557,10 @@ class SuperQueueTab(CustomTab):
         form = QFormLayout()
         dialog.body.addLayout(form)
         production = _check(self.tr("随队制作"), plan.production)
+        enter_home = _check(self.tr("发现闪光后按 H 进入家园脱战"), plan.shiny_enter_home)
+        home_only = _check(self.tr("发现闪光后仅继续家园排产"), plan.shiny_home_only)
+        home_only.setEnabled(plan.production)
+        production.toggled.connect(home_only.setEnabled)
         threshold = _number(plan.threshold)
         account = QLineEdit(account_label(plan.account))
         names = [entry["username"] for entry in parse_account_list_text(get_account_list_text())]
@@ -569,6 +573,8 @@ class SuperQueueTab(CustomTab):
         limit = _number(plan.failure_limit, 1)
         delay = _number(plan.isolate_seconds, 1)
         form.addRow(production)
+        form.addRow(enter_home)
+        form.addRow(home_only)
         form.addRow(self.tr("等待超过此秒数就挂起"), threshold)
         form.addRow(self.tr("账号标识"), account)
         form.addRow(rebind)
@@ -581,6 +587,8 @@ class SuperQueueTab(CustomTab):
                 updated = replace(
                     plan,
                     production=production.isChecked(),
+                    shiny_enter_home=enter_home.isChecked(),
+                    shiny_home_only=production.isChecked() and home_only.isChecked(),
                     threshold=threshold.value(),
                     account=account_key(account.text()),
                     offset=None if local.isChecked() else offset.value(),
@@ -897,7 +905,9 @@ class SuperQueueTab(CustomTab):
                     status += "   ·   " + self.states[s.runs[current].entry]
             if not current and t.wait_message:
                 status += "   ·   " + t.wait_message
-            if s.plan.production:
+            if s.home_only:
+                status += "   ·   " + self.tr("闪光停队，仅运行家园排产")
+            elif s.plan.production:
                 status += "   ·   " + self.tr("随队制作")
             if not t.trial and s.plan != self.plan:
                 status += "   ·   " + self.tr("当前方案已修改，下次启动时生效。")

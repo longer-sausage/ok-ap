@@ -48,39 +48,6 @@ class SeedShopTask(BaseGameTask):
     def _requested(self):
         return [name for name in SEEDS if self._sub_task_cfg(name) is True]
 
-    def _switch_home(self, *, entering_only=False):
-        """仅在主界面按 H。确认后旧 HUD 可能持续数秒，必须见到加载页才允许移动。"""
-        entering = None
-        retry_at = 0.0
-        start = self.active_time()
-        for frame in self.loop(time_out=40, raise_if_time_out=False):
-            if entering is None and self.active_time() - start > 10:
-                break
-            if frame is None:
-                continue
-            if self.is_loading_screen(frame):
-                if entering is not None:
-                    self._arrival_hud()
-                    return entering
-                continue
-            now = self.active_time()
-            confirm = self.find_one(F.confirm_button_2, box=self.box_of_screen(0.565, 0.58, 0.61, 0.65), frame=frame)
-            if confirm:
-                prompt = (0.27, 0.43, 0.73, 0.56)
-                direction = bool(self._map_text(frame, "enter_home", prompt))
-                if not direction and (entering_only or not self._map_text(frame, "leave_home", prompt)):
-                    continue
-                if entering is None or (direction == entering and now >= retry_at):
-                    if self.click(confirm) is not False:
-                        entering = direction
-                    retry_at = now + 1
-            elif entering is None and now >= retry_at and self._map_hud(frame):
-                self.send_key("h", down_time=0.09)
-                retry_at = now + 1
-        if entering is None:
-            raise WaitFailedException(self.tr("无法确认进出家园的提示。"))
-        raise WaitFailedException(self.tr("进出家园后未检测到加载画面，已停止移动。"))
-
     def _open_shop(self):
         for attempt in range(3):
             if attempt:

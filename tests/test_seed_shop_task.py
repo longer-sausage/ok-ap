@@ -138,6 +138,15 @@ class SeedShopTests(unittest.TestCase):
             self.task._switch_home()
         self.click.assert_not_called()
 
+    def test_enter_only_never_confirms_leaving_home(self):
+        self.task.find_one = Mock(return_value=True)
+        self.task._map_text = Mock(side_effect=lambda _, key, __: key == "leave_home")
+        self.frames("leave_home", "loading")
+        with self.assertRaises(WaitFailedException):
+            self.task._switch_home(entering_only=True)
+        self.click.assert_not_called()
+        self.arrival.assert_not_called()
+
     def test_home_prompts_can_differ_from_app_language(self):
         t = self.task
         t.lang = get_lang_accessor("en_US")

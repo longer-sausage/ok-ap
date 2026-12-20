@@ -66,6 +66,7 @@ class State:
     history: dict[str, History] = field(default_factory=dict)
     runs: dict[str, Run] = field(default_factory=dict)
     events: list = field(default_factory=list)
+    home_only: bool = False
 
 
 class Scheduler:
@@ -103,6 +104,8 @@ class Scheduler:
         state = self.state
         ready = []
         for order, member in enumerate(self.members.values()):
+            if state.home_only and member != PRODUCTION:
+                continue
             key = member.id
             h = state.history[key]
             run = state.runs.get(key)
@@ -141,6 +144,8 @@ class Scheduler:
             return None
         for index in range(len(self.loop)):
             member = self.loop[(state.cursor + index) % len(self.loop)]
+            if state.home_only and member != PRODUCTION:
+                continue
             key = member.id
             h = state.history[key]
             if key in blocked or h.isolated or key in state.runs or (member == PRODUCTION and not production):

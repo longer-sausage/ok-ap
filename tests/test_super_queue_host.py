@@ -19,7 +19,7 @@ from ok.ui.qt.kit.theme import Theme, theme
 from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QKeyEvent
-from PySide6.QtWidgets import QApplication, QListView
+from PySide6.QtWidgets import QApplication, QCheckBox, QListView
 
 from src.account import store as accounts
 from src.config import config
@@ -34,8 +34,10 @@ from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
 from src.home.terminal import Rule, Slot, TerminalStore, terminal_store
+from src.route.base_scheduler import RoutePause
 from src.route.default_scheduler import DefaultScheduler, PointResult
-from src.route.navigation import RouteInputReleaseError, RouteNavigationError, RoutePathBlocked
+from src.route.navigation import RouteInputReleaseError, RouteKeys, RouteNavigationError, RoutePathBlocked
+from src.route.shiny_alert import ShinyAlert
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Yield
 from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan
@@ -87,6 +89,118 @@ class QueueFixture(unittest.TestCase):
         self.executor.onetime_tasks = [self.host, self.child, self.production]
         self.executor.get_task_by_class.side_effect = {type(t): t for t in self.executor.onetime_tasks}.__getitem__
         self.member = Member("task", next(iter(registered(self.executor))), options={"count": 4})
+
+
+class ShinyQueueCase(QueueFixture):
+    def setUp(self):
+        super().setUp()
+        self.route = Member("route", "hunt")
+        self.plan = Plan(
+            (self.route, self.member, Member("route", "next")), shiny_enter_home=True, shiny_home_only=True
+        )
+        self.alert = ShinyAlert("found", "raw", notification_frame="masked")
+        self.save_notification = self.enterContext(patch.object(self.alert, "save_notification"))
+        self.host.log_info = Mock()
+        self.host._switch_home = Mock()
+
+    def detect(self, ctx, alert=None):
+        with self.host._watch_frames(object(), None), RouteKeys(self.executor.interaction, lambda: True) as keys:
+            keys.set("w")
+            raise alert or self.alert
+
+    def encounter(self, alert=None):
+        self.host._execute = lambda ctx: self.detect(ctx, alert)
+        self.host._run_member(self.host.queue.acquire(self.route.id, time.time()))
+
+    def test_home_only_keeps_production_wakeup_and_blocks_all_other_members_until_restart(self):
+        self.host._load(self.plan)
+        q = self.host.queue
+        now = time.time()
+        q.apply(q.acquire(PRODUCTION.id, now), Defer(now + 60, {"slot": 1}), now)
+
+        def enter(**kwargs):
+            self.assertIsNone(self.host.scheduler)
+            self.executor.interaction.send_key_up.assert_called_once_with("w")
+
+        self.host._switch_home.side_effect = enter
+        self.encounter()
+        self.save_notification.assert_called_once()
+        self.assertEqual(self.host.log_info.call_args_list[0].kwargs["images"], "masked")
+        self.host._switch_home.assert_called_once_with(entering_only=True)
+        self.executor.pause.assert_not_called()
+        self.host._check_home()
+        self.assertTrue(q.state.home_only)
+        self.assertEqual(q.state.history[self.route.id].result, "stopped")
+        self.assertIsNone(q.select(now + 1, production=True, blocked=self.host.blocked))
+        self.assertEqual(q.select(now + 61, production=True, blocked=self.host.blocked), PRODUCTION.id)
+        self.assertEqual(q.state.runs[PRODUCTION.id].checkpoint, {"slot": 1})
+        self.host._load(self.plan)
+        self.assertFalse(self.host.queue.state.home_only)
+        self.assertEqual(self.host.queue.select(time.time()), self.route.id)
+
+    def test_production_without_travel(self):
+        self.host._load(replace(self.plan, shiny_enter_home=False))
+        self.encounter()
+        self.host._switch_home.assert_not_called()
+        self.executor.pause.assert_not_called()
+        self.assertTrue(self.host.queue.state.home_only)
+
+    def test_travel_then_stop(self):
+        self.host._load(replace(self.plan, shiny_home_only=False))
+        with self.assertRaises(ShinyAlert):
+            self.encounter()
+        self.host._switch_home.assert_called_once_with(entering_only=True)
+        self.executor.pause.assert_called_once()
+        self.assertFalse(self.host.queue.state.home_only)
+
+    def test_default_trial_and_plain_pause_do_not_travel(self):
+        for plan, trial, alert in (
+            (Plan((self.route,)), False, self.alert),
+            (self.plan, True, self.alert),
+            (replace(self.plan, production=False, shiny_enter_home=False), False, self.alert),
+            (self.plan, False, RoutePause("pause", None)),
+        ):
+            self.host.trial = trial
+            self.host._load(plan)
+            with self.assertRaises(RoutePause):
+                self.encounter(alert)
+            self.assertFalse(self.host.queue.state.home_only)
+        self.assertEqual(self.executor.pause.call_count, 4)
+        self.host._switch_home.assert_not_called()
+
+    def test_single_route_still_pauses(self):
+        with self.assertRaises(ShinyAlert):
+            self.detect(None)
+        self.executor.pause.assert_called_once()
+        self.host._switch_home.assert_not_called()
+
+    def test_failed_release_prevents_travel_and_production(self):
+        self.host._load(self.plan)
+        self.executor.interaction.send_key_up.return_value = False
+        with self.assertRaises(RouteInputReleaseError):
+            self.encounter()
+        self.host._switch_home.assert_not_called()
+        self.assertFalse(self.host.queue.state.home_only)
+
+    def test_home_only_ignores_scheduled_routes_and_allows_new_production(self):
+        timed = Member("route", "timed", schedule=Schedule(clock="08:00"))
+        self.host._load(replace(self.plan, members=(self.route, timed), offset=0))
+        self.encounter()
+        q = self.host.queue
+        now = datetime(2026, 1, 1, 8, tzinfo=UTC).timestamp()
+        self.assertIsNone(q.select(now))
+        self.assertIsNone(q.next_at)
+        self.assertEqual(q.select(now, production=True), PRODUCTION.id)
+        self.assertEqual(q.state.history[timed.id].last_slot, -1)
+
+    def test_no_route_retry_or_production_after_failed_home_entry(self):
+        self.host._load(self.plan)
+        self.host._switch_home.side_effect = WaitFailedException("no loading screen")
+        with self.assertRaises(WaitFailedException):
+            self.encounter()
+        self.assertFalse(self.host.queue.state.home_only)
+        self.assertIsNone(self.host.queue_context)
+        self.assertEqual(self.host._switch_home.call_count, 1)
 
 
 class QueueRecoveryCase(QueueFixture):
@@ -1698,6 +1812,22 @@ class GuiCase(QueueFixture):
         self.assertEqual(dlg.pages.verticalScrollBar().value(), 0)
         self.assertTrue(dlg.mode.isVisible())
         self.assertFalse(dlg.clock.isVisible())
+
+    def test_shiny_options_are_opt_in_and_saved_with_the_plan(self):
+        def select(dialog):
+            boxes = {box.text(): box for box in dialog.findChildren(QCheckBox)}
+            for label in ("发现闪光后按 H 进入家园脱战", "发现闪光后仅继续家园排产"):
+                self.assertFalse(boxes[label].isChecked())
+                boxes[label].click()
+            return True
+
+        with patch("src.gui.super_queue_tab.Dialog.exec", select):
+            self.tab._settings()
+        path = self.root / "shiny.json"
+        save_plan("shiny", self.tab.plan, path)
+        plan = load_plan("shiny", path)
+        self.assertTrue(plan.shiny_enter_home)
+        self.assertTrue(plan.shiny_home_only)
 
     def test_production_defaults_on_but_respects_saved_opt_out_and_trial(self):
         self.assertTrue(self.tab.plan.production)
