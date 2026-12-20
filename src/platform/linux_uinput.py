@@ -231,7 +231,7 @@ class LinuxInputBackend:
             prefix = platform_config.UINPUT_NAME_PREFIX
             abs_max = platform_config.UINPUT_ABS_MAX
             self._abs_mouse = UInput(
-                {
+                {  # ty: ignore[invalid-argument-type]  # python-evdev accepts (code, AbsInfo) tuples for EV_ABS
                     ecodes.EV_KEY: [ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE],
                     ecodes.EV_ABS: [
                         (ecodes.ABS_X, AbsInfo(0, 0, abs_max, 0, 0, 0)),

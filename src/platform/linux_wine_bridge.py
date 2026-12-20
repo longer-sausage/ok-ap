@@ -165,7 +165,7 @@ def split_mouse_rel_steps(
     return max(1, int(requested_steps), min_needed)
 
 
-def _parse_hex_hwnd(value: Any) -> int:
+def _parse_hex_hwnd(value: int | str | None) -> int:
     if isinstance(value, int):
         return value
     s = str(value or "").strip()
@@ -300,7 +300,9 @@ class WineBridgeBackend:
         _, _, _, _, cw, ch, _ = x11.get_window_bounds(wid)
 
         exact = [
-            w for w in windows if title and str(w.get("title", "")).strip() == title and w.get("width") == cw and w.get("height") == ch
+            w
+            for w in windows
+            if title and str(w.get("title", "")).strip() == title and w.get("width") == cw and w.get("height") == ch
         ]
         if exact:
             return exact[0]
@@ -443,9 +445,7 @@ class WineBridgeBackend:
                 return None
             if self._is_connected() and wid_int in self._hwnd_map:
                 cached = self._client_rects.get(wid_int)
-                if cached is not None and (
-                    x11_bounds is None or self._x11_bounds_snapshot.get(wid_int) == x11_bounds
-                ):
+                if cached is not None and (x11_bounds is None or self._x11_bounds_snapshot.get(wid_int) == x11_bounds):
                     return cached
                 try:
                     resp = self._rpc_locked({"cmd": "list_windows"})

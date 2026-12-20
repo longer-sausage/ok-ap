@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import logging
+import sys
 import time
 from functools import wraps
 from threading import RLock
@@ -15,7 +16,7 @@ from src.platform import IS_LINUX, IS_WINDOWS
 from src.platform import config as platform_config
 from src.platform import window as platform_window
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import pywintypes
     import win32api
     import win32con
@@ -119,7 +120,7 @@ _GAME_INTERACTION_BASE = BaseInteraction if IS_LINUX else PostMessageInteraction
 
 
 class GameInteraction(_GAME_INTERACTION_BASE):
-    """本机键鼠交互层；Linux 实现契约见 docs/INTERFACE_LINUX.md §1.4 与任务书 §2.1。"""
+    """本机键鼠交互层；Linux 实现契约见 docs/INTERFACE_LINUX.md §1.4。"""
 
     def __init__(self, *args, **kwargs):
         if IS_LINUX:

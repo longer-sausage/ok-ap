@@ -74,7 +74,7 @@ class TestLinuxPatchIntegration(unittest.TestCase):
                 "child_session": {"resolution": (1920, 1080)},
             }
             dm = dm_module.DeviceManager(app_cfg, exit_event=exit_event)
-            self.assertIsNotNone(dm.windows_capture_config)
+            assert dm.windows_capture_config is not None
             self.assertEqual(dm.windows_capture_config["exe"], ["AzurPromilia.exe"])
             self.assertIsNone(dm.child_session_config)
             self.assertFalse(dm.in_child_session)
@@ -465,7 +465,9 @@ class TestLinuxWorkshopCryptoAndCloudBrowser(unittest.TestCase):
                         ctx = (
                             patch("src.patches.screenshot_sidecar.find_linux_font_path", return_value="")
                             if mocked_font_path == ""
-                            else patch("src.patches.screenshot_sidecar.find_linux_font_path", wraps=find_linux_font_path)
+                            else patch(
+                                "src.patches.screenshot_sidecar.find_linux_font_path", wraps=find_linux_font_path
+                            )
                         )
                         with ctx:
                             shot = ok_screenshot.Screenshot(exit_event, debug=False)
@@ -480,7 +482,7 @@ class TestLinuxWorkshopCryptoAndCloudBrowser(unittest.TestCase):
             # 3. MainWindow._system_accent / _get_dwm_accent_color skip Windows rotypes/dwmapi noise on Linux
             import ok.ui.qt.MainWindow as main_window_mod
 
-            self.assertIsNone(main_window_mod.MainWindow._system_accent(SimpleNamespace()))
+            self.assertIsNone(main_window_mod.MainWindow._system_accent(SimpleNamespace()))  # ty: ignore[invalid-argument-type]  # test double
             self.assertIsNone(main_window_mod.MainWindow._get_dwm_accent_color())
             self.assertNotIn("WINDIR", os.environ)
             self.assertFalse(hasattr(ctypes, "windll"))
@@ -533,7 +535,7 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
             get_window_title=lambda _wid: "AzurPromilia",
             get_window_bounds=lambda _wid: (0, 0, 3840, 2400, 3840, 2400, 1.0),
         )
-        backend = WineBridgeBackend(x11=fake_x11)
+        backend = WineBridgeBackend(x11=fake_x11)  # ty: ignore[invalid-argument-type]  # test double
         calls: list[dict] = []
 
         def fake_rpc(payload):
@@ -545,7 +547,15 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
                 return {
                     "ok": True,
                     "windows": [
-                        {"hwnd": "0x20122", "title": "AzurPromilia", "class": "UnityWndClass", "x": 10, "y": 20, "width": 3840, "height": 2400}
+                        {
+                            "hwnd": "0x20122",
+                            "title": "AzurPromilia",
+                            "class": "UnityWndClass",
+                            "x": 10,
+                            "y": 20,
+                            "width": 3840,
+                            "height": 2400,
+                        }
                     ],
                 }
             return {"ok": True}
@@ -649,10 +659,10 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
 
         fake_x11 = SimpleNamespace(is_wine_window=lambda _wid: False)
         with patch.dict(os.environ, {"OK_AP_LINUX_INPUT": "uinput"}):
-            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))
+            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))  # ty: ignore[invalid-argument-type]  # test double
         with patch.dict(os.environ, {"OK_AP_LINUX_INPUT": "auto"}):
-            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))
-            self.assertIsNone(resolve_wine_bridge_for_window(0, x11=fake_x11))
+            self.assertIsNone(resolve_wine_bridge_for_window(42, x11=fake_x11))  # ty: ignore[invalid-argument-type]  # test double
+            self.assertIsNone(resolve_wine_bridge_for_window(0, x11=fake_x11))  # ty: ignore[invalid-argument-type]  # test double
 
     def test_client_rect_crop_caching_and_refresh(self):
         from src.platform.linux_wine_bridge import WineBridgeBackend
@@ -675,13 +685,13 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
             get_window_title=lambda _wid: "AzurPromilia",
             get_window_bounds=lambda _wid: state["x11_bounds"],
         )
-        backend = WineBridgeBackend(x11=fake_x11)
+        backend = WineBridgeBackend(x11=fake_x11)  # ty: ignore[invalid-argument-type]  # test double
 
         def fake_rpc(payload):
             nonlocal list_calls
             if payload["cmd"] == "list_windows":
                 list_calls += 1
-                return {"ok": True, "windows": [dict(state["wine_win"])]}
+                return {"ok": True, "windows": [dict(state["wine_win"])]}  # ty: ignore[no-matching-overload]  # dict test fixture
             return {"ok": True}
 
         backend._hwnd_map[0x5C00003] = "0x50160"
@@ -776,5 +786,3 @@ class TestLinuxWineBridgeBackend(unittest.TestCase):
             cap._grabber.grab.return_value = fake_frame
             self.assertIs(cap.do_get_frame(), fake_frame)
             cap._grabber.grab.assert_called_once_with(wid, x=3, y=29, width=2560, height=1440)
-
-

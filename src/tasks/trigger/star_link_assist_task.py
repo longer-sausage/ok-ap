@@ -41,6 +41,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from time import monotonic
 
@@ -55,11 +56,11 @@ from src.image.glow_target_detector import (
     GLOW_COLOR_LABELS,
     GlowTargetDetector,
 )
-from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import IS_LINUX
 from src.platform.window import get_foreground_window
 from src.tasks.trigger.star_link_state import set_star_link_visible
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import win32con
     import win32gui
     from pynput import keyboard
@@ -85,8 +86,8 @@ E_TOGGLE_DEBOUNCE = 0.2  # 秒，防止一次物理按键触发多次 toggle
 SCENE_POLL_INTERVAL = 0.1  # 秒，常驻 Handler 维护识别状态的轮询间隔
 E_TOGGLE_MAX_AGE = 2 * SCENE_POLL_INTERVAL
 E_VK = ord("E")
-INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if IS_WINDOWS else (0x10 | 0x02)
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if IS_WINDOWS else (0x0100, 0x0104)
+INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if sys.platform == "win32" else (0x10 | 0x02)
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if sys.platform == "win32" else (0x0100, 0x0104)
 
 
 class _LinuxKeySubscription:

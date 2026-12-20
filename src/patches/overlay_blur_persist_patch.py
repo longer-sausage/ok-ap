@@ -9,6 +9,7 @@ Adapted for ok-script 3.0.27:
   patches immediately when disabled while idle.
 """
 
+import sys
 from collections.abc import Callable
 from functools import wraps
 from typing import Protocol, cast
@@ -18,9 +19,7 @@ from ok import og
 from ok.util.blur import get_blur_rects
 from ok.util.config import Config
 
-from src.platform import IS_WINDOWS
-
-if IS_WINDOWS:
+if sys.platform == "win32":
     from ok.ui.overlay import Win32GdiOverlay, win32_gdi
 else:
     Win32GdiOverlay = None  # type: ignore[assignment]
@@ -55,7 +54,7 @@ def install_overlay_blur_persist_patch():
     global _PATCH_INSTALLED
     if _PATCH_INSTALLED:
         return
-    if not IS_WINDOWS:
+    if sys.platform != "win32":
         _PATCH_INSTALLED = True
         return
     cls = Win32GdiOverlay

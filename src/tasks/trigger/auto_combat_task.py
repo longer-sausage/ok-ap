@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 
 from ok import Handler, Logger, TriggerTask
@@ -22,12 +23,12 @@ from src.combat.flash_response import FlashSignal
 from src.core.base_game_task import BaseGameTask
 from src.core.config_migration import FLASH_MIGRATION_KEY, FLASH_MIGRATION_VERSION, migrate_flash_defense_config
 from src.icons import Icons
-from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import IS_LINUX
 from src.platform.window import get_foreground_window
 from src.tasks.trigger.combat_disable_link import register_combat_task
 from src.tasks.trigger.star_link_state import is_star_link_visible
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import win32con
     import win32gui
     from pynput import keyboard
@@ -53,8 +54,8 @@ FORCE_SECONDS = 3.0
 
 # 物理按键：E / R。
 SKILL_VKS = (ord("E"), ord("R"))
-INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if IS_WINDOWS else (0x10 | 0x02)
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if IS_WINDOWS else (0x0100, 0x0104)
+INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if sys.platform == "win32" else (0x10 | 0x02)
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if sys.platform == "win32" else (0x0100, 0x0104)
 FORCE_POLL_INTERVAL = 0.05  # 秒：禁用态需要常驻泵消费按键，run() 此时不会执行
 
 

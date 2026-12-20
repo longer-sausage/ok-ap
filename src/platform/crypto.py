@@ -46,7 +46,9 @@ def _load_or_create_key(path: Path, *, create: bool) -> bytes:
         tmp_path = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
         fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            os.fchmod(fd, 0o600)
+            fchmod = getattr(os, "fchmod", None)
+            if fchmod is not None:
+                fchmod(fd, 0o600)
             os.write(fd, key)
             os.fsync(fd)
         except Exception:

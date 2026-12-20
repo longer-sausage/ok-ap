@@ -1,6 +1,7 @@
 """ok-script 3.0.27 的窗口捕获兼容处理。升级框架时复核能力检查和取帧入口。"""
 
 import ctypes
+import sys
 from collections.abc import Callable
 from contextlib import ExitStack, suppress
 from typing import Protocol, cast
@@ -15,7 +16,7 @@ from src.platform import IS_WINDOWS
 
 logger = Logger.get_logger(__name__)
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     from ctypes import wintypes
 
     import win32gui

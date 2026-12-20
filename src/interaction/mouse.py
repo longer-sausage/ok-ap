@@ -7,11 +7,11 @@ import time
 from collections.abc import Callable
 from functools import wraps
 
-from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import IS_LINUX
 from src.platform import config as platform_config
 from src.platform import window as platform_window
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import ctypes.wintypes
 
     import win32api
@@ -33,6 +33,7 @@ user32 = _load_user32()
 
 # Windows 鼠标事件：相对移动
 MOUSEEVENTF_MOVE = 0x0001
+
 
 def _linux_x11():
     from src.platform.linux_x11 import get_default_x11_backend
@@ -224,7 +225,7 @@ def smooth_drag(
         if IS_LINUX:
             if bridge is not None:
                 bridge.mouse_move_abs(x, y)
-            else:
+            elif inp is not None:
                 inp.mouse_move_abs(x, y)
         else:
             user32.SetCursorPos(x, y)

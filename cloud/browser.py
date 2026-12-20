@@ -2,9 +2,9 @@
 
 import asyncio
 import json
-import logging
 import os
 import shutil
+import sys
 import threading
 import time
 from concurrent.futures import CancelledError
@@ -25,6 +25,13 @@ from cloud.browser_input import BrowserInput
 from src.platform import IS_LINUX, IS_WINDOWS
 from src.platform import config as platform_config
 from src.platform.window import find_windows_by_pid, get_foreground_window, is_window_iconic
+
+if sys.platform == "win32":
+    import win32gui
+    import win32process
+else:
+    win32gui = None
+    win32process = None
 
 
 def find_linux_browser(explicit: str | Path | None = None) -> Path | None:
@@ -60,6 +67,7 @@ def find_linux_browser(explicit: str | Path | None = None) -> Path | None:
             if resolved.is_file() and os.access(resolved, os.X_OK):
                 return resolved
     return None
+
 
 logger = get_std_logger(__name__)
 
@@ -398,9 +406,6 @@ class BrowserSession(BrowserCaptureMethod):
             if last_candidate:
                 return last_candidate
             raise RuntimeError("无法确定云游戏专用浏览器窗口")
-
-        import win32gui
-        import win32process
 
         def collect(hwnd, found):
             if (

@@ -145,7 +145,7 @@ class TestCombatEventInterfaces(unittest.TestCase):
         self.assertGreater(current.last_perform_end, 0)
         choose_switch.assert_called_once_with(current)
 
-@unittest.skipUnless(sys.platform == "win32", "Windows-only test")
+    @unittest.skipUnless(sys.platform == "win32", "Windows-only test")
     def test_middle_click_focus_loss_does_not_send_or_preempt(self):
         task = EventTestTask()
         hwnd_window = SimpleNamespace(hwnd=42, top_hwnd=None, visible_monitors=[])

@@ -1,3 +1,4 @@
+import sys
 import time
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -12,6 +13,15 @@ from src.interaction.cloud_game import CloudCapture
 from src.platform import IS_LINUX
 from src.platform import config as platform_config
 from src.platform.window import get_foreground_window, is_window, is_window_iconic
+
+if sys.platform == "win32":
+    import pywintypes
+    import win32gui
+    import win32process
+else:
+    pywintypes = None
+    win32gui = None
+    win32process = None
 
 
 class ManualCaptureError(RuntimeError):
@@ -173,9 +183,6 @@ def find_game_hwnd(
                 area = max(0, info.width) * max(0, info.height)
                 candidates.append((info.wid == preferred_hwnd, info.wid == foreground_hwnd, area, info.wid))
         else:
-            import pywintypes
-            import win32gui
-            import win32process
 
             def collect(hwnd, _, candidates=candidates, foreground_hwnd=foreground_hwnd):
                 """Collect candidate window handles matching the configured criteria."""

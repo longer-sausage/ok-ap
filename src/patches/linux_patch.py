@@ -318,7 +318,9 @@ class _LinuxWin32ConProxy:
     SW_RESTORE = 9
 
 
-def _linux_get_crop_point(frame_width: int, frame_height: int, target_width: int, target_height: int) -> tuple[int, int]:
+def _linux_get_crop_point(
+    frame_width: int, frame_height: int, target_width: int, target_height: int
+) -> tuple[int, int]:
     x = round((frame_width - target_width) / 2)
     y = (frame_height - target_height) - x
     return x, y
@@ -631,7 +633,7 @@ def _linux_kill_exe(relative_path=None, abs_path=None) -> None:
         if matched:
             with suppress(ProcessLookupError, PermissionError, OSError):
                 logger.info(f"Killing Linux process pid={pid} matching {raw_target}")
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, getattr(signal, "SIGKILL", 9))
 
 
 class _ExitEventProxy:
@@ -698,7 +700,7 @@ def _patch_ok_framework() -> None:
     )
 
     # 1. ok.util.window._native_backend -> LinuxWindowBackend
-    ok_window._native_backend = _get_linux_window_backend
+    ok_window._native_backend = _get_linux_window_backend  # ty: ignore[invalid-assignment]  # runtime monkey-patch
 
     # 加载经由 meta_path 拦截器适配的 browser / windows_graphics 模块
     browser_mod = importlib.import_module("ok.device.capture_methods.browser")
@@ -721,11 +723,11 @@ def _patch_ok_framework() -> None:
 
     dm_module.HwndWindow = LinuxHwndWindow
     dm_module.BrowserCaptureMethod = browser_mod.BrowserCaptureMethod
-    dm_module.BrowserWindowAdapter = browser_mod.BrowserWindowAdapter
+    dm_module.BrowserWindowAdapter = browser_mod.BrowserWindowAdapter  # ty: ignore[missing-attribute]  # runtime monkey-patch
     dm_module.update_capture_method = linux_update_capture_method
     dm_module.find_hwnd = LinuxWindowBackend.find_hwnd
     dm_module.windows_graphics_available = LinuxWindowBackend.windows_graphics_available
-    dm_module._running_in_child_session = lambda: False
+    dm_module._running_in_child_session = lambda: False  # ty: ignore[invalid-assignment]  # runtime monkey-patch
 
     # 4. DeviceManager.__init__ 保留 app_config["windows"] 且强制关闭 child_session
     if not getattr(dm_module.DeviceManager.__init__, "_ok_ap_linux_patched", False):
@@ -751,7 +753,7 @@ def _patch_ok_framework() -> None:
             self.child_session_config = None
             self.in_child_session = False
 
-        _linux_dm_init._ok_ap_linux_patched = True  # type: ignore[attr-defined]
+        _linux_dm_init._ok_ap_linux_patched = True  # ty: ignore[missing-attribute]  # patch guard flag
         dm_module.DeviceManager.__init__ = _linux_dm_init  # type: ignore[method-assign]
 
         orig_dm_close = dm_module.DeviceManager.close
@@ -768,12 +770,12 @@ def _patch_ok_framework() -> None:
         dm_module.DeviceManager.close = _linux_dm_close  # type: ignore[method-assign]
 
     # 5. ok.core.start_controller.is_admin -> True
-    start_controller.is_admin = _linux_is_admin
+    start_controller.is_admin = _linux_is_admin  # ty: ignore[invalid-assignment]  # runtime monkey-patch
     start_controller.BrowserCaptureMethod = browser_mod.BrowserCaptureMethod
 
     # 6. ok.util.process.kill_exe -> Linux /proc exe+cmdline 实现
-    ok_process.kill_exe = _linux_kill_exe
-    dm_module.kill_exe = _linux_kill_exe
+    ok_process.kill_exe = _linux_kill_exe  # ty: ignore[invalid-assignment]  # runtime monkey-patch
+    dm_module.kill_exe = _linux_kill_exe  # ty: ignore[invalid-assignment]  # runtime monkey-patch
 
     # 7. 若 ok.core.screenshot / ok.ui.qt.MainWindow 已提前加载，立即补齐 Linux 补丁
     for mod_name, hook in _POST_EXEC_OK_HOOKS.items():

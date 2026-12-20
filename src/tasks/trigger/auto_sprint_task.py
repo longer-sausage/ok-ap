@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from dataclasses import dataclass, field
 from functools import partial
@@ -14,11 +15,11 @@ from src.core.base_game_task import BaseGameTask
 from src.icons import Icons
 from src.interaction.game_interaction import keyboard_key
 from src.interaction.key_mapping import key_mapping
-from src.platform import IS_LINUX, IS_WINDOWS
+from src.platform import IS_LINUX
 from src.platform.window import get_foreground_window
 from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint, set_sprint_suppression
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import win32con
     import win32gui
     from pynput import keyboard
@@ -47,10 +48,12 @@ INTERVALS = {
 }
 KEY_DOWN_SECONDS = 0.02
 
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if IS_WINDOWS else (0x0100, 0x0104)
-KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP) if IS_WINDOWS else (0x0101, 0x0105)
-SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT) if IS_WINDOWS else (0x10, 0xA0, 0xA1)
-INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if IS_WINDOWS else (0x10 | 0x02)
+KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN) if sys.platform == "win32" else (0x0100, 0x0104)
+KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP) if sys.platform == "win32" else (0x0101, 0x0105)
+SHIFT_VKS = (
+    (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT) if sys.platform == "win32" else (0x10, 0xA0, 0xA1)
+)
+INJECTED = (win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED) if sys.platform == "win32" else (0x10 | 0x02)
 
 
 class _LinuxKeySubscription:
@@ -220,7 +223,9 @@ class _SprintInput:
                     # 全部 Shift 已松开：恢复自动战斗的 E/R 强制启动。
                     set_sprint_suppression(False)
         if suppress:
-            self.listener.suppress_event()
+            suppress_event = getattr(self.listener, "suppress_event", None)
+            if suppress_event is not None:
+                suppress_event()
         return False
 
     def _can_send(self, hold: _ShiftHold) -> bool:

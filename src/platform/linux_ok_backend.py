@@ -245,8 +245,10 @@ class LinuxWindowBackend:
             percent = (cw * ch) / parent_area if parent_area > 0 else 0.0
             x_offset = cx - biggest[4]
             y_offset = cy - biggest[5]
-            if (support and percent >= 0.7) or (frame_width > 0 and cw == frame_width) or (
-                frame_height > 0 and ch == frame_height
+            if (
+                (support and percent >= 0.7)
+                or (frame_width > 0 and cw == frame_width)
+                or (frame_height > 0 and ch == frame_height)
             ):
                 ratio_matches.append((diff, (x_offset, y_offset, cw, ch)))
         if ratio_matches:
@@ -720,7 +722,7 @@ class LinuxHwndWindow:
                         with suppress(Exception):
                             from ok.core.events import communicate
 
-                            communicate.notification.emit(
+                            communicate.notification.emit(  # ty: ignore[missing-attribute]  # dynamic EventBus signal
                                 "Paused because game window is minimized or out of screen!",
                                 None,
                                 True,
@@ -743,12 +745,12 @@ class LinuxHwndWindow:
                             from ok.core.notifications import alert_info
 
                             alert_info("Auto exit because game exited", True)
-                            communicate.quit.emit()
+                            communicate.quit.emit()  # ty: ignore[missing-attribute]  # dynamic EventBus signal
                     else:
                         with suppress(Exception):
                             from ok.core.events import communicate
 
-                            communicate.notification.emit("Game Exited", None, True, True, None, None, None)
+                            communicate.notification.emit("Game Exited", None, True, True, None, None, None)  # ty: ignore[missing-attribute]  # dynamic EventBus signal
                     self.hwnd = 0
                     visible = False
 
@@ -797,12 +799,12 @@ class LinuxHwndWindow:
                             with suppress(Exception):
                                 from ok.core.events import communicate
 
-                                communicate.adb_devices.emit(True)
+                                communicate.adb_devices.emit(True)  # ty: ignore[missing-attribute]  # dynamic EventBus signal
                     capture_x, capture_y = self.get_capture_origin()
                     with suppress(Exception):
                         from ok.core.events import communicate
 
-                        communicate.window.emit(
+                        communicate.window.emit(  # ty: ignore[missing-attribute]  # dynamic EventBus signal
                             self.visible,
                             capture_x,
                             capture_y,
@@ -934,7 +936,7 @@ def linux_update_capture_method(
     hwnd,
     exit_event=None,
     selected_method=None,
-) -> X11ShmCaptureMethod | None:
+) -> BaseWindowsCaptureMethod | None:
     """见 docs/INTERFACE_LINUX.md §1.6 与 §5。"""
     try:
         raw_prefs = list((config or {}).get("capture_method") or [])
@@ -949,7 +951,9 @@ def linux_update_capture_method(
             if fallback_name not in method_preferences:
                 method_preferences.append(fallback_name)
 
-        resolved_exit = exit_event if exit_event is not None else (getattr(hwnd, "app_exit_event", None) or threading.Event())
+        resolved_exit = (
+            exit_event if exit_event is not None else (getattr(hwnd, "app_exit_event", None) or threading.Event())
+        )
 
         for method_name in method_preferences:
             target_cls = LINUX_CAPTURE_METHODS.get(method_name)

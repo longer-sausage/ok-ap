@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import struct
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager, suppress
@@ -30,7 +31,7 @@ from ok.device.interaction_methods.child_session import ChildSessionInteraction
 from src.interaction.key_mapping import key_mapping, normalize_key
 from src.platform import IS_WINDOWS
 
-if IS_WINDOWS:
+if sys.platform == "win32":
     import winreg
 else:
     winreg = None  # type: ignore[assignment]

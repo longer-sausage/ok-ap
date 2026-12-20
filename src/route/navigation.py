@@ -1,6 +1,7 @@
 """Teach and repeat measured movement, including camera-pitched flight and dismounts."""
 
 import math
+import sys
 import time
 from bisect import bisect_right
 from collections import deque
@@ -22,6 +23,13 @@ from src.image.team_portraits import read_team_hud
 from src.interaction.child_session import child_session_window_id, is_child_session_window
 from src.interaction.key_mapping import key_mapping
 from src.platform.window import get_async_key_state, get_foreground_window
+
+if sys.platform == "win32":
+    import win32api
+    import win32gui
+else:
+    win32api = None
+    win32gui = None
 from src.route.store import POINT_RADIUS, Route, RoutePose
 
 if TYPE_CHECKING:
@@ -495,8 +503,12 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 key = get_async_key_state(key_mapping.recording_vk("space"))
                 if not had_focus:
                     key &= 0x8000  # Ignore the previous-press bit left by another window.
-                descending = bool(get_async_key_state(key_mapping.recording_vk("ctrl")) & 0x8000)
-                steering = any(get_async_key_state(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
+                if sys.platform == "win32":
+                    descending = bool(win32api.GetAsyncKeyState(key_mapping.recording_vk("ctrl")) & 0x8000)
+                    steering = any(win32api.GetAsyncKeyState(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
+                else:
+                    descending = bool(get_async_key_state(key_mapping.recording_vk("ctrl")) & 0x8000)
+                    steering = any(get_async_key_state(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
             had_focus = focused
             position = locator.locate(frame, radius=42 if first else 24)
             if first and (position is None or not route.can_start(index, position)):
@@ -606,7 +618,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
             return bool(self.hwnd.exists and self.hwnd.is_foreground())
         hwnd = getattr(self.hwnd, "hwnd", None)
         return bool(hwnd) and (
-            hwnd == get_foreground_window()
+            hwnd == (win32gui.GetForegroundWindow() if sys.platform == "win32" else get_foreground_window())
             or hwnd == getattr(getattr(self.executor, "interaction", None), "background_route_hwnd", None)
         )
 

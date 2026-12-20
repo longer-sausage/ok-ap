@@ -573,7 +573,8 @@ def resolve_x11_env(display_name: str | None = None) -> tuple[str, str | None]:
     if xauth:
         return display, xauth
 
-    uid = os.getuid()
+    getuid = getattr(os, "getuid", None)
+    uid = getuid() if getuid is not None else 0
     mutter_candidates = glob.glob(f"/run/user/{uid}/.mutter-Xwaylandauth.*")
     readable_mutter: list[tuple[float, str]] = []
     for path in mutter_candidates:
@@ -1582,7 +1583,9 @@ class X11ShmGrabber:
         self._alloc_key = key
         return True
 
-    def _grab_xgetimage(self, backend: X11Backend, wid: int, x: int, y: int, width: int, height: int) -> np.ndarray | None:
+    def _grab_xgetimage(
+        self, backend: X11Backend, wid: int, x: int, y: int, width: int, height: int
+    ) -> np.ndarray | None:
         libs = backend._libs
         with backend._lock, backend._trap_errors(sync=True) as err:
             ximage = libs.x11.XGetImage(
@@ -1625,8 +1628,10 @@ class X11ShmGrabber:
             if iw <= 0 or ih <= 0:
                 return None
 
-            visual = int(attrs.visual) if attrs.visual else int(
-                backend._libs.x11.XDefaultVisual(backend.display, backend.screen)
+            visual = (
+                int(attrs.visual)
+                if attrs.visual
+                else int(backend._libs.x11.XDefaultVisual(backend.display, backend.screen))
             )
             depth = int(attrs.depth)
 
