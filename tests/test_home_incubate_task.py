@@ -161,6 +161,30 @@ class HomeIncubateTests(unittest.TestCase):
         self.assertEqual(self.scroll.call_count, 3)
         self.click.assert_not_called()
 
+    def test_preview_timeout_rescans_fresh_eggs_from_original_prefix(self):
+        fresh = self.ready.copy()
+        # 刷新后可孵化的蛋移到第一格，不能沿用上次扫描时跳过的格数。
+        fresh[184:325, 530:1200] = self.empty[184:325, 530:1200]
+        paste(fresh, "available", 529, 184)
+        self.task.loop = Mock(side_effect=[iter((self.other,)), iter(()), iter((fresh, fresh)), iter((fresh,))])
+        egg = self.inc._select_next(self.other, 4)
+        self.assertEqual(egg and egg.x, 586)
+        self.assertEqual(self.inc._occupied_prefix, 0)
+        self.click.assert_not_called()
+
+    def test_preview_timeout_stops_if_free_slots_changed(self):
+        self.task.loop = Mock(side_effect=[iter(()), iter((self.started, self.started))])
+        with self.assertRaisesRegex(WaitFailedException, "未能确认选中的奇波蛋可以孵化"):
+            self.inc._select_next(self.other, 4)
+        self.click.assert_not_called()
+
+    def test_preview_timeout_only_retries_once(self):
+        self.task.loop = Mock(side_effect=[iter(()), iter((self.other, self.other)), iter(())])
+        with self.assertRaisesRegex(WaitFailedException, "未能确认选中的奇波蛋可以孵化"):
+            self.inc._select_next(self.other, 4)
+        self.assertEqual(self.task.loop.call_count, 3)
+        self.click.assert_not_called()
+
     def test_new_placement_skips_across_stations_and_refreshes_after_reordering(self):
         inc = self.inc
         inc.started = 1
