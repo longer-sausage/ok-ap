@@ -1120,6 +1120,9 @@ AudioTemplate.from_fingerprint(output)
 #### 千代示例
 
 按上节步骤从实机声音制作两份模板，放在战斗方案自己的 `audio/` 子目录。
+制作普攻末段模板时，将 `from_wav()` 的 `name` 设为 `chiyo_normal_finisher`。
+制作二段蓄力模板时，将 `name` 设为 `chiyo_charge_2`。
+导出脚本用该名称生成 `.npz` 文件名，同时写入文件内部供 `poll()` 查询。
 将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
 本机共享的模板可以存放在 `user_data/audio/`，由方案指定加载路径。
 二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
@@ -1153,6 +1156,8 @@ def listen_for_chiyo(combat):
         charge_two = AudioTemplate.from_fingerprint(
             PLAN_AUDIO / f"{CHARGE_TWO}.npz"
         )
+        if (finisher.name, charge_two.name) != (FINISHER, CHARGE_TWO):
+            raise ValueError("请按文档设置两个模板的内部名称")
     except (OSError, ValueError) as exc:
         combat.task.log_info(f"无法加载千代音效模板，使用定时蓄力。{exc}")
         return None
