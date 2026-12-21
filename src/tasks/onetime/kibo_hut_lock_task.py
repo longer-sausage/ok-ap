@@ -7,8 +7,9 @@
 - 从当前页扫到第 N 页；六维任一项达标、或名字命中即锁定。名字支持前缀匹配
   （填"森彩灵蝶"命中"星彩森彩灵蝶"）、繁简互转、英文忽略大小写；可用周本
   （阿玛尔蒂亚、柯瑞夏）、珍迹（绒心布里尼、星云伊欧）预设。
-- 默认绝不解锁；仅在显式开启双重确认后，才解锁"未达标且非奇特且名字未命中"
-  的奇波。名字命中的奇波、玩家手动锁定的奇波永不解锁。
+- 默认绝不解锁；仅在显式开启双重确认后，才解锁"未达标且非奇特、名字未命中、
+  且不在永不解锁名单"的奇波。画面无法区分锁定来源，故手动锁定或想保留的奇波
+  需填入「永不解锁名单」；解锁前必须成功读到名字并核对名单，读不到就跳过。
 - 奇特奇波（单独闪光/单独异色/闪光星彩/闪光异色等全部组合）防呆：无论属性
   是否达标都强制上锁——即使被筛选清理或手动解锁过，属性管理也会重新锁上，
   防止珍贵奇波被误解锁后遗漏。已是锁定态则保持，不重复点击。
@@ -82,6 +83,10 @@ GRADE_OPTIONS = ("关闭", "D", "C", "B", "A", "S", "SS", "SSS")
 GRADE_RANK = {grade: rank for rank, grade in enumerate(GRADE_OPTIONS)}
 # 按名字上锁：用户填的名字用中文逗号或英文逗号分隔。
 NAME_CONFIG_KEY = "按名字上锁（逗号分隔）"
+# 永不解锁名单：用户手动锁定、想保留的奇波填这里。这是可验证的解锁保护规则——
+# 画面只能看到「当前是否锁定」，无法区分锁定来源，故不假称「手动锁定自动除外」，
+# 而是由用户显式列出受保护个体，解锁前逐一核对（审查意见）。
+NEVER_UNLOCK_KEY = "永不解锁名单（逗号分隔）"
 WEEKLY_BOSS_KEY = "预设：上锁周本奇波"
 RARE_PRESET_KEY = "预设：上锁珍迹奇波"
 # 周本奇波预设名字（图片实机确认：阿玛尔蒂亚、柯瑞夏）。
@@ -91,9 +96,11 @@ RARE_PRESET_NAMES = ("绒心布里尼", "星云伊欧")
 
 # OCR 常把花体 S/SS/SSS 读成单个 S；字母表用于识别普通等级。
 _GRADE_RE = re.compile(r"^(SSSS|SSS|SS|S|[A-D])")
-# 页码固定为左下角标题前的两位数字（可改名的是后面的名字，页码不可改）。
-# 只取文本开头连续数字的前两位，避免把改名后的名字里的数字当成页码。
-_PAGE_RE = re.compile(r"(\d+)")
+# 页码固定为左下角标题开头的两位数字（可改名的是后面的名字，页码不可改）。
+# 必须锚定文本开头：像「仓库16」这类标题里出现的数字不是页码；再取前两位，
+# 使「16 123」「08123」仍只解析出 16 / 8。页码体系 01-80，越界一律 None。
+_PAGE_RE = re.compile(r"^(\d+)")
+_PAGE_MIN, _PAGE_MAX = 1, 80
 
 # 六维标签+数值在详情面板上的位置（800x450 基准）：
 # 生命在上、攻击在右上、防御在右下、破韧在下、暴击在左下、超限在左上。
@@ -185,6 +192,14 @@ _BADGE_CELL_DARK_MIN = 0.18
 _BADGE_ROW_SPACING = 68
 # 点击点相对数字牌中心的上移量（基准）：落在立绘/底座上，属于整张奇波卡片。
 _BADGE_CLICK_UP = 20
+# 选中卡片高亮检测：实机点中后该卡背景出现淡青色矩形高亮（H75-105、中低饱和、
+# 高亮度），相邻未选中卡片 cyan 占比约 0-5%，选中的约 18-38%。用「选中状态」而非
+# 名字变化判断点击是否生效，同名不同个体也能逐只处理（审查意见）。
+_SELECT_CARD_HALF_W = 30
+_SELECT_CARD_TOP = 50
+_SELECT_CARD_BOTTOM = 5
+_SELECT_CARD_CYAN_MIN = 0.12
+_SELECT_CARD_LIGHT_MIN = 0.15
 # 格子中心检测框半宽（基准）：约 ±20，覆盖立绘主体、避开相邻格与等级牌。
 _SLOT_DETECT_HALF = 20
 # 有奇波判定：格子中心深色描边像素占比阈值。实机空格严格 0%，有奇波最低 1.5%、
@@ -239,7 +254,7 @@ _EVO_CONTINUE_CLICK = (399, 426)
 _EVO_CONTINUE_TEXTS = ("点击继续", "点击结束")
 # 翻页右箭头（基准）：帧约 (1090,490)。点一次翻到下一页小屋。
 _EVO_NEXT_PAGE_CLICK = (454, 204)
-_EVO_MAX_PAGES = 40  # 最多翻页数，防止异常死循环
+_EVO_MAX_PAGES = 80  # 安全上限覆盖支持的全部 80 页；正常仍由翻页无变化条件提前停止
 
 # 花体等级判定：SSS 花体带紫/粉色（HSV H 130-179），S/SS 为金色（H 8-30）。
 # 金色花体带深棕色描边，而数值是纯金色细线；用描边宽度区分 S/SS 可避开数值干扰。
@@ -265,10 +280,7 @@ def glyph_outline_width(pixels: np.ndarray) -> int:
     从最左描边列起累计，遇连续 ``_OUTLINE_BLANK`` 列无描边即视为花体结束。
     """
     b, g, r = cv2.split(pixels.astype(int))
-    outline = (
-        (r > 60) & (r < 160) & (g > 30) & (g < 110) & (b < 80)
-        & (r > g + 15) & (g > b + 10)
-    )
+    outline = (r > 60) & (r < 160) & (g > 30) & (g < 110) & (b < 80) & (r > g + 15) & (g > b + 10)
     proj = outline.sum(axis=0)
     cols = np.where(proj >= 2)[0]
     if not len(cols):
@@ -320,17 +332,20 @@ def parse_page(text: str) -> int | None:
     """从标题 OCR 文本提取页码，例如 ``08 奇波小屋`` -> ``8``。
 
     小屋名字可被玩家任意改名（文字、数字、留空均可），页码固定是标题开头
-    两位数字。这里只取文本中第一段连续数字的前两位，因此：
-    - ``16 123``（名字改为数字）-> 16
+    两位数字。这里只取文本开头连续数字的前两位，并校验 01-80 范围，因此：
+    - ``16 123`` / ``08123``（名字改为数字、OCR 去空格）-> 16 / 8
     - ``08奇波小屋`` -> 8
+    - ``仓库16``（数字不在开头）-> None
+    - ``99``（越界）-> None
     - ``允许完全访问``（无页码的噪声）-> None
     """
-    match = _PAGE_RE.search(text)
+    match = _PAGE_RE.match(text)
     if not match:
         return None
     digits = match.group(1)
     # 页码体系为 01-80，最多两位；多出的数字属于改名后的名字。
-    return int(digits[:2])
+    page = int(digits[:2])
+    return page if _PAGE_MIN <= page <= _PAGE_MAX else None
 
 
 def matches_requirement(grades: dict[str, str], requirement: dict[str, str]) -> bool:
@@ -383,11 +398,7 @@ def locked_from_pixels(pixels: np.ndarray) -> bool:
     """锁定图标区域的金色像素数量超过阈值时判定为已锁定。"""
     if pixels.ndim != 3 or pixels.shape[2] < 3:
         return False
-    gold = (
-        (pixels[:, :, 2] > 190)
-        & (pixels[:, :, 1] > 120)
-        & (pixels[:, :, 0] < 120)
-    )
+    gold = (pixels[:, :, 2] > 190) & (pixels[:, :, 1] > 120) & (pixels[:, :, 0] < 120)
     return int(np.count_nonzero(gold)) > 30
 
 
@@ -469,6 +480,24 @@ def slot_has_number_badge(pixels: np.ndarray) -> bool:
     return False
 
 
+def selected_card_from_pixels(pixels: np.ndarray) -> bool:
+    """判断一张奇波卡片是否处于「选中」高亮态（实时画面，非截图模板）。
+
+    实机点中卡片后背景变为淡青色矩形，未选中卡片仍是普通草地。用该状态确认
+    点击生效，避免用「详情名字是否变化」判断：同种奇波名字相同，相邻两只点击
+    成功后名字不变，会被旧逻辑误判点空气并反复偏移（审查意见）。
+    """
+    if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3:
+        return False
+    hsv = cv2.cvtColor(pixels, cv2.COLOR_BGR2HSV)
+    hue, sat, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
+    cyan = (hue >= 75) & (hue <= 105) & (sat >= 25) & (value >= 150)
+    light = (value >= 220) & (sat <= 60)
+    # 选中帧实测 cyan≈0.18-0.38、light≈0.25-0.43；未选中 cyan≈0-0.05。
+    # 两个条件同时满足，避免蓝色立绘/高饱和草地单方面误判。
+    return float(cyan.mean()) >= _SELECT_CARD_CYAN_MIN and float(light.mean()) >= _SELECT_CARD_LIGHT_MIN
+
+
 def detect_badge_centers(frame: np.ndarray) -> list[tuple[float, float]]:
     """筛选清理：从实时帧检测每个奇波的「等级数字牌」中心（800x450 基准坐标）。
 
@@ -493,7 +522,7 @@ def detect_badge_centers(frame: np.ndarray) -> list[tuple[float, float]]:
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     sat, val = hsv[:, :, 1], hsv[:, :, 2]
     dark = ((val < _BADGE_DARK_V) & (sat < _BADGE_DARK_S)).astype(np.uint8)
-    rx1, ry1, rx2, ry2 = _BADGE_DETECT_ROI
+    _rx1, ry1, _rx2, ry2 = _BADGE_DETECT_ROI
 
     def cell_score(column: float, y: float) -> float:
         xa = max(0, int((column - _BADGE_CELL_LEFT) * scale_x))
@@ -510,10 +539,7 @@ def detect_badge_centers(frame: np.ndarray) -> list[tuple[float, float]]:
     # 搜索行相位（基准像素），步长 0.5 足以把行中心落在数字牌上。
     for phase in np.arange(0, _BADGE_ROW_SPACING, 0.5):
         rows = [round(y, 1) for y in np.arange(ry1 + phase, ry2, _BADGE_ROW_SPACING)]
-        cells = [
-            (float(column), y) for y in rows for column in columns
-            if cell_score(column, y) > _BADGE_CELL_DARK_MIN
-        ]
+        cells = [(float(column), y) for y in rows for column in columns if cell_score(column, y) > _BADGE_CELL_DARK_MIN]
         total = sum(cell_score(column, y) for y in rows for column in columns)
         key = (len(cells), total)
         if key > best_key:
@@ -523,7 +549,8 @@ def detect_badge_centers(frame: np.ndarray) -> list[tuple[float, float]]:
 
 
 def bottom_row_centers(
-    centers: list[tuple[float, float]], bottom_rows: int | None,
+    centers: list[tuple[float, float]],
+    bottom_rows: int | None,
     gap: float = 20.0,
 ) -> list[tuple[float, float]]:
     """按 y 把数字牌聚成行，只保留最下面 ``bottom_rows`` 行。
@@ -581,7 +608,7 @@ def detect_evolve_dots(frame: np.ndarray) -> list[tuple[float, float]]:
     n, _, stats, cents = cv2.connectedComponentsWithStats(red, 8)
     dots: list[tuple[float, float]] = []
     for i in range(1, n):
-        x, y, w, hgt, area = stats[i]
+        _x, _y, w, hgt, area = stats[i]
         if (
             _EVO_DOT_AREA_MIN <= area <= _EVO_DOT_AREA_MAX
             and _EVO_DOT_WHITE_MIN <= w <= _EVO_DOT_WHITE_MAX
@@ -631,7 +658,7 @@ def evolution_animation_active(frame: np.ndarray) -> bool:
     if float(s.mean()) > _EVO_ANIM_SAT_MEAN_MIN:
         return True
     # 兼容特例：高饱和橙红过场占比极高。
-    orange = ((h >= 3) & (h <= 30) & (s > 120) & (v > 110))
+    orange = (h >= 3) & (h <= 30) & (s > 120) & (v > 110)
     return float(orange.mean()) > _EVO_ANIM_SAT_MIN
 
 
@@ -644,6 +671,8 @@ class KiboHutLockTask(BaseGameTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.tr("奇波管理")
+        # 奇波进化动画等待超时后置 True，阻止继续扫描/翻页（审查意见）。
+        self._evo_aborted = False
         # 顶部说明保持一行；详细规则见模块 docstring 与配置项短描述，
         # 避免窄窗口下说明挤占空间或让配置项描述竖排。
         self.description = self.tr(
@@ -663,6 +692,7 @@ class KiboHutLockTask(BaseGameTask):
                 **dict.fromkeys(STAT_KEYS, "关闭"),
                 "扫描页数": 20,
                 NAME_CONFIG_KEY: "",
+                NEVER_UNLOCK_KEY: "",
                 WEEKLY_BOSS_KEY: False,
                 RARE_PRESET_KEY: False,
                 "⚠️解锁未达标奇波": False,
@@ -683,6 +713,7 @@ class KiboHutLockTask(BaseGameTask):
             *STAT_KEYS,
             "扫描页数",
             NAME_CONFIG_KEY,
+            NEVER_UNLOCK_KEY,
             WEEKLY_BOSS_KEY,
             RARE_PRESET_KEY,
             "⚠️解锁未达标奇波",
@@ -700,17 +731,13 @@ class KiboHutLockTask(BaseGameTask):
                         MODE_EVOLVE: evolve_keys,
                     },
                 },
-                **{
-                    key: {"type": "drop_down", "options": list(GRADE_OPTIONS)}
-                    for key in STAT_KEYS
-                },
+                **{key: {"type": "drop_down", "options": list(GRADE_OPTIONS)} for key in STAT_KEYS},
                 "扫描页数": {"min": 1, "max": 80, "step": 1},
                 "_识别等待(秒)": {"min": 0.1, "max": 2.0, "step": 0.05},
                 NAME_CONFIG_KEY: {"type": "line_edit"},
+                NEVER_UNLOCK_KEY: {"type": "line_edit"},
                 # 双重确认：只有开启了解锁开关，才显示"我已了解风险"确认开关。
-                "⚠️解锁未达标奇波": {
-                    "sub_configs": {True: ["⚠️我已了解解锁风险"]}
-                },
+                "⚠️解锁未达标奇波": {"sub_configs": {True: ["⚠️我已了解解锁风险"]}},
                 FILTER_TYPE_KEY: {"type": "drop_down", "options": list(FILTER_TYPES)},
                 FILTER_NAME_KEY: {"type": "line_edit"},
                 FILTER_UNLOCK_KEY: {"sub_configs": {True: [FILTER_CONFIRM_KEY]}},
@@ -726,6 +753,7 @@ class KiboHutLockTask(BaseGameTask):
                 "扫描页数": self.tr("从当前页扫到该页，最多 80 页。"),
                 "_识别等待(秒)": self.tr("点击后等待详情刷新的秒数。"),
                 NAME_CONFIG_KEY: self.tr("名字逗号分隔，扫到即上锁。"),
+                NEVER_UNLOCK_KEY: self.tr("永不解锁名单，逗号分隔。"),
                 WEEKLY_BOSS_KEY: self.tr("上锁阿玛尔蒂亚、柯瑞夏。"),
                 RARE_PRESET_KEY: self.tr("上锁绒心布里尼、星云伊欧。"),
                 "⚠️解锁未达标奇波": self.tr("危险：解锁未达标的普通奇波！"),
@@ -735,12 +763,8 @@ class KiboHutLockTask(BaseGameTask):
                 FILTER_TYPE_KEY: self.tr("选择要清理的特殊类型。"),
                 FILTER_NAME_KEY: self.tr("名单内奇波强制上锁（即使单独异色/星彩），逗号分隔。"),
                 FILTER_UNLOCK_KEY: self.tr("危险：解锁单独异色/星彩，自动上锁闪光！"),
-                FILTER_CONFIRM_KEY: self.tr(
-                    "我已知晓该功能是专门解锁星彩/闪光奇波使用的，需同时开启才可正常使用。"
-                ),
-                EVOLVE_ENABLE_KEY: self.tr(
-                    "危险：点击所有可进化奇波并点击进化，进化不可逆。"
-                ),
+                FILTER_CONFIRM_KEY: self.tr("我已知晓该功能是专门解锁星彩/闪光奇波使用的，需同时开启才可正常使用。"),
+                EVOLVE_ENABLE_KEY: self.tr("危险：点击所有可进化奇波并点击进化，进化不可逆。"),
                 EVOLVE_CONFIRM_KEY: self.tr(
                     "我已知晓进化可能会导致想要培养的奇波提前进化，进化不可逆，需同时开启才可正常使用"
                 ),
@@ -751,9 +775,7 @@ class KiboHutLockTask(BaseGameTask):
         x1, y1, x2, y2 = coords
         return self.box_of_screen(x1 / 800, y1 / 450, x2 / 800, y2 / 450)
 
-    def _read_grade_info(
-        self, frame
-    ) -> tuple[dict[str, str] | None, dict[str, tuple[str, str]]]:
+    def _read_grade_info(self, frame) -> tuple[dict[str, str] | None, dict[str, tuple[str, str]]]:
         """一次 OCR 同时产出等级与原始文本，避免对同一帧重复识别六维。
 
         旧代码先用 ``_read_grades`` 读等级、再用 ``_read_grade_details`` 读原始
@@ -865,21 +887,40 @@ class KiboHutLockTask(BaseGameTask):
         旧实现用"六维与上一只不同"作为刷新完成的信号：相邻两只六维恰好相同
         时永远等不到，会空等 3 秒超时、再点一次又等 3 秒，最后静默跳过整只
         奇波（日志里那只奇波完全消失）。现在点击后固定等待 ``settle`` 秒即
-        读取一次，读取失败才在 ``_scan_slot`` 里有界重试一次，不再依赖六维
-        内容比较。
+        读取一次，不再依赖六维内容比较。
+
+        六维读取失败时仍返回 ``(frame, None, details)``，保留帧供调用方执行
+        名字/奇特保护（审查意见：这些规则独立于六维，不能因六维读不到而漏锁）。
+        只有连有效帧都取不到才返回 None。
         """
         for frame in self.loop(timeout, raise_if_time_out=False):
             if frame is None or self.is_loading_screen(frame):
                 continue
             grades, details = self._read_grade_info(frame)
-            if grades is None:
-                return None
             return frame, grades, details
         return None
 
     def _is_rare(self, frame) -> bool:
         """详情面板顶部图标行是否有奇特图标（异色/闪光/星彩任一）。"""
         return is_rare_from_pixels(self._box(_RARE_ICON_BOX).crop_frame(frame))
+
+    def _read_name_with_retry(self, frame, settle: float, attempts: int = 3) -> tuple[str, bool]:
+        """读名字并有界重试，区分「读取失败」与「成功读取但未命中」。
+
+        审查意见：配置名字后，OCR 偶发失败会得到空串；空串不能当成「未命中保护名单」
+        而继续解锁，否则保护名单里的奇波会被误解锁。这里重试若干次取新帧，仍读不到
+        则返回 ``(名字, False)`` 表示读取失败，调用方必须据此跳过解锁。
+        """
+        name = self._read_name(frame)
+        for _ in range(max(0, attempts - 1)):
+            if name:
+                break
+            self.sleep(settle)
+            fresh = self.next_frame()
+            if fresh is None or self.is_loading_screen(fresh):
+                continue
+            name = self._read_name(fresh)
+        return name, bool(name)
 
     def _scan_slot(
         self,
@@ -889,6 +930,7 @@ class KiboHutLockTask(BaseGameTask):
         settle: float,
         unlock_enabled: bool = False,
         name_targets: list[str] | None = None,
+        never_unlock_targets: list[str] | None = None,
     ) -> bool:
         x, y = column / 800, row / 450
         if self.click_relative(x, y) is False:
@@ -902,21 +944,24 @@ class KiboHutLockTask(BaseGameTask):
             self.sleep(settle)
             result = self._wait_detail(0.5)
         if result is None:
-            # 即使读取失败也记日志，避免某只奇波被静默跳过无从排查。
-            self.log_info(f"奇波[{column},{row}] 六维读取失败，跳过。")
+            # 连帧都取不到：无从执行任何规则，记日志避免静默跳过。
+            self.log_info(f"奇波[{column},{row}] 详情读取失败，跳过。")
             return False
         frame, grades, details = result
         raw_text = " ".join(f"{stat}={grade}<{raw}>" for stat, (grade, raw) in details.items())
         rare = self._is_rare(frame)
-        # 名字命中：读一次名字栏，按归一化后的子串匹配。
-        name = self._read_name(frame) if name_targets else ""
+
+        # 名字与奇特保护独立于六维：先执行，读取失败不得阻断这两条规则。
+        # 审查意见：只配名字时，若六维两次读取失败就提前返回，名字清晰的目标
+        # 和需强制保护的奇特奇波都会漏锁。
+        name, name_ok = ("", True)
+        if name_targets or never_unlock_targets:
+            name, name_ok = self._read_name_with_retry(frame, settle)
         name_hit = name_matches(name, name_targets) if name_targets else False
+        never_unlock_hit = name_matches(name, never_unlock_targets) if never_unlock_targets else False
         self.log_info(
-            f"奇波[{column},{row}] {raw_text} 奇特={rare} 名字={name!r} 名字命中={name_hit}"
-        )
-        hit = matches_requirement(grades, requirement)
-        self.log_info(
-            f"奇波[{column},{row}] 判定等级={grades} 命中={hit} 奇特={rare} 名字命中={name_hit}"
+            f"奇波[{column},{row}] {raw_text} 奇特={rare} 名字={name!r} "
+            f"名字读取成功={name_ok} 名字命中={name_hit} 永不解锁命中={never_unlock_hit}"
         )
 
         # 名字命中优先：不论属性是否达标都上锁；已是锁定态则保持（_set_locked 会跳过）。
@@ -925,18 +970,34 @@ class KiboHutLockTask(BaseGameTask):
             self.log_info(f"奇波[{column},{row}] 名字命中，上锁并保持。")
             return self._set_locked(frame, True)
         # 奇特奇波防呆：单独闪光/单独异色/闪光星彩/闪光异色等全部组合，
-        # 无论属性是否达标都强制上锁。游戏捕获时默认上锁，但筛选清理模式会
-        # 解锁单独异色/星彩、用户也可能手动解锁；属性管理作为防呆把这些被
-        # 解锁的特殊奇波重新锁上。已是锁定态时 _set_locked 内部判等会跳过，
-        # 不会重复点击。奇特奇波永不进入下方解锁分支。
+        # 无论属性是否达标都强制上锁。不依赖六维，六维读不到也照样保护。
         if rare:
-            if not hit:
+            if grades is not None and not matches_requirement(grades, requirement):
                 self.log_info(f"奇波[{column},{row}] 奇特奇波未达标，防呆上锁。")
             return self._set_locked(frame, True)
+
+        # 属性判定才需要六维成功；读不到只跳过属性比较，不阻断上面的保护规则。
+        if grades is None:
+            self.log_info(f"奇波[{column},{row}] 六维读取失败，跳过属性判定（不解锁）。")
+            return False
+        hit = matches_requirement(grades, requirement)
+        self.log_info(f"奇波[{column},{row}] 判定等级={grades} 命中={hit} 奇特={rare} 名字命中={name_hit}")
+
         # 普通奇波：达标即锁定；未达标且已双重确认则解锁。
         if hit:
             return self._set_locked(frame, True)
         if unlock_enabled:
+            # 解锁保护规则：配置名字/永不解锁名单后必须「成功读到名字且均未命中」
+            # 才允许解锁。名字读取失败（name_ok=False）不能当成未命中——那正是
+            # 保护名单里奇波被误解锁的路径（审查意见）。有界重试仍失败则跳过解锁。
+            if (name_targets or never_unlock_targets) and not name_ok:
+                self.log_info(f"奇波[{column},{row}] 名字读取失败，禁止解锁（避免误解锁保护名单/永不解锁名单）。")
+                return False
+            # 画面只能看到当前锁定状态，无法区分锁定来源；「永不解锁名单」是
+            # 用户显式提供的可验证保护规则：命中就保持原状，绝不调用解锁。
+            if never_unlock_hit:
+                self.log_info(f"奇波[{column},{row}] 在永不解锁名单，保持当前锁定状态。")
+                return False
             self.log_info(f"奇波[{column},{row}] 未达标且非奇特，执行解锁。")
             return self._set_locked(frame, False)
         return False
@@ -975,8 +1036,10 @@ class KiboHutLockTask(BaseGameTask):
     def _ocr_click(self, key: str, frame) -> bool:
         """在当前帧的右侧面板内 OCR 查找按钮文字并点击其中心。"""
         boxes = self.ocr(
-            box=self._box(_PANEL_BOX), frame=frame,
-            match=_TEXT_PATTERNS[key], det=True,
+            box=self._box(_PANEL_BOX),
+            frame=frame,
+            match=_TEXT_PATTERNS[key],
+            det=True,
         )
         if boxes:
             self.click(boxes[0])
@@ -1017,8 +1080,10 @@ class KiboHutLockTask(BaseGameTask):
             if frame is None:
                 continue
             boxes = self.ocr(
-                box=self._box((30, 400, 140, 432)), frame=frame,
-                match=_TEXT_PATTERNS["筛选中"], det=True,
+                box=self._box((30, 400, 140, 432)),
+                frame=frame,
+                match=_TEXT_PATTERNS["筛选中"],
+                det=True,
             )
             if boxes:
                 return True
@@ -1050,7 +1115,7 @@ class KiboHutLockTask(BaseGameTask):
             prev = cur
 
     def _read_detail_name(self, frame) -> str:
-        """读详情栏名字；失败返回空串。用于判断点击后详情是否真的切换。"""
+        """读详情栏名字；失败返回空串。仅用于保护名单核对与日志，不用于选择判定。"""
         if frame is None:
             return ""
         try:
@@ -1058,31 +1123,53 @@ class KiboHutLockTask(BaseGameTask):
         except Exception:
             return ""
 
-    def _click_slot_until_detail_changes(
-        self, column: int, row: int, previous_name: str, settle: float,
-        accept_current: bool = False, require_change: bool = True,
+    def _read_detail_name_with_retry(self, frame, settle: float, attempts: int = 3) -> tuple[str, bool]:
+        """清理模式：有界重试读名字，返回 ``(名字, 是否成功)``。
+
+        审查意见：配置保护名单后，OCR 失败得到的空串不能当成「未命中名单」
+        而对单独异色/星彩执行解锁——那会解除保护名单里奇波的锁定。重试仍失败
+        时返回 ok=False，调用方必须跳过解锁。
+        """
+        name = self._read_detail_name(frame)
+        for _ in range(max(0, attempts - 1)):
+            if name:
+                break
+            self.sleep(settle)
+            fresh = self.next_frame()
+            if fresh is None or self.is_loading_screen(fresh):
+                continue
+            name = self._read_detail_name(fresh)
+        return name, bool(name)
+
+    def _card_selected(self, frame, column: float, row: float, badge_y: float | None = None) -> bool:
+        """判断指定卡片是否出现选中高亮（实时帧，不依赖详情名字）。"""
+        by = badge_y if badge_y is not None else row + _BADGE_CLICK_UP
+        x1, x2 = column - _SELECT_CARD_HALF_W, column + _SELECT_CARD_HALF_W
+        y1, y2 = by - _SELECT_CARD_TOP, by - _SELECT_CARD_BOTTOM
+        if x2 <= x1 or y2 <= y1 or frame is None:
+            return False
+        pixels = self._box((x1, y1, x2, y2)).crop_frame(frame)
+        return selected_card_from_pixels(pixels)
+
+    def _click_slot_until_selected(
+        self,
+        column: float,
+        row: float,
+        settle: float,
+        badge_y: float | None = None,
     ) -> tuple[bool, object]:
-        """点击一格并确认详情已切换到该奇波；点空气则在格内上下偏移重试。
+        """点击一格并确认该卡片变为选中态；点空气则在格内上下偏移重试。
 
-        返回 ``(是否切换成功, 切换后的帧)``。滚动后格子位置会整体偏移，固定行
-        坐标可能落在等级牌缝隙，点下去详情不刷新（旧实现据此对上一只重复操作）。
-        这里以「详情名字是否变化」为准，配合格内多个候选 y 逐个尝试，直到名字
-        真的变了才认为点中。
-
-        ``accept_current`` 用于每屏第一格：进入筛选时详情面板往往已经显示第一只
-        奇波，点它名字天然不变。旧逻辑会误判为点空气、连续偏移重试 8 次后返回
-        False，把第一只整个跳过（用户反馈"反复点导致漏判第一只"）。置 True 时
-        第一次点击只要读到有效名字就算点中，不再要求名字变化。
-
-        ``require_change`` 用于进化模式（置 False）：同种奇波名字相同（多只
-        「怯影之翼」「炎爆霸主」），点第二只时名字不变，若仍要求变化会被误判为
-        点空气，触发 8 次上下偏移反复点击同一只。点击位置来自检测到的数字牌，
-        本就落在该奇波卡片上，故进化模式只要读到有效名字即算点中，不要求变化。
+        返回 ``(是否选中成功, 选中后的帧)``。滚动后格子位置会整体偏移，固定行
+        坐标可能落在等级牌缝隙，点下去不会选中任何卡片（旧实现据此对上一只
+        重复操作）。这里以「卡片高亮选中态」为准，完全不看详情名字：同种奇波
+        名字相同，相邻两只点击成功后名字不变，旧逻辑会误判点空气并反复偏移
+        （审查意见）。名字只用于保护名单核对与日志，不再用于选择判定/去重。
         """
         # 候选 y：点击点及上下偏移（基准像素），覆盖立绘主体与数字牌。
         # 矮奇波立绘很小，数字牌紧邻其下方，因此向上偏移更可能命中卡片。
         offsets = (0, +6, -6, +12, -12, +18, -18, +24)
-        for attempt, dy in enumerate(offsets):
+        for dy in offsets:
             x, y = column / 800, (row + dy) / 450
             if self.click_relative(x, y) is False:
                 continue
@@ -1090,80 +1177,81 @@ class KiboHutLockTask(BaseGameTask):
             frame = self.next_frame()
             if frame is None or self.is_loading_screen(frame):
                 continue
-            name = self._read_detail_name(frame)
-            # 进化模式：不要求名字变化，读到有效名字即算点中（只认第一次点击；
-            # 名字为空时也在第一次就接受，避免对同种奇波反复偏移点击）。
-            if not require_change and attempt == 0:
-                return True, frame
-            # 名字为空时退而求其次认为点中。
-            if not name:
-                return True, frame
-            # 首格：详情已显示它，名字不变也算点中（只认第一次点击，不反复偏移）。
-            if accept_current and attempt == 0:
-                return True, frame
-            # 其它格：名字变了 => 点中一只新的奇波。
-            if name != previous_name:
+            if self._card_selected(frame, column, row, badge_y):
                 return True, frame
         return False, None
 
     def _scan_clean_screen(
-        self, settle: float, seen: set[str] | None = None,
-        scan_rows: int | None = None, stats: dict | None = None,
+        self,
+        settle: float,
+        scan_rows: int | None = None,
+        stats: dict | None = None,
         protected_names: list[str] | None = None,
     ) -> int:
-        """扫描当前可见网格：从实时帧检测数字牌 -> 逐只点击 -> 名字去重 -> 处理锁定。
+        """扫描当前可见网格：从实时帧检测数字牌 -> 点中卡片 -> 处理锁定。
 
         点击目标完全来自 ``detect_badge_centers`` 检测到的数字牌中心，而不是固定
         行坐标。这样下滑后网格整体平移、或最底行奇波较矮时，都能命中真实奇波；
-        检测结果里没有的位置一律不点，避免"点空气"。每个位置点击后仍校验详情
-        名字确实切换，失败时在该卡片的立绘/数字牌附近微调重试。
-        ``seen`` 记录已处理名字，避免同一只在滚动/重试中被重复处理。
+        检测结果里没有的位置一律不点，避免"点空气"。每个位置点击后用「卡片高亮
+        选中态」确认，失败时在该卡片的立绘/数字牌附近微调重试。
+
+        不再按名字去重：两个不同个体可以都叫「异色菇噜噜」，同名个体之间即使
+        隔着其他奇波，旧 ``seen`` 也会跳过后一个个体（含保护名单中尚未上锁者）。
+        跨屏重复出现的个体由 ``_set_locked`` 的目标状态判等——已是目标态就不会
+        点击，因此无需按名字跳过（审查意见）。名字只用于保护名单核对与日志。
 
         ``scan_rows`` 为要扫描的最下面几行（None=全扫）。奇波从底部进入视野，
         每屏只扫最下 ``scan_rows`` 行即可覆盖新露出的行，避免每屏从头重扫。
-        不再用跨屏行位移去重：实测一次滚动不足一整行，行相位错位会让位移匹配
-        把新行误判为已扫而漏扫（用户反馈"半排露出时漏扫"的根因）。
 
         ``protected_names`` 为名字保护名单：命中的奇波强制上锁（即使原本解锁、
-        即使是单独异色/星彩）。只在本屏第一格允许"详情已是该只"直接点中，
-        避免进入筛选时第一只被反复偏移重试而漏判。
+        即使是单独异色/星彩）。
 
         ``stats`` 若传入，回填 ``detected``（本屏检测到的数字牌总数）与
-        ``clicked``（本屏实际点击的名字数），供调用方判断本屏是否"找到奇波"。
+        ``clicked``（本屏实际点中的卡片数），供调用方判断本屏是否"找到奇波"。
         """
-        if seen is None:
-            seen = set()
         changed = 0
         screen = self.next_frame()
         if screen is None or self.is_loading_screen(screen):
             if stats is not None:
                 stats.update(detected=0, clicked=0)
             return 0
-        previous_name = self._read_detail_name(screen)
         centers = detect_badge_centers(screen)
         to_click = bottom_row_centers(centers, scan_rows)
         self.log_info(
             self.tr("本屏检测到 {count} 个奇波数字牌，扫描最下 {scan} 个。").format(
-                count=len(centers), scan=len(to_click))
+                count=len(centers), scan=len(to_click)
+            )
         )
         clicked = 0
-        for index, (column, badge_y) in enumerate(to_click):
+        for column, badge_y in to_click:
             # 点击点落在数字牌上方（立绘/底座），属同一张可点击的奇波卡片。
             click_y = badge_y - _BADGE_CLICK_UP
-            ok, frame = self._click_slot_until_detail_changes(
-                column, click_y, previous_name, settle,
-                accept_current=(index == 0),
+            ok, frame = self._click_slot_until_selected(
+                column,
+                click_y,
+                settle,
+                badge_y=badge_y,
             )
             if not ok or frame is None:
-                self.log_info(self.tr("数字牌[{column},{row}] 点击后详情未切换，跳过。").format(
-                    column=round(column), row=round(badge_y)))
+                self.log_info(
+                    self.tr("数字牌[{column},{row}] 点击后卡片未选中，跳过。").format(
+                        column=round(column), row=round(badge_y)
+                    )
+                )
                 continue
-            name = self._read_detail_name(frame)
-            if name:
-                if name in seen:
+            # 配置保护名单时必须先成功读到名字，才能判断是否在名单中。
+            # 名字读取失败（有界重试后仍空）不得当成「未命中」而继续解锁。
+            if protected_names:
+                name, name_ok = self._read_detail_name_with_retry(frame, settle)
+                if not name_ok:
+                    self.log_info(
+                        self.tr("奇波[{column},{row}] 名字读取失败，跳过解锁以避免误解锁保护名单。").format(
+                            column=round(column), row=round(badge_y)
+                        )
+                    )
                     continue
-                seen.add(name)
-            previous_name = name or previous_name
+            else:
+                name = self._read_detail_name(frame)
             clicked += 1
 
             # 名字保护名单：命中则强制上锁（即使单独异色/星彩也不解锁）。
@@ -1175,7 +1263,8 @@ class KiboHutLockTask(BaseGameTask):
                     changed += 1
                 self.log_info(
                     self.tr("奇波[{column},{row}] {name} 在名字保护名单中，已上锁。").format(
-                        column=round(column), row=round(badge_y), name=name)
+                        column=round(column), row=round(badge_y), name=name
+                    )
                 )
                 continue
 
@@ -1186,7 +1275,10 @@ class KiboHutLockTask(BaseGameTask):
                 kind = self.tr("闪光") if flash else self.tr("单独")
                 self.log_info(
                     self.tr("奇波[{column},{row}] {name} {kind} -> {action}").format(
-                        column=round(column), row=round(badge_y), name=name, kind=kind,
+                        column=round(column),
+                        row=round(badge_y),
+                        name=name,
+                        kind=kind,
                         action=self.tr("锁定") if flash else self.tr("解锁"),
                     )
                 )
@@ -1195,12 +1287,14 @@ class KiboHutLockTask(BaseGameTask):
         return changed
 
     def _clean_type(
-        self, type_name: str, settle: float,
+        self,
+        type_name: str,
+        settle: float,
         protected_names: list[str] | None = None,
     ) -> int:
         """对单一特殊类型执行：筛选 -> 逐格解锁单独/保留闪光 -> 下滑到底。
 
-        ``protected_names`` 命中名字的奇波跳过解锁，保留原锁定状态。
+        ``protected_names`` 命中名字的奇波强制上锁（即使单独异色/星彩）。
         """
         self.log_info(self.tr("开始清理类型：{name}").format(name=type_name))
         if not self._open_filter():
@@ -1222,8 +1316,8 @@ class KiboHutLockTask(BaseGameTask):
                 return 0
 
             total = 0
-            # 跨屏共享已处理名字：同一只在滚动/重试中只处理一次，不重复解锁。
-            seen: set[str] = set()
+            # 不按名字跨屏去重：同名不同个体必须都处理。重复出现的个体由
+            # _set_locked 的目标状态判等，已是目标态时不会重复点击（审查意见）。
             sx, sy = _GRID_ROI[0] + 200, _GRID_ROI[1] + 200
             first = True
             for _ in range(120):  # 最多 120 屏，防止异常时死循环
@@ -1234,7 +1328,8 @@ class KiboHutLockTask(BaseGameTask):
                 # 每滑一次（约 0.7 行）就扫一次最下两排，新露出的行必被覆盖，
                 # 既不会漏扫半排，也不用每屏从头重扫全部行。
                 total += self._scan_clean_screen(
-                    settle, seen, None if first else 2,
+                    settle,
+                    None if first else 2,
                     protected_names=protected_names,
                 )
                 first = False
@@ -1262,21 +1357,14 @@ class KiboHutLockTask(BaseGameTask):
     def _run_clean(self) -> None:
         """筛选清理模式：双重确认 -> 进小屋 -> 逐类型清理。"""
         if not (self.config_int(FILTER_UNLOCK_KEY, 0) and self.config_int(FILTER_CONFIRM_KEY, 0)):
-            self.log_info(
-                self.tr("请先开启「解锁单独异色/星彩」并勾选风险确认后再运行。")
-            )
+            self.log_info(self.tr("请先开启「解锁单独异色/星彩」并勾选风险确认后再运行。"))
             return
-        self.log_info(
-            self.tr("【警告】将解锁单独异色/星彩，并自动上锁闪光异色/星彩！")
-        )
+        self.log_info(self.tr("【警告】将解锁单独异色/星彩，并自动上锁闪光异色/星彩！"))
         filter_type = self.config_str(FILTER_TYPE_KEY, "异色")
         # 「异色和星彩」是两个具体类型的组合，必须展开成 ("异色","星彩") 分别筛选。
         # 旧实现把 FILTER_TYPES（含组合选项本身）整体拿来跑，第三个 "异色和星彩"
         # 不是有效的筛选按钮，会在 _TEXT_PATTERNS 里 KeyError 崩溃。
-        if filter_type == BOTH_TYPES:
-            types = ("异色", "星彩")
-        else:
-            types = (filter_type,)
+        types = ("异色", "星彩") if filter_type == BOTH_TYPES else (filter_type,)
         settle = self.config_float("_识别等待(秒)", 0.35)
         # 名字保护名单：命中的奇波强制上锁（即使是单独异色/星彩，原本解锁的也锁上）。
         protected_names = parse_name_targets(self.config_str(FILTER_NAME_KEY, ""))
@@ -1284,9 +1372,7 @@ class KiboHutLockTask(BaseGameTask):
         if protected_names:
             self.log_info(self.tr("名字保护名单：{names}").format(names="、".join(protected_names)))
         if not self._try_enter_hut():
-            raise WaitFailedException(
-                self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。")
-            )
+            raise WaitFailedException(self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。"))
         total = 0
         try:
             for type_name in types:
@@ -1299,13 +1385,16 @@ class KiboHutLockTask(BaseGameTask):
         self.info_set(self.tr("已处理奇波"), str(total))
 
     # ── 奇波进化模式 ──
-    def _evo_wait_animation(self, settle: float) -> None:
-        """等进化动画播完，逐屏点击结果页的「点击继续」直到回到详情界面。
+    def _evo_wait_animation(self, settle: float) -> bool:
+        """等动画播完并逐屏点「点击继续/结束」，返回是否已回到稳定详情。
 
         不主动跳过动画（不同奇波动画颜色/时长各异，跳过可能误触）。实机确认流程：
-        点确认 → 满屏高饱和进化过场 → 结果页(能力变化) → 战力页 → 详情界面，
-        结果页与战力页底部都有「点击继续」。每屏都用整帧 OCR 确认该文字再点，
-        文字消失即停，绝不盲点（否则会误触小屋设置等按钮）。
+        点确认 → 满屏高饱和过场 → 结果页 → 战力页 → 详情，结果页与战力页底部都有
+        「点击继续/结束」。每屏都先 OCR 确认文字再点，绝不盲点。
+
+        审查意见：旧实现等待轮次耗尽后仍正常返回，调用方会在动画/结果页上继续
+        点击下一格。现在只有在「无继续文字 + 非动画 + 详情名字可读」时才返回
+        True；等待耗尽返回 False，调用方必须中止当前进化流程。
         """
         self.sleep(0.5)
         # 先等动画/结果页出现（满屏高饱和），再开始逐屏点「点击继续」。
@@ -1328,31 +1417,36 @@ class KiboHutLockTask(BaseGameTask):
                 continue
             try:
                 texts = self.ocr(frame=frame, det=True)
-                has_continue = any(
-                    any(word in item.name for word in _EVO_CONTINUE_TEXTS)
-                    for item in texts
-                )
+                has_continue = any(any(word in item.name for word in _EVO_CONTINUE_TEXTS) for item in texts)
             except Exception:
                 has_continue = False
             if has_continue:
-                self.click_relative(x / 800, y / 450)
+                # 输入层可能拒绝点击；被拒绝就再等一轮，不能当成已推进。
+                if self.click_relative(x / 800, y / 450) is False:
+                    self.sleep(0.2)
+                    continue
                 self.sleep(settle)
                 continue
-            # 没有「点击继续」：若仍在满屏动画（可能过渡帧），再等一轮；否则视为回到详情。
+            # 没有「点击继续」：若仍在满屏动画（可能过渡帧），再等一轮。
             if seen_anim and evolution_animation_active(frame):
                 self.sleep(0.2)
                 continue
-            # 文字与动画都消失，但详情面板可能还在加载/刷新（图标状态未稳定）。
-            # 等到读到有效详情名字再返回，避免二次复查在过渡帧上误判图标不可进化。
-            if self._read_detail_name(frame):
-                break
+            # 回到详情的可靠信号：可读详情名字且画面不再是满屏动画。
+            if self._read_detail_name(frame) and not evolution_animation_active(frame):
+                return True
             self.sleep(0.2)
-        # 收尾：等详情稳定（最多 ~2s），保证调用方取到的帧是稳定详情面板。
+        # 收尾：再给详情面板最多 ~2s 稳定，仍读不到有效详情就判超时。
         for _ in range(10):
             f = self.next_frame()
-            if f is not None and not self.is_loading_screen(f) and self._read_detail_name(f):
-                break
+            if (
+                f is not None
+                and not self.is_loading_screen(f)
+                and self._read_detail_name(f)
+                and not evolution_animation_active(f)
+            ):
+                return True
             self.sleep(0.2)
+        return False
 
     def _evo_confirm_dialog(self, settle: float) -> bool:
         """点击进化图标准备后，等待「奇波成长」确认框并点确认。返回是否确认成功。
@@ -1375,7 +1469,11 @@ class KiboHutLockTask(BaseGameTask):
             # 标题「奇波成长」或正文「确认要继续」任一命中即认定弹窗出现。
             if _EVO_DIALOG_TITLE in title or "确认要继续" in title:
                 x, y = _EVO_CONFIRM_CLICK
-                self.click_relative(x / 800, y / 450)
+                # 输入层可能拒绝点击（失焦/被拦截）：False 时重等弹窗再点，
+                # 不能把「识别到弹窗」直接当成「已确认进化」，否则计数与动画等待会错乱。
+                if self.click_relative(x / 800, y / 450) is False:
+                    self.sleep(0.15)
+                    continue
                 self.sleep(settle)
                 return True
             self.sleep(0.15)
@@ -1408,7 +1506,11 @@ class KiboHutLockTask(BaseGameTask):
                     self.log_info(self.tr("未出现进化确认框，跳过本次进化。"))
                     break
             count += 1
-            self._evo_wait_animation(settle)
+            if not self._evo_wait_animation(settle):
+                # 等待耗尽说明还停在动画/结果页：不能当作已恢复详情继续点图标。
+                self.log_info(self.tr("等待进化动画结束超时，中止后续进化。"))
+                self._evo_aborted = True
+                break
         return count
 
     def _scan_evolve_screen(self, settle: float) -> int:
@@ -1425,49 +1527,44 @@ class KiboHutLockTask(BaseGameTask):
         if screen is None or self.is_loading_screen(screen):
             return 0
         centers = detect_badge_centers(screen)
-        self.log_info(self.tr("本页检测到 {count} 个奇波，逐个检查进化图标。").format(
-            count=len(centers)))
+        self.log_info(self.tr("本页检测到 {count} 个奇波，逐个检查进化图标。").format(count=len(centers)))
         changed = 0
-        previous_name = self._read_detail_name(screen)
-        for index, (column, badge_y) in enumerate(centers):
+        for column, badge_y in centers:
+            if self._evo_aborted:
+                break
             click_y = badge_y - _BADGE_CLICK_UP
-            ok, frame = self._click_slot_until_detail_changes(
-                column, click_y, previous_name, settle,
-                accept_current=(index == 0), require_change=False,
+            ok, frame = self._click_slot_until_selected(
+                column,
+                click_y,
+                settle,
+                badge_y=badge_y,
             )
             if not ok or frame is None:
                 continue
-            previous_name = self._read_detail_name(frame) or previous_name
-            # 不要求名字变化后，进化图标是"是否点中可进化奇波"的唯一判据：
-            # 进化后该图标变灰白，重复点同一只也只会处理一次（天然去重）。
+            # 卡片高亮选中态才是"点中"判据，名字只用于日志；同种奇波名字相同
+            # 也不会导致反复偏移点击或漏掉后一个个体（审查意见）。
             if not evolve_icon_available(frame):
                 continue
             name = self._read_detail_name(frame)
             self.log_info(self.tr("发现可进化奇波：{name}。").format(name=name or "?"))
             changed += self._evolve_detail(settle)
+            if self._evo_aborted:
+                break
             # 进化动画结束后等详情稳定，避免残留过渡帧影响下一格判定。
             self._wait_grid_settled()
         return changed
 
     def _run_evolve(self) -> None:
         """奇波进化：双重确认 -> 进小屋 -> 逐页遍历所有奇波详情判定并进化。"""
-        if not (
-            self.config_int(EVOLVE_ENABLE_KEY, 0)
-            and self.config_int(EVOLVE_CONFIRM_KEY, 0)
-        ):
-            self.log_info(
-                self.tr("请先开启「执行奇波进化」并勾选进化不可逆风险确认后再运行。")
-            )
+        if not (self.config_int(EVOLVE_ENABLE_KEY, 0) and self.config_int(EVOLVE_CONFIRM_KEY, 0)):
+            self.log_info(self.tr("请先开启「执行奇波进化」并勾选进化不可逆风险确认后再运行。"))
             return
-        self.log_info(
-            self.tr("【警告】奇波进化不可逆！将逐只检查所有奇波并进化所有可进化者。")
-        )
+        self.log_info(self.tr("【警告】奇波进化不可逆！将逐只检查所有奇波并进化所有可进化者。"))
         if not self._try_enter_hut():
-            raise WaitFailedException(
-                self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。")
-            )
+            raise WaitFailedException(self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。"))
         settle = self.config_float("_识别等待(秒)", 0.35)
         total = 0
+        self._evo_aborted = False
         for page in range(_EVO_MAX_PAGES):
             self._wait_grid_settled()
             frame = self.next_frame()
@@ -1476,8 +1573,10 @@ class KiboHutLockTask(BaseGameTask):
             # 进化不改变奇波位置，每页扫一次即可。
             page_changed = self._scan_evolve_screen(settle)
             total += page_changed
-            self.log_info(self.tr("第 {page} 页完成 {count} 次进化。").format(
-                page=page + 1, count=page_changed))
+            self.log_info(self.tr("第 {page} 页完成 {count} 次进化。").format(page=page + 1, count=page_changed))
+            if self._evo_aborted:
+                self.log_info(self.tr("进化流程因界面等待超时提前结束。"))
+                break
             # 翻到下一页小屋；没有下一页则停止。
             before = self._grid_frame()
             nx, ny = _EVO_NEXT_PAGE_CLICK
@@ -1504,6 +1603,9 @@ class KiboHutLockTask(BaseGameTask):
         requirement = {key: self.config_str(key, "关闭") for key in STAT_KEYS}
         # 名字目标：用户填的名字 + 周本预设 + 珍迹预设。
         name_targets = parse_name_targets(self.config_str(NAME_CONFIG_KEY, ""))
+        # 永不解锁名单：用户手动锁定/想保留的奇波填这里。画面无法区分锁定来源，
+        # 这是显式可验证的保护规则，解锁前逐只核对（审查意见）。
+        never_unlock_targets = parse_name_targets(self.config_str(NEVER_UNLOCK_KEY, ""))
         if self.config_int(WEEKLY_BOSS_KEY, 0):
             name_targets.extend(normalize_name(n) for n in WEEKLY_BOSS_NAMES)
         if self.config_int(RARE_PRESET_KEY, 0):
@@ -1515,25 +1617,16 @@ class KiboHutLockTask(BaseGameTask):
         settle = self.config_float("_识别等待(秒)", 0.35)
         # 解锁需两个开关同时开启（配置里已用 sub_configs 做折叠二次确认），
         # 缺一不可。运行时再强警告一次，确保用户明确知晓风险。
-        unlock_enabled = bool(
-            self.config_int("⚠️解锁未达标奇波", 0)
-            and self.config_int("⚠️我已了解解锁风险", 0)
-        )
+        unlock_enabled = bool(self.config_int("⚠️解锁未达标奇波", 0) and self.config_int("⚠️我已了解解锁风险", 0))
         self.log_info(
-            f"奇波管理 规则={requirement} 页数={max_page} 名字目标={name_targets}"
+            f"奇波管理 规则={requirement} 页数={max_page} 名字目标={name_targets} 永不解锁={never_unlock_targets}"
         )
         if unlock_enabled:
-            self.log_info(
-                self.tr(
-                    "【警告】已开启解锁：未达标的普通奇波将被解锁（奇特奇波与手动锁定除外）！"
-                )
-            )
+            self.log_info(self.tr("【警告】已开启解锁：未达标的普通奇波将被解锁（奇特奇波与永不解锁名单除外）！"))
 
         # 若在主界面等其它界面启动，自动尝试进入奇波小屋（P -> Alt+图标）。
         if not self._try_enter_hut():
-            raise WaitFailedException(
-                self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。")
-            )
+            raise WaitFailedException(self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。"))
 
         # 只需读到页码即可确定起始页并立即开始扫描。不要在此要求六维可读：
         # 玩家可能已点选某只奇波、详情面板正在切换，等待六维会白等数秒；六维
@@ -1555,15 +1648,19 @@ class KiboHutLockTask(BaseGameTask):
             for row in _GRID_ROWS:
                 for column in _GRID_COLUMNS:
                     if self._scan_slot(
-                        column, row, requirement, settle, unlock_enabled, name_targets
+                        column,
+                        row,
+                        requirement,
+                        settle,
+                        unlock_enabled,
+                        name_targets,
+                        never_unlock_targets=never_unlock_targets,
                     ):
                         locked += 1
             if page >= max_page:
                 break
             if not self._goto_next_page(page + 1):
-                self.log_info(
-                    self.tr("未能从第 {page} 页翻到下一页，提前结束扫描。").format(page=page)
-                )
+                self.log_info(self.tr("未能从第 {page} 页翻到下一页，提前结束扫描。").format(page=page))
                 break
             page += 1
         self.info_set(self.tr("已锁定奇波"), str(locked))

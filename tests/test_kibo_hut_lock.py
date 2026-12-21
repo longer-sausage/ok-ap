@@ -9,12 +9,16 @@ import numpy as np
 from src.config import config as app_config
 from src.tasks.onetime.kibo_hut_lock_task import (
     GRADE_OPTIONS,
+    MODE_ATTR,
+    MODE_CLEAN,
     NAME_CONFIG_KEY,
+    NEVER_UNLOCK_KEY,
     RARE_PRESET_KEY,
     RARE_PRESET_NAMES,
     STAT_KEYS,
     WEEKLY_BOSS_KEY,
     WEEKLY_BOSS_NAMES,
+    WORK_MODE_KEY,
     KiboHutLockTask,
     grade_from_pixels,
     is_rare_from_pixels,
@@ -53,13 +57,13 @@ class TestGradeParsing(unittest.TestCase):
         """回归：小屋名字可被玩家任意改名，页码必须只读开头两位数字。"""
         # 名字改成数字、文字、空，或在名字里含数字，都不能影响页码。
         cases = {
-            "16 123": 16,          # 名字改成 "123"
-            "08 奇波小屋": 8,       # 名字保持默认
-            "08123": 8,            # OCR 去掉空格，32 位数字连写
+            "16 123": 16,  # 名字改成 "123"
+            "08 奇波小屋": 8,  # 名字保持默认
+            "08123": 8,  # OCR 去掉空格，32 位数字连写
             "15奇波小屋": 15,
-            "20仓库": 20,           # 名字改成别处
-            "07": 7,               # 名字留空
-            "47msUID": 47,         # 调试叠字噪声仍取开头数字
+            "20仓库": 20,  # 名字改成别处
+            "07": 7,  # 名字留空
+            "47msUID": 47,  # 调试叠字噪声仍取开头数字
         }
         for text, expected in cases.items():
             with self.subTest(text=text):
@@ -71,6 +75,14 @@ class TestGradeParsing(unittest.TestCase):
         self.assertEqual(parse_page("15奇波小屋"), 15)
         self.assertNotEqual(parse_page("815奇波小屋"), 15)  # 证实旧输入确实会被误读
 
+    def test_parse_page_requires_leading_prefix_and_valid_range(self):
+        """审查回归：页码必须锚定标题开头且在 01-80，别处的数字/越界不当页码。"""
+        self.assertIsNone(parse_page("仓库16"))  # 数字不在开头
+        self.assertIsNone(parse_page("99"))  # 越界
+        self.assertIsNone(parse_page("81奇波小屋"))  # 81 越界
+        self.assertIsNone(parse_page("00奇波小屋"))  # 0 越界
+        self.assertEqual(parse_page("80奇波小屋"), 80)  # 边界内
+        self.assertEqual(parse_page("01"), 1)  # 边界内
 
 
 class TestGradeFromPixels(unittest.TestCase):
@@ -436,9 +448,13 @@ class TestUnlockLogic(unittest.TestCase):
         for unlock, confirm, expected in [(0, 0, False), (1, 0, False), (0, 1, False), (1, 1, True)]:
             with self.subTest(unlock=unlock, confirm=confirm):
                 self.task.config_str = mock.Mock(return_value="S")
-                self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {
-                    "扫描页数": 1, "⚠️解锁未达标奇波": unlock, "⚠️我已了解解锁风险": confirm
-                }.get(k, d))
+                self.task.config_int = mock.Mock(
+                    side_effect=lambda k, d=0: {
+                        "扫描页数": 1,
+                        "⚠️解锁未达标奇波": unlock,
+                        "⚠️我已了解解锁风险": confirm,
+                    }.get(k, d)
+                )
                 self.task.config_float = mock.Mock(return_value=0.1)
                 self.task.info_set = mock.Mock()
                 with (
@@ -499,8 +515,48 @@ class TestScanSlot(unittest.TestCase):
         self.assertEqual(click.call_count, 2)
         self.assertTrue(any("读取失败" in str(c) for c in log_info.call_args_list))
 
+    def test_grade_failure_still_applies_name_protection(self):
+        """审查回归：六维读不到时，名字命中的奇波仍必须被强制上锁。"""
+        # _wait_detail 返回 (frame, None, {}) 模拟六维 OCR 失败但帧有效。
+        result = (mock.MagicMock(), None, {})
+        targets = parse_name_targets("森彩灵蝶")
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "_read_name", return_value="星彩森彩灵蝶"),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
+        ):
+            self.task._scan_slot(
+                100,
+                100,
+                dict.fromkeys(STAT_KEYS, "S"),
+                0.35,
+                unlock_enabled=True,
+                name_targets=targets,
+            )
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])  # 上锁
+
+    def test_grade_failure_name_miss_never_unlocks(self):
+        """审查回归：六维读不到时不得走解锁分支（无从判断是否未达标）。"""
+        result = (mock.MagicMock(), None, {})
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked") as set_locked,
+        ):
+            self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, unlock_enabled=True)
+        set_locked.assert_not_called()
+
     def test_read_grade_info_ocr_called_once_per_box(self):
         """回归：一次 _read_grade_info 对六个框各 OCR 一次，不再读两遍。"""
+
         def fake_box(_coords):
             box = mock.MagicMock()
             box.crop_frame.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
@@ -578,9 +634,7 @@ class TestNameLocking(unittest.TestCase):
             mock.patch.object(self.task, "log_info"),
             mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
         ):
-            self.task._scan_slot(
-                100, 100, req, 0.35, unlock_enabled, name_targets=targets
-            )
+            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled, name_targets=targets)
         return set_locked
 
     def test_under_grade_name_hit_locks(self):
@@ -612,6 +666,115 @@ class TestNameLocking(unittest.TestCase):
         set_locked.assert_called_once()
         self.assertFalse(set_locked.call_args.args[1])  # 普通未达标走解锁
 
+    def test_name_read_failure_under_grade_never_unlocks(self):
+        """审查回归：名字读取失败不能当成「未命中保护名单」而解锁。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        targets = parse_name_targets("森彩灵蝶")
+        set_locked = self._run_scan(grades, "", targets, unlock_enabled=True)
+        set_locked.assert_not_called()
+
+    def test_name_read_failure_retries_then_succeeds(self):
+        """审查回归：名字首次 OCR 失败，有界重试读到保护名单后应上锁。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        targets = parse_name_targets("森彩灵蝶")
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "next_frame", return_value=mock.MagicMock()),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "_read_name", side_effect=["", "森彩灵蝶"]),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
+        ):
+            self.task._scan_slot(
+                100,
+                100,
+                dict.fromkeys(STAT_KEYS, "SSS"),
+                0.35,
+                unlock_enabled=True,
+                name_targets=targets,
+            )
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])
+
+    def test_never_unlock_list_hit_keeps_current_state(self):
+        """审查回归：永不解锁名单命中时保持原状，绝不调用解锁。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "next_frame", return_value=mock.MagicMock()),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "_read_name", return_value="手动锁定的奇波"),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked") as set_locked,
+        ):
+            self.task._scan_slot(
+                100,
+                100,
+                dict.fromkeys(STAT_KEYS, "S"),
+                0.35,
+                unlock_enabled=True,
+                never_unlock_targets=parse_name_targets("手动锁定"),
+            )
+        set_locked.assert_not_called()
+
+    def test_never_unlock_name_read_failure_never_unlocks(self):
+        """审查回归：永不解锁名单已配置但名字读不到时，不得按未命中处理。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "next_frame", return_value=mock.MagicMock()),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "_read_name", return_value=""),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked") as set_locked,
+        ):
+            self.task._scan_slot(
+                100,
+                100,
+                dict.fromkeys(STAT_KEYS, "S"),
+                0.35,
+                unlock_enabled=True,
+                never_unlock_targets=parse_name_targets("手动锁定"),
+            )
+        set_locked.assert_not_called()
+
+    def test_run_passes_never_unlock_list_to_scan(self):
+        """永不解锁名单从配置解析后传给每格扫描。"""
+        self.task.config_str = mock.Mock(
+            side_effect=lambda k, d="": {
+                NEVER_UNLOCK_KEY: "手动锁定",
+                **dict.fromkeys(STAT_KEYS, "S"),
+            }.get(k, d)
+        )
+        self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d))
+        self.task.config_float = mock.Mock(return_value=0.1)
+        self.task.info_set = mock.Mock()
+        with (
+            mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+            mock.patch.object(self.task, "loop", return_value=[mock.MagicMock()]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "_read_page", return_value=1),
+            mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+            mock.patch.object(self.task, "log_info"),
+        ):
+            self.task.run()
+        self.assertEqual(
+            scan.call_args.kwargs["never_unlock_targets"],
+            [normalize_name("手动锁定")],
+        )
+
     def test_weekly_boss_preset_names(self):
         self.assertIn("阿玛尔蒂亚", WEEKLY_BOSS_NAMES)
         self.assertIn("柯瑞夏", WEEKLY_BOSS_NAMES)
@@ -630,9 +793,7 @@ class TestNameLocking(unittest.TestCase):
 
     def test_run_builds_targets_from_name_and_presets(self):
         """run() 把用户输入名字、周本预设与珍迹预设合并传给 _scan_slot。"""
-        self.task.config_str = mock.Mock(
-            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d
-        )
+        self.task.config_str = mock.Mock(side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d)
         self.task.config_int = mock.Mock(
             side_effect=lambda k, d=0: {
                 "扫描页数": 1,
@@ -660,12 +821,8 @@ class TestNameLocking(unittest.TestCase):
 
     def test_presets_off_do_not_add_targets(self):
         """两个预设都关闭时，名字目标只含用户输入。"""
-        self.task.config_str = mock.Mock(
-            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d
-        )
-        self.task.config_int = mock.Mock(
-            side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d)
-        )
+        self.task.config_str = mock.Mock(side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d)
+        self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d))
         self.task.config_float = mock.Mock(return_value=0.1)
         self.task.info_set = mock.Mock()
         with (
@@ -682,9 +839,7 @@ class TestNameLocking(unittest.TestCase):
 
     def test_name_only_without_grade_can_run(self):
         """只配名字、不配任何属性等级，也应能运行（不被提前返回）。"""
-        self.task.config_str = mock.Mock(
-            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else "关闭"
-        )
+        self.task.config_str = mock.Mock(side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else "关闭")
         self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d))
         self.task.config_float = mock.Mock(return_value=0.1)
         self.task.info_set = mock.Mock()
@@ -722,7 +877,8 @@ class TestTaskConfig(unittest.TestCase):
             "奇波进化：消除红点专用，点击进化当前可进化的奇波"
         )
         self.assertIn(key, entries)
-        desc = entries[key]["zh_CN"]
+        # zh_CN 默认即 msgid，规范格式工具会省略与 msgid 相同的 zh_CN 覆盖。
+        desc = entries[key].get("zh_CN", key)
         self.assertIn("不会放生奇波", desc)
         for line in ("属性管理：", "筛选清理：", "奇波进化："):
             self.assertIn(line, desc)
@@ -731,9 +887,7 @@ class TestTaskConfig(unittest.TestCase):
         for stat in STAT_KEYS:
             with self.subTest(stat=stat):
                 self.assertIn(stat, self.task.default_config)
-                self.assertEqual(
-                    self.task.config_type[stat]["options"], list(GRADE_OPTIONS)
-                )
+                self.assertEqual(self.task.config_type[stat]["options"], list(GRADE_OPTIONS))
 
     def test_page_limit_defaults_to_20_and_supports_80(self):
         self.assertEqual(self.task.default_config["扫描页数"], 20)
@@ -751,6 +905,31 @@ class TestTaskConfig(unittest.TestCase):
         self.assertEqual(self.task.config_type[NAME_CONFIG_KEY]["type"], "line_edit")
         self.assertFalse(self.task.default_config[WEEKLY_BOSS_KEY])
         self.assertFalse(self.task.default_config[RARE_PRESET_KEY])
+
+    def test_never_unlock_config_is_attr_mode_only(self):
+        """审查回归：永不解锁名单是显式保护规则，仅属性模式可见。"""
+        self.assertEqual(self.task.default_config[NEVER_UNLOCK_KEY], "")
+        self.assertEqual(self.task.config_type[NEVER_UNLOCK_KEY]["type"], "line_edit")
+        rule = self.task.config_type[WORK_MODE_KEY]["sub_configs"]
+        self.assertIn(NEVER_UNLOCK_KEY, rule[MODE_ATTR])
+        self.assertNotIn(NEVER_UNLOCK_KEY, rule[MODE_CLEAN])
+
+    def test_unlock_warning_no_longer_promises_manual_lock_detection(self):
+        """警告文案改为显式「永不解锁名单」，不再声称自动识别手动锁定。"""
+        import json
+        from pathlib import Path
+
+        i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
+        entries = json.loads(i18n_path.read_text(encoding="utf-8"))
+        self.assertIn("永不解锁名单，逗号分隔。", entries)
+        self.assertIn(
+            "【警告】已开启解锁：未达标的普通奇波将被解锁（奇特奇波与永不解锁名单除外）！",
+            entries,
+        )
+        self.assertNotIn(
+            "【警告】已开启解锁：未达标的普通奇波将被解锁（奇特奇波与手动锁定除外）！",
+            entries,
+        )
 
     def test_config_descriptions_are_short(self):
         """回归：配置项描述必须简短，否则窄窗口下被挤成竖排（见用户反馈截图）。
@@ -771,6 +950,7 @@ class TestTaskConfig(unittest.TestCase):
             "从当前页扫到该页，最多 80 页。",
             "点击后等待详情刷新的秒数。",
             "名字逗号分隔，扫到即上锁。",
+            "永不解锁名单，逗号分隔。",
             "上锁阿玛尔蒂亚、柯瑞夏。",
             "上锁绒心布里尼、星云伊欧。",
             "危险：解锁未达标的普通奇波！",
