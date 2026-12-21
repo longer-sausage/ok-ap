@@ -606,6 +606,7 @@ class HomeTerminalTab(CustomTab):
             for key in dict.fromkeys(
                 [
                     *state.uncertain,
+                    *state.held_starts,
                     *state.running,
                     *plan.targets,
                     *production,
@@ -616,7 +617,11 @@ class HomeTerminalTab(CustomTab):
             ):
                 busy = state.running[key]
                 queued = max(0, max(production[key], plan.targets[key]) - busy - state.uncertain[key])
-                if state.uncertain[key]:
+                if key in state.held_starts:
+                    count, until = state.held_starts[key]
+                    status = self.tr("批次待核对") + f" × {count} · {datetime.fromtimestamp(until):%m-%d %H:%M}"
+                    role = "warning"
+                elif state.uncertain[key]:
                     status, role = self.tr("批次待核对"), "warning"
                 elif busy:
                     status, role = self.tr("制作中"), "accent"

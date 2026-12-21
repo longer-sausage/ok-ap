@@ -1821,6 +1821,61 @@ class HostCase(QueueFixture):
             self.host._execute(ctx)
         self.assertEqual([(r.item, r.remaining, r.price) for r in self.home.read().pending], [(1400302, 1, 0)])
 
+    def test_rolling_wake_yields_the_route_and_keeps_hatch_and_inventory_eligible(self):
+        from src.home.scheduler import Visit
+
+        planner = Member(
+            "planner",
+            "home",
+            schedule=Schedule(clock="04:00", grace=86399),
+            options={"targets": {}, "budget": 0, "inventory": {"1400101": ["MAX", 1, False]}},
+        )
+        route = Member("route", "first")
+        hatch = Member("task", "src.tasks.onetime.home_incubate_task.HomeIncubateTask")
+        inventory = Member("task", "src.tasks.onetime.home_inventory_task.HomeInventoryTask")
+        plan = Plan((route, inventory, hatch, planner, self.member), count_on_start=True)
+        self.host._load(plan)
+        now = time.time()
+        with self.home.edit() as ledger:
+            ledger.snapshot({400101: 300})
+            ledger.counted_on_start = True
+            ledger.running.update({1400101: 10, 1200020: 20})
+            ledger.slots = [
+                Slot("mill", 0, 1400101, 10, now, ledger.updated),
+                Slot("workshop", 0, 1200020, 20, now, ledger.updated),
+            ]
+            ledger.next_check = now + 800
+        q = self.host.queue
+        self.assertTrue(self.host._check_home())
+        self.assertEqual(self.host.blocked, {self.member.id})
+        self.assertEqual(q.state.runs[PRODUCTION.id].due, now + 30)
+        self.assertEqual(q.select(now, blocked=self.host.blocked), planner.id)
+        q.apply(q.acquire(planner.id, now), Done(), now)
+        run = q.acquire(route.id, now)
+        ctx = MemberSession(self.host, q, run)
+        with patch("time.time", return_value=now + 31):
+            self.assertTrue(ctx.boundary({"next_subroute": 1}))
+            q.apply(run, ctx.result, time.time())
+            self.assertEqual(q.select(time.time(), blocked=self.host.blocked), PRODUCTION.id)
+            with (
+                patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner,
+                patch.object(self.host, "_prepare_member"),
+            ):
+                runner.return_value.advance.return_value = Visit(now + 800, progressed=True)
+                self.host._run_member(q.acquire(PRODUCTION.id, time.time()))
+                self.assertTrue(runner.call_args.kwargs["rolling"])
+            self.host._check_home()
+            for expected in (route, inventory, hatch):
+                self.assertEqual(q.select(time.time(), blocked=self.host.blocked), expected.id)
+                run = q.acquire(expected.id, time.time())
+                if expected == route:
+                    self.assertEqual(run.checkpoint, {"next_subroute": 1})
+                q.apply(run, Done(), time.time())
+        self.host._load(replace(plan, count_on_start=False))
+        self.host._check_home()
+        self.assertTrue({inventory.id, hatch.id, planner.id} <= self.host.blocked)
+        self.assertNotIn(PRODUCTION.id, self.host.queue.state.runs)
+
     def test_unknown_click_isolated_without_stopping_route_in_start_mode(self):
         route = Member("route", "first")
         self.host._load(Plan((route,), count_on_start=True))

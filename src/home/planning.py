@@ -50,9 +50,10 @@ def release(state, member, slot, offset, offers=()):
         elif today:
             state.request(item, today, "queue")
             state.requests[-1].plan_key = key
-        # Protect later weekly production as well as the current day's batch.
-        if left > today:
-            cycle.reserve[name] = left - today
+        # Future daily minimums count toward the same weekly quota.
+        future = max(left - today, daily * (days - 1))
+        if future:
+            cycle.reserve[name] = future
     state.requests = state.pending
     cycle.prices = {str(item): price for item, price in offers}
     if cycle.prices:
@@ -199,6 +200,8 @@ def inventory_plan(state, member, day, particles=None):
     active = committed - state.planner_wave if state.counted_on_start else committed.copy()
     unstarted = []
     for request in sorted(state.pending, key=lambda r: (bool(r.plan_key), bool(r.price))):
+        if request.item in state.held_starts:
+            continue
         covered = min(active[request.item], request.remaining)
         active[request.item] -= covered
         committed[request.item] += request.remaining - covered
@@ -224,7 +227,12 @@ def inventory_plan(state, member, day, particles=None):
             available -= future
             future.clear()
         item = int(name)
-        if item in intermediates or state.uncertain[item] or (target == "MAX" and state.running[item]):
+        if (
+            item in state.held_starts
+            or item in intermediates
+            or state.uncertain[item]
+            or (target == "MAX" and state.running[item])
+        ):
             continue
         limit = ITEM_RECIPES[item].batch_limit or 1
         if target != "MAX":
@@ -234,6 +242,8 @@ def inventory_plan(state, member, day, particles=None):
             continue
         order = Order(item, limit)
         part = affordable(order, available, expand=expand)
+        if any(j.item in state.held_starts for j in part.jobs):
+            continue
         # A separately requested intermediate will become spendable on the next scan.
         if any(j.item != item and j.item in scheduled for j in part.jobs):
             available -= part.used

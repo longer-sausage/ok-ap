@@ -6,7 +6,7 @@ import os
 import time
 from collections import Counter
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import RLock
@@ -131,6 +131,8 @@ class TerminalState:
 
     slots: list[Slot] = field(default_factory=list)
     next_check: float = 0
+    building_checks: dict[str, float] = field(default_factory=dict)
+    held_starts: dict[int, tuple[int, float]] = field(default_factory=dict)
     issued: list[int] = field(default_factory=list)
     account: str = ""
     saved_rules: dict[str, dict[int, Rule]] = field(default_factory=dict)
@@ -140,6 +142,11 @@ class TerminalState:
     delivery_kiln: bool | None = None
     equip_stock: dict[int, int] = field(default_factory=dict)
     equip_requests: list[EquipRequest] = field(default_factory=list)
+
+    @property
+    def rolling_slots(self) -> bool:
+        # Early start-count ledgers had slots but no separate planner_wave.
+        return bool(self.counted_on_start and self.slots and (self.building_checks or not self.planner_wave))
 
     @property
     def has_item_work(self):
@@ -169,6 +176,8 @@ class TerminalState:
         self.account = account
         self.updated = 0
         self.stale = True
+        self.held_starts.clear()
+        self.building_checks.clear()
         self.stock.clear()
         self.delta.clear()
         self.wave_stock = None
@@ -449,7 +458,27 @@ class TerminalState:
             available -= plan.used
         return Counter({k: needed[k] for k in keys if needed[k]})
 
-    def snapshot(self, counts, *, verified_only=False) -> Counter[int]:
+    def retain_slots(self, positions: dict[str, int], checks: dict[str, float]):
+        """A claim can move an unfinished slot. Its ID and original credit never change."""
+        self.slots = [row for row in self.slots if row.id in positions]
+        self.running.clear()
+        previous = self.running_buildings
+        self.running_buildings = {}
+        for row in self.slots:
+            row.index = positions[row.id]
+            self.running[row.item] += row.quantity
+            self.running_buildings.setdefault(row.item, {})[row.building] = previous[row.item][row.building]
+        self.planner_wave = self.running.copy()
+        self.counted_on_start = bool(self.slots)
+        self.wave_stock = self.stock.copy() if self.slots else None
+        self.building_checks = {row.building: checks[row.building] for row in self.slots}
+        self.next_check = min(self.building_checks.values(), default=0)
+        if not self.slots:
+            self.expire(self.updated)
+            if not self.pending:
+                self.issued.clear()
+
+    def snapshot(self, counts, *, verified_only=False, settle=False) -> Counter[int]:
         """Commit every complete scan. Legacy verified_only callers use the same accounting."""
         if any(k not in BACKPACK_ITEMS or type(v) is not int or v < 0 for k, v in counts.items()):
             raise ValueError("Invalid inventory")
@@ -460,13 +489,22 @@ class TerminalState:
         self.delta = Counter({k: v for k, v in delta.items() if v})
         # A request added after an earlier partial scan cannot spend that scan's gains.
         planned = set(self.planner_wave)
-        self._credit_planner(current)
+        keep_slots = self.rolling_slots and not settle
+        if not keep_slots:
+            self._credit_planner(current)
         self._credit_requests(self.stock if self.updated and self.wave_stock is not None else before, current)
         self.stock = current
         self.updated = time.time()
         self.stale = False
         if self.delivery_kiln is not None and (self.deliver_after or not self.delivery_orders):
             self._reconcile_board()
+        self.expire(self.updated)
+        if keep_slots:
+            # Independent inventory tasks cannot tell which building is still working.
+            for slot in self.slots:
+                slot.baseline = self.updated
+            return self.running.copy()
+        self.building_checks.clear()
         self.slots.clear()
         self.next_check = 0
 
@@ -474,7 +512,6 @@ class TerminalState:
         outstanding = self._outstanding(self.running.keys() | self.uncertain.keys())
         self.running = Counter({k: outstanding[k] for k in self.running if outstanding[k] and k not in planned})
         self.running.update(self.planner_wave)
-        self.expire(self.updated)
         self.running_buildings = {k: v for k, v in self.running_buildings.items() if k in self.running}
         self.uncertain = Counter({k: outstanding[k] for k in self.uncertain if outstanding[k]})
         self.wave_stock = before if self.running or self.uncertain else None
@@ -558,6 +595,11 @@ class TerminalState:
         self.stale = True
 
     def schedule(self, particles=None):
+        if self.held_starts:
+            ready = [r for r in self.pending if r.item not in self.held_starts]
+            plan = replace(self, requests=ready, held_starts={}).schedule(particles)
+            plan.jobs = [job for job in plan.jobs if job.item not in self.held_starts]
+            return plan
         if any(r.plan_key for r in self.pending):
             return planning.schedule(self, particles)
         # Only a planning copy is debited. Keep the scanned amounts intact for the next delta.
@@ -644,6 +686,8 @@ class TerminalState:
         self.wave_stock = None
         self.running.clear()
         self.running_buildings.clear()
+        self.held_starts.clear()
+        self.building_checks.clear()
         self.uncertain.clear()
         self.delivery.clear()
         self.delivery_orders.clear()
@@ -705,6 +749,8 @@ class TerminalStore:
                 slots=[Slot(**row) for row in data.get("slots", [])],
                 next_check=data.get("next_check", 0),
                 issued=data.get("issued", []),
+                building_checks=data.get("building_checks", {}),
+                held_starts={int(k): tuple(v) for k, v in data.get("held_starts", {}).items()},
                 account=data.get("account", ""),
                 saved_rules={
                     owner: {int(key): Rule(**value) for key, value in rules.items()}
@@ -749,6 +795,12 @@ class TerminalStore:
                 )
                 or not isinstance(state.issued, list)
                 or any(k not in TERMINAL_RECIPES for k in state.issued)
+                or any(
+                    item not in TERMINAL_RECIPES or not _valid_amount(n) or not math.isfinite(until)
+                    for item, (n, until) in state.held_starts.items()
+                )
+                or (state.building_checks and set(state.building_checks) != {r.building for r in state.slots})
+                or any(not math.isfinite(t) or t < 0 for t in state.building_checks.values())
                 or type(state.next_check) not in (int, float)
                 or not math.isfinite(state.next_check)
                 or state.next_check < 0
@@ -844,6 +896,9 @@ class TerminalStore:
                     )
                 ):
                     raise ValueError("Invalid running buildings")
+            if state.held_starts:
+                now = time.time()
+                state.held_starts = {k: v for k, v in state.held_starts.items() if v[1] > now}
             # Older files also stored completed requests. Drop them after validation.
             state.requests = state.pending
             # Older ledgers only identify the active building until the first full scan.
@@ -891,6 +946,8 @@ class TerminalStore:
                 "issued": state.issued,
                 "slots": [asdict(row) for row in state.slots],
                 "next_check": state.next_check,
+                "building_checks": state.building_checks,
+                "held_starts": state.held_starts,
                 "deliver_after": state.deliver_after,
                 "delivery_orders": [asdict(order) for order in state.delivery_orders],
                 "delivery_kiln": state.delivery_kiln,

@@ -5,17 +5,19 @@ from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from itertools import chain
 
+import cv2
+import numpy as np
 from cv2.typing import MatLike
 from ok import WaitFailedException
 
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import QUEUE_CAPACITY as QUEUE_CAPACITY
 from src.data.home_buildings import HomeBuilding
-from src.data.home_orders import CRAFTS_BY_BUILDING
+from src.data.home_orders import CRAFTS_BY_BUILDING, TERMINAL_RECIPES
 from src.data.home_recipes import HomeRecipe
 from src.data.page import PageNotFoundError
 from src.home.buildings import BuildingNavigator
-from src.home.reading import HomeReadError, clean, item_name
+from src.home.reading import HomeReadError, clean, item_name, ratio
 from src.image.home_items import crop, reference_frame
 from src.image.home_recipes import (
     RECIPE_GRID,
@@ -32,6 +34,8 @@ from src.image.home_recipes import (
 from src.image.stability import RegionSettle, hamming_distance, perceptual_hash, stability_sample
 from src.interaction.cloud_game import CloudInteraction, cloud_scroll_budget
 
+QUEUE_CLAIM_BOX = (0.210, 0.490, 0.248, 0.883)
+QUEUE_SLOT_CENTERS = tuple(0.540 + index * 0.092 for index in range(QUEUE_CAPACITY))
 IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
 QUALITY_SWITCH = (0.636, 0.483, 0.827, 0.546)
 UPGRADE_CHANCE = (0.758, 0.348, 0.877, 0.409)
@@ -466,7 +470,7 @@ class ProductionPanel:
 
     def start_batch(
         self,
-        recipe: HomeRecipe,
+        item: int,
         requested: int,
         *,
         selection_ok: Callable[[MatLike], bool] | None = None,
@@ -476,6 +480,7 @@ class ProductionPanel:
         """先记一笔待核对，只有原预览和空位持续不变才允许重发。"""
         if requested <= 0:
             raise ValueError("Batch size must be positive")
+        recipe = TERMINAL_RECIPES[item]
 
         def verify(current):
             return self.on_recipe(current, recipe) and (selection_ok is None or selection_ok(current))
@@ -492,12 +497,16 @@ class ProductionPanel:
         retry_at = 0.0
         changed = False
         slot = 0
+        before = last = None
+        cause = None
         try:
             for current in chain((frame,), self.task.loop(8, raise_if_time_out=False)):
                 if current is None:
                     previous = None
                     continue
-                if free_before is None and current is not frame and not same_preview(current):
+                if free_before is not None:
+                    last = current
+                elif current is not frame and not same_preview(current):
                     continue
                 try:
                     self._require_building(current)
@@ -516,6 +525,8 @@ class ProductionPanel:
                     if before_start:
                         before_start(actual)
                     free_before = free
+                    if isinstance(current, np.ndarray):
+                        before = current.copy()
                 else:
                     stable = free == previous
                     previous = free
@@ -538,8 +549,44 @@ class ProductionPanel:
                 retry_at = self.task.active_time() + 2
             if free_before is None:
                 raise HomeReadError("Could not verify the same production quantity with a free slot")
-            raise BatchUnconfirmed(f"Could not confirm {recipe.name} in slot {slot + 1}")
         except (HomeReadError, PageNotFoundError, WaitFailedException, TimeoutError) as exc:
             if free_before is None:
                 raise
-            raise BatchUnconfirmed(f"Could not confirm {recipe.name} in slot {slot + 1}") from exc
+            cause = exc
+
+        if before is not None:
+            from src.config import make_bottom_left_black
+
+            label = f"home_unconfirmed/{self.building.value}_item{item}_slot{slot + 1}_x{actual}"
+            self.task.screenshot(f"{label}_before", frame=make_bottom_left_black(before))
+            if last is not None:
+                self.task.screenshot(f"{label}_failed", frame=make_bottom_left_black(last.copy()))
+        raise BatchUnconfirmed(f"Could not confirm {recipe.name} item={item} × {actual} in slot {slot + 1}") from cause
+
+    def slot_quantity(self, frame, index):
+        y = QUEUE_SLOT_CENTERS[index]
+        region = (0.150, y - 0.016, 0.208, y + 0.018)
+        number = ratio(self._text(frame, region))
+        if number is None:
+            count = crop(frame, region[0], region[1], 0.196, region[3])
+            enlarged = cv2.resize(count, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+            text = self._text(enlarged, (0, 0, 1, 1))
+            number = ratio(text)
+            # Enlargement can turn the slash in 0/9 into a 1. Require a real
+            # fraction on the native crop, since 019 could also mean 0/19.
+            if number is None and text.startswith("01"):
+                number = ratio(self._text(count, (0, 0, 1, 1)))
+            # A completed batch can display the same number on both sides of the slash.
+            if (
+                number is None
+                and (repeated := re.fullmatch(r"([1-9]\d{0,4})1\1", text))
+                and self.task.find_one(
+                    FeatureList.home_hatch_collect,
+                    box=self.task.box_of_screen(QUEUE_CLAIM_BOX[0], y - 0.05, QUEUE_CLAIM_BOX[2], y + 0.04),
+                    frame=frame,
+                )
+            ):
+                number = repeated[1], int(repeated[1])
+        if number is not None and number[0].isdecimal() and int(number[0]) <= number[1]:
+            return number[1]
+        return None

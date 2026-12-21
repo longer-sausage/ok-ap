@@ -13,8 +13,9 @@ from src.core.local_meta import local_package
 from src.data.page import Page
 from src.home import planning
 from src.home.orders.board import OrderBoard
+from src.home.production import BatchUnconfirmed
 from src.home.reading import HomeReadError
-from src.home.scheduler import TerminalRunner
+from src.home.scheduler import BatchReviewRequired, TerminalRunner, rolling_check
 from src.home.terminal import terminal_store
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.map_location import locate_player
@@ -24,7 +25,7 @@ from src.route.base_scheduler import RoutePause
 from src.route.store import route_store
 from src.route.task import BaseRouteTask
 from src.super_queue.model import PRODUCTION, Plan
-from src.super_queue.scheduler import Defer, Done, Entry, Scheduler, State, Yield
+from src.super_queue.scheduler import Defer, Done, Entry, Run, Scheduler, State, Yield
 from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import resolve_ledger_accounts
 from src.tasks.onetime.daily_task import DailyTask
@@ -62,6 +63,7 @@ class SuperQueueTask(BaseRouteTask):
         self.skip_id = ""
         self.trial = False
         self._stock_member = None
+        self._rolling = False
         self._idle_stock = None
 
     def load_scheduled_plan(self) -> Plan:
@@ -203,11 +205,21 @@ class SuperQueueTask(BaseRouteTask):
         if ledger.account != state.plan.account:
             raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
         self.blocked.clear()
+        rolling = self._rolling and ledger.rolling_slots
+        if rolling and PRODUCTION.id not in state.runs and not state.history[PRODUCTION.id].isolated:
+            due = 0 if ledger.uncertain else rolling_check(ledger)
+            state.runs[PRODUCTION.id] = Run(
+                PRODUCTION.id,
+                entry=Entry.WAKE,
+                phase="waiting",
+                due=max(due, state.history[PRODUCTION.id].blocked_until),
+            )
         for key, task in self._tasks.items():
             m = self.queue.members[key]
             # Without a production member, only a task that reconciles inventory
             # can take over a confirmed wave. Keep unrelated tasks off the backpack.
-            waiting = ledger.running or ledger.uncertain
+            independent = rolling and m.target.endswith((".HomeInventoryTask", ".HomeIncubateTask"))
+            waiting = ledger.uncertain or (ledger.running and not independent)
             if ledger.running and not state.plan.production and self._checks_inventory(m, task):
                 waiting = False
             if (
@@ -218,9 +230,9 @@ class SuperQueueTask(BaseRouteTask):
                 or ((ledger.unsettled or state.runs.keys() - {m.id}) and self._multi_account(m, task))
             ):
                 self.blocked.add(m.id)
-        if ledger.running or ledger.uncertain:
+        if (ledger.running and not rolling) or ledger.uncertain:
             self.blocked.update(m.id for m in self.queue.members.values() if m.kind == "planner")
-        if ledger.uncertain and not ledger.running:
+        if ledger.uncertain and not ledger.running and not self._rolling:
             self.blocked.add(PRODUCTION.id)
             if state.plan.production:
                 message = self.tr("上次开工结果不明，请核对生产槽后更新背包库存。")
@@ -281,6 +293,9 @@ class SuperQueueTask(BaseRouteTask):
         if len(policies) > 1:
             raise ReviewRequired(self.tr("每个方案只能启用一组库存目标和原料保留。"))
         self._stock_member = policies[0] if policies else None
+        self._rolling = bool(
+            plan.production and plan.count_on_start and policies and policies[0].options.get("inventory")
+        )
         self._idle_stock = None
         self._timing = None if self.trial else TimingStore(plan)
         history = self._timing.load() if self._timing else {}
@@ -465,11 +480,21 @@ class SuperQueueTask(BaseRouteTask):
             ctx.replay_checkpoint = None
             submit_reserved_orders(self, OrderBoard(self), terminal_store)
             return Done()
-        visit = TerminalRunner(self, terminal_store, count_on_start=ctx.queue.state.plan.count_on_start).advance(
-            threshold=ctx.queue.state.plan.threshold,
-            should_yield=ctx.should_yield,
-            policy=self._stock_policy(state),
+        plan = ctx.queue.state.plan
+        runner = TerminalRunner(
+            self, terminal_store, count_on_start=plan.count_on_start, rolling=self._rolling, offset=plan.offset
         )
+        try:
+            visit = runner.advance(
+                threshold=plan.threshold,
+                should_yield=ctx.should_yield,
+                policy=self._stock_policy(state),
+            )
+        except (BatchUnconfirmed, BatchReviewRequired) as error:
+            if not runner.rolling:
+                raise
+            self.log_warning(str(error))
+            return Defer(time.time() + 300, {})
         if self._stock_member and not visit.progressed and not visit.check_at:
             self._idle_stock = terminal_store.read().updated
         if visit.blocked or (not visit.progressed and not visit.check_at and state.deliver_after):
@@ -484,6 +509,9 @@ class SuperQueueTask(BaseRouteTask):
             ctx.queue.state.history[PRODUCTION.id].blocked_until = time.time() + 60
             return Done("materials")
         if visit.check_at:
+            if self._rolling and not visit.remaining and not visit.yielded:
+                ctx.progress()
+                ctx.run.attempts = 0
             progress = {}
             if visit.remaining:
                 previous = ctx.checkpoint.get("remaining")

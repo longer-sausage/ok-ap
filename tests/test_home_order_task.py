@@ -525,6 +525,7 @@ class ScheduleTests(unittest.TestCase):
             worker.enqueue(job)
         pick.assert_not_called()
         panel.refresh_quality.assert_called_once_with(job.recipe, "high", force=True)
+        self.assertEqual(panel.start_batch.call_args.args[0], job.item)
         verify = panel.start_batch.call_args.kwargs["selection_ok"]
         panel._quality_control.return_value = "high", 0, 0
         self.assertTrue(verify(frame))

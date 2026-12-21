@@ -27,7 +27,7 @@ from src.image.stability import RegionSettle, changed_pixel_ratio, stability_sam
 from src.tasks.onetime.home_order_task import HomeOrderTask
 from tests.test_home_fixtures import fixture_frame, screen_executor
 
-ORNAMENT = "spirit_horn_ornament"
+ORNAMENT = 1200031
 
 
 class ProductionPanelTests(unittest.TestCase):
@@ -454,8 +454,31 @@ class ProductionPanelTests(unittest.TestCase):
         panel.count_idle_slots = Mock(return_value=3)
         panel._quantity_preview = Mock(return_value=(object(), 2))
         with self.assertRaises(BatchUnconfirmed):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 2)
+            panel.start_batch(ORNAMENT, 2)
         self.assertEqual(self.task.click.call_args_list.count(call(0.820, 0.839)), 1)
+
+    def test_unconfirmed_batch_saves_masked_preview_and_last_frame_only(self):
+        panel = self.building(HomeBuilding.COOKING_SHOP)
+        before = np.full((540, 960, 3), 88, np.uint8)
+        after = np.full_like(before, 155)
+        panel._quantity_preview = Mock(return_value=(before, 2))
+        panel._require_building = Mock()
+        panel.count_idle_slots = Mock(side_effect=[4, 3])
+        self.task.loop = Mock(return_value=[after, None])
+        self.task.click = Mock()
+        self.task.sleep = Mock()
+        self.task.screenshot = Mock()
+        with self.assertRaisesRegex(BatchUnconfirmed, "item=9001402 × 2 in slot 1"):
+            panel.start_batch(9001402, 2)
+        shots = self.task.screenshot.call_args_list
+        self.assertEqual(len(shots), 2)
+        for shot, stage, source in zip(shots, ("before", "failed"), (before, after), strict=True):
+            self.assertIn("home_unconfirmed/cooking_shop_item9001402_slot1_x2_", shot.args[0])
+            self.assertIn(stage, shot.args[0])
+            masked = config["screenshot_processor"](source.copy())
+            self.assertTrue(np.any(masked != source))
+            np.testing.assert_array_equal(shot.kwargs["frame"], masked)
+        self.task.click.assert_called_once()
 
     def test_lost_start_reuses_one_pending_record_and_stops_on_first_queue_change(self):
         panel = self.worker
@@ -470,14 +493,15 @@ class ProductionPanelTests(unittest.TestCase):
         panel._quantity = Mock(return_value=1)
         panel.count_idle_slots = Mock(side_effect=lambda frame: frame)
         pending = Mock()
-        batch = panel.start_batch(HOME_RECIPES[ORNAMENT], 1, before_start=pending)
+        batch = panel.start_batch(ORNAMENT, 1, before_start=pending)
         pending.assert_called_once_with(1)
         self.assertEqual(batch.quantity, 1)
         self.assertEqual(self.task.click.call_count, 3)
 
     def test_stable_new_slot_confirms_start_without_reading_its_quantity(self):
         panel = self.building(HomeBuilding.MILL)
-        preview, unchanged, transitioning, stable = (object() for _ in range(4))
+        preview, unchanged, transitioning, stable = (np.zeros((8, 8, 3), np.uint8) for _ in range(4))
+        self.task.screenshot = Mock()
         panel._require_building = Mock()
         panel.count_idle_slots = Mock(side_effect=[3, 3, 2, 2])
         panel._text = Mock(side_effect=AssertionError("Slot totals are not receipts"))
@@ -485,16 +509,17 @@ class ProductionPanelTests(unittest.TestCase):
         self.task.loop = Mock(return_value=[unchanged, transitioning, stable])
         self.task.sleep = Mock()
         self.task.click = Mock()
-        started = panel.start_batch(HOME_RECIPES["tomato_sauce"], 1)
+        started = panel.start_batch(1400401, 1)
         self.assertEqual(started.quantity, 1)
         self.assertEqual(started.slot, 1)
         panel._text.assert_not_called()
 
     def test_cancellation_during_confirmation_is_not_a_read_failure(self):
+        self.task.screenshot = Mock()
         panel = self.worker
         self.task.click = Mock()
         self.task.send_key = Mock()
-        panel._quantity_preview = Mock(return_value=(object(), 1))
+        panel._quantity_preview = Mock(return_value=(np.zeros((8, 8, 3), np.uint8), 1))
         panel.count_idle_slots = Mock(return_value=2)
         panel.on_building = Mock(return_value=True)
 
@@ -504,7 +529,8 @@ class ProductionPanelTests(unittest.TestCase):
 
         self.task.loop = Mock(return_value=cancel())
         with self.assertRaises(TaskDisabledException):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 1)
+            panel.start_batch(ORNAMENT, 1)
+        self.task.screenshot.assert_not_called()
         self.assertEqual(self.task.click.call_args_list.count(call(0.820, 0.839)), 1)
 
     def test_workbench_and_workshop_only_search_the_recipe_tab(self):
@@ -599,7 +625,7 @@ class ProductionPanelTests(unittest.TestCase):
         panel.on_recipe = Mock(return_value=True)
         panel.has_red_ingredient_count = Mock(return_value=False)
         panel.count_idle_slots = Mock(side_effect=[HomeReadError("Could not read an occupied queue slot"), 2, 1, 1])
-        result = panel.start_batch(HOME_RECIPES[ORNAMENT], 3, selection_ok=lambda f: f is retry)
+        result = panel.start_batch(ORNAMENT, 3, selection_ok=lambda f: f is retry)
         self.assertEqual((result.quantity, result.slot), (3, 2))
         self.task.loop.assert_called_once()
         self.assertEqual(panel.count_idle_slots.call_args_list[:2], [call(preview), call(retry)])
@@ -620,7 +646,7 @@ class ProductionPanelTests(unittest.TestCase):
         panel.on_building = Mock(return_value=True)
 
         with self.assertRaisesRegex(HomeReadError, "same production quantity"):
-            panel.start_batch(HOME_RECIPES[ORNAMENT], 3)
+            panel.start_batch(ORNAMENT, 3)
         panel.count_idle_slots.assert_called_once_with(preview)
         self.task.click.assert_not_called()
 
@@ -688,8 +714,29 @@ class ProductionPanelTests(unittest.TestCase):
                 panel.on_building = Mock(return_value=True)
                 panel.count_idle_slots = Mock(side_effect=lambda frame: frame)
                 with self.assertRaises(BatchUnconfirmed):
-                    panel.start_batch(HOME_RECIPES[ORNAMENT], 8)
+                    panel.start_batch(ORNAMENT, 8)
                 self.task.click.assert_called_once_with(0.820, 0.839)
+
+    def test_new_slot_reads_quantity_with_slash_recovery(self):
+        panel = self.worker
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        for reads, completed, expected in (
+            (["0/28"], False, 28),
+            (["019", "0/9"], False, 9),
+            (["019", "019", "0/9"], False, 9),
+            (["019", "019", "019"], False, None),
+            (["019", "019", "0/19"], False, 19),
+            (["92192", "92192"], True, 92),
+            (["92192", "92192"], False, None),
+        ):
+            with self.subTest(reads=reads, completed=completed):
+                panel._text = Mock(side_effect=reads)
+                self.task.find_one = Mock(return_value=object() if completed else None)
+                self.task.box_of_screen = Mock()
+                self.assertEqual(panel.slot_quantity(frame, 2), expected)
+                self.assertEqual(panel._text.call_args_list[0].args[0].shape, frame.shape)
+                if len(reads) == 2:
+                    self.assertNotEqual(panel._text.call_args_list[-1].args[0].shape, frame.shape)
 
 
 class ProductionScreenTest(unittest.TestCase):

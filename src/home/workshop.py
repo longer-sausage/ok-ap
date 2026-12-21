@@ -2,11 +2,12 @@
 
 from dataclasses import dataclass, replace
 
-from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES
+from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, output_ids
 from src.home import market
 from src.home.planner import PARTICLES, Batch
 from src.home.production import (
     QUEUE_CAPACITY,
+    QUEUE_SLOT_CENTERS,
     ProductionPanel,
     apply_material_choice,
     open_material_picker,
@@ -189,14 +190,33 @@ class Workshop:
             )
 
         started = self.panel.start_batch(
-            job.recipe,
+            job.item,
             quantity,
             selection_ok=selection_ok,
             expected_free=free,
             before_start=before_start,
         )
-        self.task.log_info(f"Queued {self.building}: {job.recipe.name} × {started.quantity}")
+        self.task.log_info(f"Queued {self.building}: {job.recipe.name} item={job.item} × {started.quantity}")
         return Running(replace(job, quantity=started.quantity), started.slot, started.started)
+
+    def matches_slots(self, rows: list[Running]) -> bool:
+        """Disambiguate buildings of the same type without collecting or starting anything."""
+        frame, free = self.panel.read_queue("production slots on return")
+        if any(row.slot >= QUEUE_CAPACITY - free for row in rows):
+            return False
+        for row in rows:
+            quantity = self.panel.slot_quantity(frame, row.slot)
+            if quantity is None:
+                # An unreadable occupied slot could be a second match.
+                raise HomeReadError(f"Cannot read {self.building} slot {row.slot + 1}")
+            if quantity != row.batch.quantity:
+                return False
+            # The icon sits below the count's baseline on the tilted queue panel.
+            y = round(1080 * QUEUE_SLOT_CENTERS[row.slot]) + 17
+            area = detail_area(frame, (250 + 3 * row.slot, y, 80))
+            if item_score(area, BACKPACK_ITEMS[output_ids(row.batch.item)[0]].icon) < 0.70:
+                return False
+        return True
 
     def idle(self) -> bool:
         """Check for occupied slots only before spending more inputs on a shortfall."""

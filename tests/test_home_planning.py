@@ -32,6 +32,27 @@ def inventory(rules, keep=None, targets=None):
 
 
 class InventoryGoalTests(unittest.TestCase):
+    def test_max_leaves_grain_for_the_remaining_daily_rations(self):
+        state = TerminalState()
+        state.snapshot({400101: 590})
+        member = inventory({"1400101": ["MAX", 1, False]}, targets={"9002901": [20, 0]})
+        release(state, member, MON.timestamp(), 480)
+        self.assertEqual(inventory_plan(state, member, MON.date()).production, {9002901: 20, 1400101: 10})
+        state.running[9002901] = 20
+        state.snapshot({400101: 510, 9002901: 20})
+        self.assertFalse(release(state, member, MON.timestamp(), 480))
+        self.assertEqual(inventory_plan(state, member, MON.date()).production, {1400101: 10})
+
+    def test_daily_floor_overlaps_weekly_quota_and_ends_on_sunday(self):
+        for offset, weekly, today, future in [(0, 50, 20, 120), (0, 210, 30, 180), (5, 0, 20, 20), (6, 0, 20, 0)]:
+            with self.subTest(offset=offset, weekly=weekly):
+                state = TerminalState()
+                state.snapshot({400101: 1000})
+                slot = MON + timedelta(days=offset)
+                release(state, plan({"9002901": [20, weekly]}), slot.timestamp(), 480)
+                self.assertEqual(state.pending[0].remaining, today)
+                self.assertEqual(surplus(state, slot.date())[400101], 1000 - 4 * (today + future))
+
     def test_top_up_counts_pending_and_running_once(self):
         state = TerminalState()
         state.snapshot({1400401: 320, 400501: 180})
@@ -78,6 +99,22 @@ class InventoryGoalTests(unittest.TestCase):
         self.assertEqual(state.cycles[key].completed, {})
         state.planner_start(replace(batch, quantity=5), True)
         self.assertEqual(state.cycles[key].completed, {"1400401": 5})
+
+    def test_held_recipe_yields_shared_stock_to_max_and_blocks_recursive_reissue(self):
+        state = TerminalState()
+        state.snapshot({1400501: 100, 1400401: 170, 1400301: 90, 400601: 100, 308003: 200, 360005: 200})
+        state.held_starts[9001401] = (9, state.updated + 600)
+        state.request(9001401, 40)
+        member = inventory({"9005301": ["MAX", 2, False], "9001401": ["MAX", 1, False]})
+        result = inventory_plan(state, member, MON.date())
+        self.assertEqual(result.production, {9005301: 45})
+        self.assertEqual(state.pending[0].remaining, 40)
+
+        state = TerminalState()
+        state.snapshot({400501: 12, 400701: 12, 360004: 2})
+        state.held_starts[1400401] = (3, state.updated + 600)
+        member = inventory({"9001101": ["MAX", 0, True], "1400401": [4, 5, False]})
+        self.assertFalse(inventory_plan(state, member, MON.date()).jobs)
 
     def test_max_shared_stock_and_reserve(self):
         state = TerminalState()

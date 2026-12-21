@@ -5,7 +5,7 @@ import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
-from src.data.home_buildings import HomeBuilding
+from src.data.home_buildings import QUEUE_CAPACITY, HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids
 from src.data.page import page_home
@@ -25,9 +25,14 @@ from src.home.planner import (
 from src.home.production import ProductionPanel
 from src.home.reading import HomeReadError
 from src.home.terminal import MAX_QUANTITY, EquipRequest, Slot, terminal_store
-from src.home.workshop import Workshop
+from src.home.workshop import Running, Workshop
 from src.image.home_buildings import building_scroll_distance
 from src.interaction.cloud_game import CloudInteraction
+from src.super_queue.model import Schedule
+
+
+class BatchReviewRequired(HomeReadError):
+    """A rolling visit could not refresh the stock snapshot."""
 
 
 @dataclass(frozen=True)
@@ -39,18 +44,28 @@ class Visit:
     remaining: int = 0
 
 
-def estimated_check(slots):
+def building_ends(slots):
     # Jobs on one building are serial. Buildings work in parallel.
     ends = {}
     for slot in slots:
         batch = Batch(slot.item, slot.quantity, ())
         ends[slot.building] = max(ends.get(slot.building, 0), slot.started) + batch.seconds
-    return max(ends.values(), default=0)
+    return ends
+
+
+def estimated_check(slots):
+    return max(building_ends(slots).values(), default=0)
+
+
+def rolling_check(state):
+    return min((state.building_checks or building_ends(state.slots)).values(), default=0)
 
 
 class TerminalRunner:
-    def __init__(self, task, store=terminal_store, *, count_on_start=False):
+    def __init__(self, task, store=terminal_store, *, count_on_start=False, offset=None, rolling=False):
+        self.offset = offset
         self.count_on_start = count_on_start
+        self.rolling = rolling and count_on_start
         self.store = store
         self.issued = set()
         self.task = task
@@ -148,7 +163,7 @@ class TerminalRunner:
         current, _ = self._scan(state, collected=collected, replenish=replenish)
         return current
 
-    def _scan(self, state, *, collected=False, replenish=True):
+    def _scan(self, state, *, collected=False, replenish=True, settle=False):
         def check_wave(current):
             if (
                 current.updated != state.updated
@@ -171,7 +186,13 @@ class TerminalRunner:
         counts = HomeInventory(self.task).scan()
         with self.store.edit(account=state.account) as current:
             check_wave(current)
-            missing = current.snapshot(counts)
+            missing = current.snapshot(counts, settle=settle)
+            if self.rolling and state.uncertain:
+                _, until = Schedule(clock="04:00").window(current.updated, self.offset)
+                for item, count in state.uncertain.items():
+                    current.held_starts[item] = (count, until)
+                current.uncertain.clear()
+                self.task.log_warning(f"Unconfirmed starts deferred until {until}: {dict(state.uncertain)}")
             if replenish:
                 current.replenish(self.issued)
             # A backpack refresh can settle the last blocked request without a running wave.
@@ -306,12 +327,18 @@ class TerminalRunner:
             with self.store.edit() as state:
                 state.uncertain -= Counter({job.item: count})
                 state.running[job.item] += count
-                if job.plan_key or job.priority:
+                if self.rolling or job.plan_key or job.priority:
                     state.planner_start(running.batch, self.count_on_start)
                 state.running_buildings.setdefault(job.item, {})[building.value] = visible[building]
-                state.slots.append(Slot(building.value, running.slot, job.item, count, time.time(), state.updated))
-                # Bound the first visit even for a very long production queue.
-                state.next_check = min(estimated_check(state.slots), time.time() + 300)
+                started = time.time()
+                state.slots.append(Slot(building.value, running.slot, job.item, count, started, state.updated))
+                if self.rolling:
+                    checks = state.building_checks
+                    key = building.value
+                    checks[key] = max(started, checks.get(key, 0)) + running.batch.seconds
+                    state.next_check = min(checks.values())
+                else:
+                    state.next_check = min(estimated_check(state.slots), started + 300)
                 state.issued = sorted(self.issued)
             active[building].append(running)
             free_at[building] = max(free_at[building], time.time()) + running.batch.seconds
@@ -363,7 +390,7 @@ class TerminalRunner:
         stalls = 0
         for _ in self.task.loop(86400, yield_frame=False, raise_if_time_out=False):
             self.task.executor.check_enabled()
-            state, missing = self._scan(state)
+            state, missing = self._scan(state, settle=True)
             if state.uncertain:
                 raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
             if not missing:
@@ -400,10 +427,83 @@ class TerminalRunner:
         self.task.log_info(self.task.tr("已停止。下次运行时会继续处理已开工的批次。"))
         return Visit(remaining=state.running.total())
 
+    def _remaining_slots(self, building, rows):
+        """Only retire a collected prefix after identifying the surviving queue."""
+        candidates = self.locations[building]
+        if not candidates:
+            raise HomeReadError(f"{building.value}: building not found")
+        matches = []
+        occupied = False
+        for location in candidates:
+            worker = self._open(building, location=location)
+            _, free = worker.panel.read_queue("production slots after claim")
+            count = QUEUE_CAPACITY - free
+            if not count:
+                continue
+            if len(candidates) == 1 and count == len(rows):
+                return count
+            occupied = True
+            if count > len(rows):
+                continue
+            suffix = [Running(Batch(s.item, s.quantity, ()), i, s.started) for i, s in enumerate(rows[-count:])]
+            if worker.matches_slots(suffix):
+                matches.append(count)
+        if not occupied:
+            return 0
+        if len(matches) != 1:
+            raise HomeReadError(f"{building.value}: {len(matches)} matching queues")
+        return matches[0]
+
+    def _collect_due(self, state):
+        # claim_home collects across buildings. A receipt alone cannot identify which
+        # slots disappeared, especially after manual production or a restart.
+        checks = state.building_checks or building_ends(state.slots)
+        started = time.time()
+        reason = "unconfirmed start" if state.uncertain else f"{started - min(checks.values()):.0f}s after due"
+        self.task.log_info(f"Rolling production visit: {reason}")
+        try:
+            scanned, _ = self._scan(state)
+        except HomeReadError as exc:
+            raise BatchReviewRequired(str(exc)) from exc
+        groups = defaultdict(list)
+        for row in state.slots:
+            groups[HomeBuilding(row.building)].append(row)
+        self._locate([(b,) for b in groups], exhaustive=True)
+        positions = {}
+        for building, rows in groups.items():
+            key = building.value
+            try:
+                count = self._remaining_slots(building, rows)
+                # Completed slots leave from the front. Preserve the verified tail.
+                positions.update((s.id, i) for i, s in enumerate(rows[len(rows) - count :]))
+            except HomeReadError as exc:
+                positions.update((s.id, s.index) for s in rows)
+                self.task.log_warning(f"Retaining production slots: {exc}")
+            if checks[key] <= started:
+                # A delayed queue or an unreadable panel must not cause an immediate wake loop.
+                checks[key] = time.time() + 300
+        self._finish_visit()
+        with self.store.edit(account=scanned.account) as updated:
+            if updated.slots != scanned.slots or updated.updated != scanned.updated:
+                raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
+            updated.retain_slots(positions, checks)
+        if not updated.slots and not updated.pending:
+            self.issued.clear()
+        self.task.log_info(f"Rolling production: kept {len(updated.slots)}/{len(state.slots)} slots")
+        return updated
+
     def advance(self, *, threshold=math.inf, should_yield=None, refresh=False, allow_equip_prep=False, policy=None):
         """Visit at most one production wave. A later visit rebuilds all UI coordinates."""
         state = self.store.read()
-        if state.running:
+        # Ordinary requests retain upstream receipt accounting. Finish mixed
+        # waves before starting a new rolling run of planner-only batches.
+        if self.rolling and state.rolling_slots:
+            if not state.uncertain and rolling_check(state) > time.time():
+                return Visit(rolling_check(state))
+            state = self._collect_due(state)
+            if state.slots and any(not r.plan_key for r in state.pending):
+                return Visit(state.next_check)
+        elif state.running:
             visit = self._finish_wave(state, threshold=threshold, should_yield=should_yield)
             if not allow_equip_prep:
                 self._clear_equip_prep()
@@ -415,9 +515,13 @@ class TerminalRunner:
         if any(r.expires and r.expires <= time.time() for r in state.pending):
             with self.store.edit() as state:
                 state.expire(time.time())
-        if refresh or (
-            not state.uncertain
-            and (not state.updated or state.stale or (policy and time.time() - state.updated >= 900))
+        if (
+            refresh
+            or (self.rolling and state.uncertain)
+            or (
+                not state.uncertain
+                and (not state.updated or state.stale or (policy and time.time() - state.updated >= 900))
+            )
         ):
             state = self.refresh()
         if state.uncertain:
@@ -426,23 +530,36 @@ class TerminalRunner:
         # A receipt for an ordinary stock-based request cannot also pay a planner target.
         ordinary = {k for r in state.pending if not r.plan_key for k in output_ids(r.item)}
 
+        if any(not r.plan_key for r in state.pending):
+            self.rolling = False
+
         def schedule(particles=None):
             plan = planning.inventory_plan(state, *policy, particles=particles) if policy else state.schedule(particles)
             plan.jobs = [j for j in plan.jobs if not ((j.plan_key or j.priority) and j.item in ordinary)]
+            if self.rolling:
+                plan.jobs = [j for j in plan.jobs if j.item not in state.running]
             return plan
 
         plan = schedule()
         if not plan.jobs:
-            if state.pending:
+            if state.slots:
+                return Visit(state.next_check)
+            waiting = any(r.item not in state.held_starts for r in state.pending)
+            if waiting:
                 self.task.log_warning(self.task.tr("原料不足，已保留请求。"))
-            return Visit(blocked=bool(state.pending))
-        visible = self._index(plan.jobs)
+            return Visit(blocked=waiting)
+        visible = self._index(plan.jobs, exhaustive=True) if state.slots else self._index(plan.jobs)
+        for row in state.slots:
+            self.locations.pop(HomeBuilding(row.building), None)
         source = planning.with_reserves(state, policy[0]) if policy else state
         available = source.stock - state.delivery
         if any(k == PARTICLES for j in plan.jobs for k, _ in j.inputs):
             available[PARTICLES] = self._particles(plan)
             plan = schedule(available[PARTICLES])
         active = self._dispatch(plan.jobs, available, visible)
+        if self.rolling and (active or state.slots):
+            self._finish_visit()
+            return Visit(self.store.read().next_check)
         if not active:
             self._finish_visit()
             if policy and any(j.priority for j in plan.jobs):
