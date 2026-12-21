@@ -218,6 +218,44 @@ class TestSetLocked(unittest.TestCase):
             self.assertTrue(self.task._set_locked(self.frame, False, guard=guard))
         click.assert_called_once()
 
+    def test_no_valid_fresh_frame_skips_click_on_both_paths(self):
+        """审查回归(P1)：上锁/解锁两条路径取不到有效新帧都放弃，不沿用旧帧点击。
+
+        旧实现仅在带守卫时对空帧放弃；上锁(target=True)不带守卫时仍按传入的旧帧
+        判锁态并点击，可能把上一只的决定作用到当前对象。修复后两条路径都要求
+        同一张有效新帧，空帧/加载帧一律不点击。
+        """
+        for target in (True, False):
+            with self.subTest(target=target):
+                for bad_frame in (None, np.full((10, 10, 3), 0, dtype=np.uint8)):
+                    with (
+                        mock.patch.object(self.task, "next_frame", return_value=bad_frame),
+                        mock.patch.object(self.task, "is_loading_screen", return_value=bad_frame is not None),
+                        mock.patch.object(self.task, "_is_locked", return_value=not target),
+                        mock.patch.object(self.task, "click_relative", return_value=True) as click,
+                    ):
+                        self.assertFalse(self.task._set_locked(self.frame, target))
+                    click.assert_not_called()
+
+    def test_guard_frame_lock_state_skips_stale_click(self):
+        """审查回归：守卫最终核验帧显示已处于目标态时，跳过点击。
+
+        旧实现只按进入时的帧判锁态，守卫另取新帧核验保护条件后直接点击：
+        若进入帧"已锁"、守卫新帧已切到"未锁且允许解锁"的对象，会给后者误点锁。
+        修复后守卫返回最终核验帧，_set_locked 在该帧复判锁态，已是目标态就不点。
+        """
+        guard_frame = np.full((10, 10, 3), 20, dtype=np.uint8)
+        guard = mock.Mock(return_value=guard_frame)
+        # 进入帧判锁态=True(需写入)；守卫帧复判锁态=False(已是目标态) -> 跳过点击。
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_is_locked", side_effect=[True, False]),
+            mock.patch.object(self.task, "click_relative", return_value=True) as click,
+        ):
+            self.assertFalse(self.task._set_locked(self.frame, False, guard=guard))
+        guard.assert_called_once()
+        click.assert_not_called()
+
 
 class TestGotoNextPage(unittest.TestCase):
     """回归：翻页必须等页码到位，不能连续按键翻过头直到报错。"""
@@ -290,11 +328,11 @@ class TestTryEnterHut(unittest.TestCase):
         self.assertGreaterEqual(first_timeout, 5)
 
     def test_enters_by_p(self):
-        # 首次确认未在小屋；按 P 后循环里能读到页码。
-        in_hut = [False, True]
+        # 首个有效帧未在小屋 -> 按 P；同一 loop 的下一帧读到页码。
         with (
-            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame]]),
-            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "loop", return_value=[self.frame, self.frame]),
+            mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=[False, True]),
             mock.patch.object(self.task, "send_key") as send_key,
             mock.patch.object(self.task, "send_key_down") as key_down,
         ):
@@ -303,11 +341,11 @@ class TestTryEnterHut(unittest.TestCase):
         key_down.assert_not_called()
 
     def test_enters_by_alt_icon_when_key_remapped(self):
-        # 按 P 无效；按住 Alt 点击图标后进入。
-        in_hut = [False, False, True]
+        # 按 P 无效；同一 loop 下一帧按住 Alt 点击图标，再下一帧进入。
         with (
-            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame], [self.frame]]),
-            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=[False, False, True]),
             mock.patch.object(self.task, "send_key") as send_key,
             mock.patch.object(self.task, "send_key_down") as key_down,
             mock.patch.object(self.task, "send_key_up") as key_up,
@@ -325,10 +363,10 @@ class TestTryEnterHut(unittest.TestCase):
         self.assertAlmostEqual(y, 20 / 450)
 
     def test_alt_is_released_even_if_click_fails(self):
-        in_hut = [False, False, False]
         with (
-            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame], [self.frame]]),
-            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
+            mock.patch.object(self.task, "_is_in_hut", return_value=False),
             mock.patch.object(self.task, "send_key"),
             mock.patch.object(self.task, "send_key_down") as key_down,
             mock.patch.object(self.task, "send_key_up") as key_up,
@@ -355,7 +393,8 @@ class TestTryEnterHut(unittest.TestCase):
     def test_alt_press_rejected_skips_icon_click(self):
         """审查回归(P2)：Alt 按下被拒绝时不点击图标，且已松键。"""
         with (
-            mock.patch.object(self.task, "loop", return_value=[self.frame]),
+            mock.patch.object(self.task, "loop", return_value=[self.frame, self.frame]),
+            mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
             mock.patch.object(self.task, "_is_in_hut", return_value=False),
             mock.patch.object(self.task, "send_key"),
             mock.patch.object(self.task, "send_key_down", return_value=False) as key_down,
@@ -366,6 +405,50 @@ class TestTryEnterHut(unittest.TestCase):
         key_down.assert_called_once_with("alt")
         click.assert_not_called()
         key_up.assert_not_called()  # 未按下成功，无需松键
+
+    def test_one_valid_frame_then_empty_frames_do_not_send_alt_or_click(self):
+        """审查回归(P2)：曾见过一张未知画面，后续全空帧也不能继续盲按 Alt/点击。"""
+        with (
+            mock.patch.object(self.task, "loop", return_value=[self.frame, None, None, None, None]),
+            mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
+            mock.patch.object(self.task, "_is_in_hut", return_value=False),
+            mock.patch.object(self.task, "send_key") as send_key,
+            mock.patch.object(self.task, "send_key_down") as key_down,
+            mock.patch.object(self.task, "send_key_up") as key_up,
+            mock.patch.object(self.task, "click_relative") as click,
+        ):
+            self.assertFalse(self.task._try_enter_hut())
+        send_key.assert_called_once_with("p", down_time=0.09)
+        key_down.assert_not_called()
+        key_up.assert_not_called()
+        click.assert_not_called()
+
+    def test_entry_requires_visible_icon(self):
+        """审查回归(P2)：入口区域无内容（纯色）时不发送任何输入。"""
+
+        def fake_box(_coords):
+            box = mock.MagicMock()
+            box.crop_frame.side_effect = lambda frame: frame[4:40, 722:764]
+            return box
+
+        blank = np.full((450, 800, 3), 120, dtype=np.uint8)
+        with mock.patch.object(self.task, "_box", side_effect=fake_box):
+            self.assertFalse(self.task._hut_entry_visible(blank))
+            # 同一区域有可见图标内容时才允许按 P。
+            visible = blank.copy()
+            visible[10:30, 730:750] = (255, 255, 255)
+            self.assertTrue(self.task._hut_entry_visible(visible))
+            with (
+                mock.patch.object(self.task, "loop", return_value=[blank, blank]),
+                mock.patch.object(self.task, "_is_in_hut", return_value=False),
+                mock.patch.object(self.task, "send_key") as send_key,
+                mock.patch.object(self.task, "send_key_down") as key_down,
+                mock.patch.object(self.task, "click_relative") as click,
+            ):
+                self.assertFalse(self.task._try_enter_hut())
+        send_key.assert_not_called()
+        key_down.assert_not_called()
+        click.assert_not_called()
 
     def test_is_in_hut_false_on_loading(self):
         with mock.patch.object(self.task, "is_loading_screen", return_value=True):
@@ -913,6 +996,10 @@ class TestNameLocking(unittest.TestCase):
         targets = [normalize_name(n) for n in WEEKLY_BOSS_NAMES]
         self.assertTrue(name_matches("阿玛尔蒂亚", targets))
         self.assertTrue(name_matches("柯瑞夏", targets))
+        # 审查回归(P1)：日服客户端原文必须命中，否则已锁周本会被解锁。
+        self.assertTrue(name_matches("アマルテイア", targets))
+        self.assertTrue(name_matches("幻域獣・アマルテイア", targets))
+        self.assertTrue(name_matches("セレーシャ", targets))
         self.assertFalse(name_matches("森彩灵蝶", targets))
 
     def test_rare_preset_names(self):
@@ -921,7 +1008,42 @@ class TestNameLocking(unittest.TestCase):
         targets = [normalize_name(n) for n in RARE_PRESET_NAMES]
         self.assertTrue(name_matches("绒心布里尼", targets))
         self.assertTrue(name_matches("星云伊欧", targets))
+        # 审查回归(P1)：日服 pet 表原文（モフリーネ/ネビュリオン）必须命中。
+        self.assertTrue(name_matches("モフリーネ", targets))
+        self.assertTrue(name_matches("ネビュリオン", targets))
         self.assertFalse(name_matches("阿玛尔蒂亚", targets))
+
+    def test_japanese_weekly_boss_preset_never_unlocked(self):
+        """审查回归(P1)：日服周本「アマルテイア」只启用周本预设+解锁双开关、
+        六维全关时，必须因命中预设而保持上锁，绝不发出解锁点击。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        targets = [normalize_name(n) for n in WEEKLY_BOSS_NAMES]
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "next_frame", return_value=mock.MagicMock()),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "_read_name", return_value="アマルテイア"),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked") as set_locked,
+        ):
+            # 六维全关（不要求任何等级）+ 解锁开启；命中日服预设应上锁并保持。
+            self.task._scan_slot(
+                100,
+                100,
+                dict.fromkeys(STAT_KEYS, "关闭"),
+                0.35,
+                unlock_enabled=True,
+                name_targets=targets,
+            )
+        # 命中预设 -> 走名字命中上锁分支，_set_locked 只会被 target=True 调用，
+        # 绝不进入解锁分支（target=False）。
+        self.assertTrue(set_locked.called)
+        for call in set_locked.call_args_list:
+            self.assertIs(call.args[1], True)
 
     def test_run_builds_targets_from_name_and_presets(self):
         """run() 把用户输入名字、周本预设与珍迹预设合并传给 _scan_slot。"""

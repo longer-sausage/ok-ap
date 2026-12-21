@@ -1,4 +1,16 @@
 {
+  "Alt 按下被拒绝，跳过图标点击。": {
+    "zh_TW": "Alt 按下被拒絕，跳過圖標點擊。",
+    "en_US": "Alt key press rejected; skipping icon click.",
+    "ja_JP": "Alt押下が拒否されたため、アイコンクリックをスキップします。",
+    "ko_KR": "Alt 누르기가 거부되어 아이콘 클릭을 건너뜁니다."
+  },
+  "_识别等待(秒)": {
+    "zh_TW": "_辨識等待(秒)",
+    "en_US": "_Recognition wait (s)",
+    "ja_JP": "_認識待機(秒)",
+    "ko_KR": "_인식 대기(초)"
+  },
   "⚠️工作模式": {
     "zh_CN": "工作模式",
     "zh_TW": "工作模式",
@@ -13,11 +25,23 @@
     "ja_JP": "⚠️解除リスクを理解しました",
     "ko_KR": "⚠️해제 위험을 이해했습니다"
   },
+  "⚠️我已了解解锁风险": {
+    "zh_TW": "⚠️我已了解解鎖風險",
+    "en_US": "⚠️I understand the unlock risk",
+    "ja_JP": "⚠️解除リスクを理解しました",
+    "ko_KR": "⚠️해제 위험을 이해했습니다"
+  },
   "⚠️解锁单独异色/星彩": {
     "zh_TW": "⚠️解鎖單獨異色/星彩",
     "en_US": "⚠️Unlock solo shiny/palette",
     "ja_JP": "⚠️単独の色違い/星彩を解除",
     "ko_KR": "⚠️단독 이색/성색 해제"
+  },
+  "⚠️解锁未达标奇波": {
+    "zh_TW": "⚠️解鎖未達標奇波",
+    "en_US": "⚠️Unlock under-grade Kibo",
+    "ja_JP": "⚠️等級未達の奇波を解除",
+    "ko_KR": "⚠️등급 미달 키보 해제"
   },
   "【警告】奇波进化不可逆！将点击所有带红点的可进化奇波并确认进化。": {
     "zh_TW": "【警告】奇波進化不可逆！將點擊所有帶紅點的可進化奇波並確認進化。",
@@ -139,11 +163,23 @@
     "ja_JP": "名前をカンマ区切り、一致でロック。",
     "ko_KR": "쉼표 구분 이름, 일치 시 잠금."
   },
+  "回到详情但未核实进化阶段变化，本次结果标记为未知，停止后续进化。": {
+    "zh_TW": "回到詳情但未核實進化階段變化，本次結果標記為未知，停止後續進化。",
+    "en_US": "Returned to details but the evolution stage change was not verified; marking this result unknown and stopping further evolution.",
+    "ja_JP": "詳細に戻りましたが進化段階の変化を確認できなかったため、今回の結果を不明として記録し、以降の進化を停止します。",
+    "ko_KR": "상세로 돌아왔지만 진화 단계 변화를 확인하지 못해 이번 결과를 알 수 없음으로 기록하고 이후 진화를 중단합니다."
+  },
   "回到详情但未观察到进化过场，本次结果标记为未知。": {
     "zh_TW": "回到詳情但未觀察到進化過場，本次結果標記為未知。",
     "en_US": "Returned to details without observing an evolution sequence; marking this result as unknown.",
     "ja_JP": "詳細に戻りましたが進化演出を確認できなかったため、今回を不明として記録します。",
     "ko_KR": "상세로 돌아왔지만 진화 연출을 확인하지 못해 이번 결과를 알 수 없음으로 표시합니다."
+  },
+  "回读「所有小屋」选中态失败，放弃筛选清理以避免误解锁。": {
+    "zh_TW": "回讀「所有小屋」選中態失敗，放棄篩選清理以避免誤解鎖。",
+    "en_US": "Could not confirm that All Huts is selected; skipping filter clean to avoid an unintended unlock.",
+    "ja_JP": "「全ての小屋」が選択されたことを確認できなかったため、誤解除を避けてフィルタ整理を中止します。",
+    "ko_KR": "'모든 집'이 선택되었는지 확인할 수 없어 오해제를 피하기 위해 필터 정리를 중단합니다."
   },
   "奇波[{column},{row}] {kind} -> {action}": {
     "zh_TW": "奇波[{column},{row}] {kind} -> {action}",
@@ -248,6 +284,12 @@
     "ja_JP": "解除した奇波",
     "ko_KR": "해제한 키보"
   },
+  "已进入奇波小屋。": {
+    "zh_TW": "已進入奇波小屋。",
+    "en_US": "Entered the Kibo hut.",
+    "ja_JP": "キボ小屋に入りました。",
+    "ko_KR": "키보 집에 들어갔습니다."
+  },
   "已进化次数": {
     "zh_TW": "已進化次數",
     "en_US": "Evolutions done",
@@ -266,6 +308,12 @@
     "ja_JP": "整理開始：{name}",
     "ko_KR": "정리 시작: {name}"
   },
+  "异色": {
+    "zh_TW": "異色",
+    "en_US": "Shiny",
+    "ja_JP": "色違い",
+    "ko_KR": "이색"
+  },
   "我已了解此操作会解锁单独异色或星彩奇波，并为闪光和保护名单内的奇波上锁。": {
     "zh_TW": "我已瞭解此操作會解鎖單獨異色或星彩奇波，並為閃光和保護名單內的奇波上鎖。",
     "en_US": "I understand this unlocks individual shiny-star or star-color Kibo, and locks flash and protected-list Kibo.",
@@ -277,6 +325,12 @@
     "en_US": "I understand evolution may prematurely evolve a Kibo I wanted to raise; evolution is irreversible and both switches must be enabled.",
     "ja_JP": "育てたいキボが早く進化する可能性があることを理解しました。進化は不可逆で、両方オンで使用してください。",
     "ko_KR": "키우고 싶은 키보가 미리 진화할 수 있음을 이해합니다. 진화는 되돌릴 수 없으며 두 항목을 모두 켜야 사용할 수 있습니다."
+  },
+  "扫描页数": {
+    "zh_TW": "掃描頁數",
+    "en_US": "Scan Pages",
+    "ja_JP": "スキャンページ数",
+    "ko_KR": "스캔 페이지 수"
   },
   "按 P 已进入奇波小屋。": {
     "zh_TW": "按 P 已進入奇波小屋。",
@@ -307,6 +361,12 @@
     "en_US": "No evolution confirmation dialog appeared, skipping this evolution.",
     "ja_JP": "進化確認ダイアログが出ないため、今回の進化をスキップ。",
     "ko_KR": "진화 확인 창이 나타나지 않아 이번 진화를 건너뜁니다."
+  },
+  "未取得有效游戏画面，跳过进入小屋的输入。": {
+    "zh_TW": "未取得有效遊戲畫面，跳過進入小屋的輸入。",
+    "en_US": "No valid game frame; skipping hut entry input.",
+    "ja_JP": "有効なゲーム画面が取得できないため、小屋に入る入力をスキップします。",
+    "ko_KR": "유효한 게임 화면이 없어 집 진입 입력을 건너뜁니다."
   },
   "未在小屋界面，尝试按 P 进入。": {
     "zh_TW": "未在小屋介面，嘗試按 P 進入。",
@@ -499,6 +559,18 @@
     "en_US": "Unknown results",
     "ja_JP": "結果不明の回数",
     "ko_KR": "결과 불명 횟수"
+  },
+  "翻页后未读到页码，扫描未完成，停止翻页。": {
+    "zh_TW": "翻頁後未讀到頁碼，掃描未完成，停止翻頁。",
+    "en_US": "Page number unreadable after turning; scan incomplete, stopping page turns.",
+    "ja_JP": "ページ送り後にページ番号を読み取れませんでした。スキャン未完成のためページ送りを停止します。",
+    "ko_KR": "페이지 넘기기 후 페이지 번호를 읽지 못했습니다. 스캔이 완료되지 않아 페이지 넘기를 중단합니다."
+  },
+  "翻页点击多次被拒绝，停止扫描（未误判为末页）。": {
+    "zh_TW": "翻頁點擊多次被拒絕，停止掃描（未誤判為末頁）。",
+    "en_US": "Page-turn clicks were rejected repeatedly; stopping scan (not reported as the last page).",
+    "ja_JP": "ページ送りクリックが複数回拒否されたため、スキャンを停止します（最終ページとは判定しません）。",
+    "ko_KR": "페이지 넘기기 클릭이 여러 번 거부되어 스캔을 중단합니다(마지막 페이지로 오판하지 않음)."
   },
   "解锁": {
     "zh_TW": "解鎖",

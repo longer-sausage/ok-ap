@@ -12,6 +12,7 @@ import numpy as np
 
 from src.config import config as app_config
 from src.tasks.onetime.kibo_hut_lock_task import (
+    _ALL_HUTS_RETRY,
     BOTH_TYPES,
     FILTER_CONFIRM_KEY,
     FILTER_NAME_KEY,
@@ -367,6 +368,28 @@ class TestBadgeDetection(unittest.TestCase):
         self.assertEqual(detect_badge_centers(None), [])
         self.assertEqual(detect_badge_centers(np.zeros((10, 10), dtype=np.uint8)), [])
 
+    def test_uniform_gray_frame_has_no_badges(self):
+        """审查回归(P1)：纯灰加载画面不得被当成 36 张数字牌触发 288 次空点。
+
+        复现：1920x1080 全填灰度 72（深灰、满足旧"暗像素占比"判据），加载检测
+        返回 False。真实数字牌是"暗底 + 白数字"有局部对比，纯色屏极差为 0。
+        """
+        frame = np.full((1080, 1920, 3), 72, dtype=np.uint8)
+        self.assertEqual(detect_badge_centers(frame), [])
+
+    def test_uniform_gray_screen_causes_no_clicks(self):
+        """审查回归(P1)：纯灰屏进清理扫描时一个点击都不发。"""
+        task = _task()
+        frame = np.full((1080, 1920, 3), 72, dtype=np.uint8)
+        task.next_frame = mock.Mock(return_value=frame)
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.click_relative = mock.Mock(return_value=True)
+        task.log_info = mock.Mock()
+        with mock.patch.object(task, "_click_slot_until_selected") as click_slot:
+            task._scan_clean_screen(0.35)
+        click_slot.assert_not_called()
+        task.click_relative.assert_not_called()
+
 
 class TestScanCleanScreen(unittest.TestCase):
     """_scan_clean_screen 用动态数字牌检测 + 详情名字校验点击生效。"""
@@ -509,6 +532,23 @@ class TestScanCleanScreen(unittest.TestCase):
         self.assertEqual(changed, 0)
         task._set_locked.assert_not_called()
 
+    def test_name_read_failure_still_locks_flash(self):
+        """审查回归(P2)：名字读空不得阻断独立的闪光上锁规则。
+
+        配置保护名单后名字 OCR 连续返回空，但闪光图标明确为闪光、当前未锁。
+        闪光必须保留锁定，与名字是否可读无关；只有解锁路径才因名字读失败跳过。
+        """
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(return_value="")
+        task._is_flash = mock.Mock(return_value=True)
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(0.35, None, None, protected_names=["浮蝶"])
+        self.assertEqual(changed, 1)
+        # 闪光走 target=True 上锁，独立于名字可读与否。
+        task._set_locked.assert_called_once()
+        self.assertIs(task._set_locked.call_args.args[1], True)
+
     def test_unreadable_flash_icon_skips_unlock(self):
         """审查回归：闪光图标识别不确定不得当成「确认不闪光」而解锁。"""
         task = self._task()
@@ -563,6 +603,44 @@ class TestScanCleanScreen(unittest.TestCase):
             mock.patch.object(task, "log_info"),
         ):
             allowed = task._clean_unlock_guard(67, 70, 90, ["甲"], 0.35)
+        self.assertFalse(allowed)
+
+    def test_clean_guard_filter_readback_uses_same_frame_as_details(self):
+        """审查回归(P1)：筛选回读换帧后不得用旧帧的选中/闪光/名字去解锁。
+
+        保留真实的 _filter_active 与 _set_locked：筛选标签在第 1 帧缺失、第 2 帧
+        才出现。旧实现 _filter_active() 内部换到第 2 帧读到筛选生效，后续判定却
+        用守卫第 1 帧的详情（单独异色甲），第 2 帧详情已切成闪光乙——导致误解锁。
+        修复后守卫把当前帧传给 _filter_active，筛选失效就换帧重算全部判据，
+        两张帧的详情始终一致，闪光乙不会被解锁。
+        """
+        task = self._task()
+        frame_a = _synthetic_badge_frame([(67, 90)])
+        frame_b = _synthetic_badge_frame([(67, 90)])
+        # 真实 _filter_active：第 1 帧无筛选文字，第 2 帧有。
+        ocr_calls = {"n": 0}
+
+        def fake_ocr(**kwargs):
+            ocr_calls["n"] += 1
+            return [mock.MagicMock()] if ocr_calls["n"] >= 2 else []
+
+        def flash_by_frame(f):
+            # 第 1 帧是单独异色(非闪光)，第 2 帧是闪光乙。
+            return f is not frame_a
+
+        frames = iter([frame_a, frame_b])
+        with (
+            mock.patch.object(task, "next_frame", side_effect=lambda: next(frames)),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "ocr", side_effect=fake_ocr),
+            mock.patch.object(task, "_card_selected", return_value=True),
+            mock.patch.object(task, "_is_flash", side_effect=flash_by_frame),
+            mock.patch.object(task, "_box", return_value=mock.MagicMock()),
+            mock.patch.object(task, "sleep"),
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._clean_unlock_guard(67, 70, 90, [], 0.35)
+        # 第 2 帧筛选生效但它是闪光乙，守卫必须拒绝；绝不能拿第 1 帧的"非闪光甲"放行。
         self.assertFalse(allowed)
 
     def test_clean_guard_rejects_when_no_valid_frame(self):
@@ -991,9 +1069,12 @@ class TestOpenFilterScrollsUp(unittest.TestCase):
         task.log_info = mock.Mock()
         task.is_loading_screen = mock.Mock(return_value=False)
         task._box = mock.Mock(return_value=mock.MagicMock())
-        # 前两帧 OCR 找不到，第三帧找到「所有小屋」。
-        task.next_frame = mock.Mock(side_effect=[mock.MagicMock() for _ in range(3)])
-        task.ocr = mock.Mock(side_effect=[[], [], [mock.MagicMock()]])
+        # 审查回归：点完「所有小屋」会回读选中态，这里让回读直接通过，
+        # 使本用例只验证「向上滑查找」逻辑（回读本身有独立测试类）。
+        task._all_huts_selected = mock.Mock(return_value=True)
+        # 前两帧 OCR 找不到，第三帧找到「所有小屋」，第四帧供回读。
+        task.next_frame = mock.Mock(side_effect=[mock.MagicMock() for _ in range(4)])
+        task.ocr = mock.Mock(side_effect=[[], [], [mock.MagicMock()], [mock.MagicMock()]])
         task.scroll_relative = mock.Mock()
         self.assertTrue(task._open_filter())
         self.assertTrue(task.scroll_relative.called)
@@ -1009,11 +1090,88 @@ class TestOpenFilterScrollsUp(unittest.TestCase):
         task.log_info = mock.Mock()
         task.is_loading_screen = mock.Mock(return_value=False)
         task._box = mock.Mock(return_value=mock.MagicMock())
+        task._all_huts_selected = mock.Mock(return_value=True)
         task.next_frame = mock.Mock(return_value=mock.MagicMock())
         task.ocr = mock.Mock(return_value=[mock.MagicMock()])
         task.scroll_relative = mock.Mock()
         self.assertTrue(task._open_filter())
         task.scroll_relative.assert_not_called()
+
+
+class TestAllHutsReadback(unittest.TestCase):
+    """审查回归：点完「所有小屋」必须回读确认深色选中态，不能只信 click()。"""
+
+    @staticmethod
+    def _box_at(x, y, w=40, h=20):
+        b = mock.Mock()
+        b.x, b.y, b.width, b.height = x, y, w, h
+        return b
+
+    @staticmethod
+    def _frame_with_dark_box(dark_xy):
+        frame = np.full((450, 800, 3), 235, dtype=np.uint8)
+        for x, y, w, h in dark_xy:
+            frame[y : y + h, x : x + w] = 30
+        return frame
+
+    def _task_with_ocr(self, ocr_return):
+        task = _task()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.ocr = mock.Mock(return_value=ocr_return)
+        return task
+
+    def test_dark_button_is_selected(self):
+        """「所有小屋」深色底 -> 回读为选中。"""
+        task = self._task_with_ocr([self._box_at(60, 100)])
+        frame = self._frame_with_dark_box([(60, 100, 40, 20)])
+        self.assertTrue(task._all_huts_selected(frame))
+
+    def test_white_button_is_not_selected(self):
+        """「所有小屋」白底（仍是当前小屋选中）-> 回读为非选中。"""
+        task = self._task_with_ocr([self._box_at(60, 100)])
+        frame = self._frame_with_dark_box([])
+        self.assertFalse(task._all_huts_selected(frame))
+
+    def test_ocr_miss_is_not_selected(self):
+        """OCR 漏检「所有小屋」-> 无证据，回读为非选中，不能猜为已选中。"""
+        task = self._task_with_ocr([])
+        frame = self._frame_with_dark_box([(60, 100, 40, 20)])
+        self.assertFalse(task._all_huts_selected(frame))
+
+    def test_open_filter_aborts_when_readback_never_selected(self):
+        """回读始终非选中 -> 放弃清理，不继续进入扫描解锁。"""
+        task = _task()
+        task.click_relative = mock.Mock(return_value=True)
+        task.click = mock.Mock()
+        task.sleep = mock.Mock()
+        task.log_info = mock.Mock()
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.next_frame = mock.Mock(return_value=mock.MagicMock())
+        # 点击阶段 OCR 命中「所有小屋」，回读阶段也命中但一律判非选中。
+        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
+        task._find_and_click = mock.Mock(return_value=True)
+        task._all_huts_selected = mock.Mock(return_value=False)
+        self.assertFalse(task._open_filter())
+        self.assertEqual(task._all_huts_selected.call_count, _ALL_HUTS_RETRY)
+        # 首次点击 + 每次回读失败后再点再读，共 _ALL_HUTS_RETRY 次。
+        self.assertEqual(task._find_and_click.call_count, _ALL_HUTS_RETRY)
+
+    def test_open_filter_retries_click_then_succeeds(self):
+        """首次回读失败，向上滑再点后回读成功 -> 放行。"""
+        task = _task()
+        task.click_relative = mock.Mock(return_value=True)
+        task.click = mock.Mock()
+        task.sleep = mock.Mock()
+        task.log_info = mock.Mock()
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.next_frame = mock.Mock(return_value=mock.MagicMock())
+        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
+        task.scroll_relative = mock.Mock()
+        task._all_huts_selected = mock.Mock(side_effect=[False, True])
+        self.assertTrue(task._open_filter())
+        self.assertEqual(task._all_huts_selected.call_count, 2)
 
 
 class TestOcrMultilingual(unittest.TestCase):

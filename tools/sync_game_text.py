@@ -273,6 +273,20 @@ def ocr_examples(game: GameText, stages, maps):
             # 右下角是 UI 组合标签，配置表只有各自的词条。按实机“剩余奇波”的顺序组装样本。
             "remaining_label": [word("notice_DungeonCountDown") + word("notice_pagePet_01")],
         },
+        "kibo_hut": {
+            # 筛选面板按钮与状态栏：第 10/25/26/27 条分别是所有小屋、异色、星彩、闪光。
+            "all_huts": [text("system_filtercontent", 10, "filterContent")],
+            "shiny": [text("system_filtercontent", 25, "filterContent")],
+            "star_color": [text("system_filtercontent", 26, "filterContent")],
+            "flash": [text("system_filtercontent", 27, "filterContent")],
+            "confirm": [word("common_window_1")],
+            "filtering": [word("ui_kibo_box_filter_status")],
+            "evolve_title": [word("ui_kibo_evolution_title")],
+            "evolve_confirm_body": [word("ui_kibo_evolution_text")],
+            # 结果页的这两句是叠加提示，不在解包文本表里，按各服实机原文固定。
+            "click_continue": [{"cn": "点击继续", "jp": "タップして続行", "tw": "點擊繼續"}[game.server]],
+            "click_end": [{"cn": "点击结束", "jp": "タップして終了", "tw": "點擊結束"}[game.server]],
+        },
         "login": {"resource_update": [word("client_not_latest"), text("errorCode", 1909)]},
         "map_names": {k: [v] for k, v in maps.items()},
         "map_ui": {
