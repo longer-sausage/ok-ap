@@ -18,7 +18,9 @@
 
 模式二「筛选清理」：
 - 通过游戏内筛选面板（漏斗）选「所有小屋」+ 特殊类型（异色/星彩），逐格扫描：
-  详情首位有金色闪光星 = 闪光异色/星彩（保留锁定），否则 = 单独异色/星彩（解锁）。
+  详情首位有金色闪光星 = 闪光异色/星彩（保留锁定），确认无闪光 = 单独异色/星彩
+  （解锁）；图标读不到视为识别不确定，跳过解锁。解锁前还要二次确认筛选类型，
+  不能只凭通用「奇波筛选中」提示。
   筛选列表往下滑到底自动停止（下滑前后网格帧差极小即视为到底）。
 - 点击目标来自实时帧检测的每个奇波「等级数字牌」中心，而非固定行坐标：下滑后
   网格平移、底行奇波较矮都能准确命中，且只点检测到的位置，绝不点空气。
@@ -29,8 +31,9 @@
 模式三「奇波进化」：
 - 逐页扫描网格卡片右上角的红色「可进化」圆点，点红点选中该奇波；详情面板
   名字栏左侧的圆形图标为「棕圆+青黄闪电」= 可进化，「灰白火焰」= 不可进化。
-- 点进化图标 -> 弹「奇波成长」确认框 -> 点确认 -> 进化过场动画（点画面跳过）
-  -> 回到详情后复查图标：部分奇波可进化两次，仍可进化就继续点，直到不可进化。
+- 点进化图标 -> 弹「奇波成长」确认框 -> 点确认 -> 进化过场动画 -> 回到详情后
+  复查图标：部分奇波可进化两次，仍可进化就继续点，直到不可进化。结果分别统计
+  「已请求/已证实完成/结果未知」，超时或未观察到过场不计入已完成。
 - 本页红点处理完点右箭头翻到下一页，最后一页（翻页前后网格无变化）停止。
 - 进化不可逆，需同时开启「执行奇波进化」+「我已了解进化不可逆风险」才运行，
   运行时再告警一次。此模式无「扫描页数」配置。
@@ -61,6 +64,25 @@ MODE_ATTR = "属性/名字管理"
 MODE_CLEAN = "筛选清理"
 MODE_EVOLVE = "奇波进化"
 WORK_MODES = (MODE_ATTR, MODE_CLEAN, MODE_EVOLVE)
+
+# 属性模式每格扫描结果：分别报告上锁/解锁，避免把两种方向的变更都算成「已锁定」。
+SLOT_LOCKED = "locked"
+SLOT_UNLOCKED = "unlocked"
+SLOT_UNCHANGED = ""
+
+
+# 进化结果：数值=已证实完成次数；requested/unknown 供安全恢复核对游戏状态。
+# 继承 int 保持既有调用方（``count += result``）与测试兼容。
+class EvolveResult(int):
+    requested: int
+    unknown: int
+
+    def __new__(cls, confirmed: int, requested: int, unknown: int) -> EvolveResult:
+        obj = super().__new__(cls, confirmed)
+        obj.requested = requested
+        obj.unknown = unknown
+        return obj
+
 
 # 筛选清理模式配置项。
 FILTER_TYPE_KEY = "清理类型"
@@ -138,6 +160,9 @@ _RARE_ICON_MIN = 30  # 高饱和彩色像素数阈值，超过即判定为奇特
 # 异色兔头(淡紫)/星彩调色板(蓝紫)，金色像素为 0。
 _FLASH_BOX = (621, 40, 640, 63)
 _FLASH_GOLD_MIN = 50  # 金色像素超过此值判定为闪光（实机有星≈374，无星=0）
+# 图标至少要有这么多彩色像素，才认为「图标可读」；否则是识别不确定，
+# 不能当成「确认不闪光」而直接解锁（审查意见）。
+_FLASH_EVIDENCE_MIN = 10
 # 网格 ROI（基准），用于下滑到底的帧差判定；只取左侧网格，避开右侧详情面板立绘动画。
 _GRID_ROI = (42, 40, 479, 375)
 _GRID_DIFF_MEAN = 3.0  # 到底时 mean≈0.5，滚动时≈35
@@ -148,6 +173,9 @@ _FUNNEL_CLICK = (221, 417)
 _PANEL_SCROLL = (688, 222)
 # 筛选面板 OCR 区域（基准）：右侧面板。
 _PANEL_BOX = (517, 25, 800, 425)
+# 筛选生效后左下角状态区 + 漏斗按钮：用于二次核对实际筛选类型，
+# 不能只凭「奇波筛选中」通用提示就放行走解锁（审查意见）。
+_FILTER_STATUS_BOX = (30, 395, 260, 435)
 # 筛选完成后关闭面板的返回箭头（基准）：原图约 (1872,30)。
 _BACK_CLICK = (780, 12)
 # OCR 按钮文本用包含匹配，容忍识别里混入的杂字（如「早彩」也是「星彩」）。
@@ -385,6 +413,11 @@ def parse_name_targets(text: str) -> list[str]:
     return [name for part in re.split(r"[,，]", text) if (name := normalize_name(part))]
 
 
+def slot_action(ok: bool, action: str) -> str:
+    """把底层 点击是否产生变更 转换成可分别统计的槽位动作。"""
+    return action if ok else SLOT_UNCHANGED
+
+
 def name_matches(ocr_name: str, targets: list[str]) -> bool:
     """OCR 名字命中任一目标即 True；用子串匹配以兼容前缀。
 
@@ -418,14 +451,27 @@ def is_rare_from_pixels(pixels: np.ndarray | None) -> bool:
     return int(np.count_nonzero(colorful)) > _RARE_ICON_MIN
 
 
-def flash_from_pixels(pixels: np.ndarray | None) -> bool:
-    """筛选清理：图标首位是否为金色闪光星（即闪光异色/闪光星彩）。"""
-    if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3:
-        return False
+def flash_state_from_pixels(pixels: np.ndarray | None) -> bool | None:
+    """筛选清理：首位图标状态。True=闪光，False=确认无闪光，None=识别不确定。
+
+    审查意见：旧实现裁剪无效与「确认不闪光」共用 False，可能把图片读不到
+    当成不闪光而解锁受保护奇波。现在图标彩色像素不足时返回 None，调用方
+    必须跳过解锁。
+    """
+    if pixels is None or pixels.size == 0 or pixels.ndim != 3 or pixels.shape[2] < 3:
+        return None
     hsv = cv2.cvtColor(pixels, cv2.COLOR_BGR2HSV)
     h, sat, value = cv2.split(hsv)
+    colorful = (sat > 25) & (value > 80)
+    if int(np.count_nonzero(colorful)) <= _FLASH_EVIDENCE_MIN:
+        return None
     gold = (h >= 8) & (h <= 35) & (sat > 60) & (value > 140)
     return int(np.count_nonzero(gold)) > _FLASH_GOLD_MIN
+
+
+def flash_from_pixels(pixels: np.ndarray | None) -> bool:
+    """兼容旧接口：只返回「是否闪光」，不确定按 False 处理。"""
+    return flash_state_from_pixels(pixels) is True
 
 
 def grid_changed(before: np.ndarray | None, after: np.ndarray | None) -> bool:
@@ -487,7 +533,7 @@ def selected_card_from_pixels(pixels: np.ndarray | None) -> bool:
     点击生效，避免用「详情名字是否变化」判断：同种奇波名字相同，相邻两只点击
     成功后名字不变，会被旧逻辑误判点空气并反复偏移（审查意见）。
     """
-    if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3:
+    if pixels is None or pixels.size == 0 or pixels.ndim != 3 or pixels.shape[2] < 3:
         return False
     hsv = cv2.cvtColor(pixels, cv2.COLOR_BGR2HSV)
     hue, sat, value = hsv[:, :, 0], hsv[:, :, 1], hsv[:, :, 2]
@@ -673,6 +719,8 @@ class KiboHutLockTask(BaseGameTask):
         self.name = self.tr("奇波管理")
         # 奇波进化动画等待超时后置 True，阻止继续扫描/翻页（审查意见）。
         self._evo_aborted = False
+        # 上一次动画等待是否观察到过场/结果页证据；用于区分已证实完成与结果未知。
+        self._evo_last_wait: dict[str, bool] | None = None
         # 顶部说明保持一行；详细规则见模块 docstring 与配置项短描述，
         # 避免窄窗口下说明挤占空间或让配置项描述竖排。
         self.description = self.tr(
@@ -931,22 +979,22 @@ class KiboHutLockTask(BaseGameTask):
         unlock_enabled: bool = False,
         name_targets: list[str] | None = None,
         never_unlock_targets: list[str] | None = None,
-    ) -> bool:
+    ) -> str:
         x, y = column / 800, row / 450
         if self.click_relative(x, y) is False:
-            return False
+            return SLOT_UNCHANGED
         self.sleep(settle)
         result = self._wait_detail(0.5)
         if result is None:
             # 详情可能尚未刷新完，至多重试一次点击+读取，不再空等数秒。
             if self.click_relative(x, y) is False:
-                return False
+                return SLOT_UNCHANGED
             self.sleep(settle)
             result = self._wait_detail(0.5)
         if result is None:
             # 连帧都取不到：无从执行任何规则，记日志避免静默跳过。
             self.log_info(f"奇波[{column},{row}] 详情读取失败，跳过。")
-            return False
+            return SLOT_UNCHANGED
         frame, grades, details = result
         raw_text = " ".join(f"{stat}={grade}<{raw}>" for stat, (grade, raw) in details.items())
         rare = self._is_rare(frame)
@@ -968,39 +1016,39 @@ class KiboHutLockTask(BaseGameTask):
         # 名字命中的奇波永不进入解锁分支，即使是普通奇波、即使开启了解锁选项。
         if name_hit:
             self.log_info(f"奇波[{column},{row}] 名字命中，上锁并保持。")
-            return self._set_locked(frame, True)
+            return slot_action(self._set_locked(frame, True), SLOT_LOCKED)
         # 奇特奇波防呆：单独闪光/单独异色/闪光星彩/闪光异色等全部组合，
         # 无论属性是否达标都强制上锁。不依赖六维，六维读不到也照样保护。
         if rare:
             if grades is not None and not matches_requirement(grades, requirement):
                 self.log_info(f"奇波[{column},{row}] 奇特奇波未达标，防呆上锁。")
-            return self._set_locked(frame, True)
+            return slot_action(self._set_locked(frame, True), SLOT_LOCKED)
 
         # 属性判定才需要六维成功；读不到只跳过属性比较，不阻断上面的保护规则。
         if grades is None:
             self.log_info(f"奇波[{column},{row}] 六维读取失败，跳过属性判定（不解锁）。")
-            return False
+            return SLOT_UNCHANGED
         hit = matches_requirement(grades, requirement)
         self.log_info(f"奇波[{column},{row}] 判定等级={grades} 命中={hit} 奇特={rare} 名字命中={name_hit}")
 
         # 普通奇波：达标即锁定；未达标且已双重确认则解锁。
         if hit:
-            return self._set_locked(frame, True)
+            return slot_action(self._set_locked(frame, True), SLOT_LOCKED)
         if unlock_enabled:
             # 解锁保护规则：配置名字/永不解锁名单后必须「成功读到名字且均未命中」
             # 才允许解锁。名字读取失败（name_ok=False）不能当成未命中——那正是
             # 保护名单里奇波被误解锁的路径（审查意见）。有界重试仍失败则跳过解锁。
             if (name_targets or never_unlock_targets) and not name_ok:
                 self.log_info(f"奇波[{column},{row}] 名字读取失败，禁止解锁（避免误解锁保护名单/永不解锁名单）。")
-                return False
+                return SLOT_UNCHANGED
             # 画面只能看到当前锁定状态，无法区分锁定来源；「永不解锁名单」是
             # 用户显式提供的可验证保护规则：命中就保持原状，绝不调用解锁。
             if never_unlock_hit:
                 self.log_info(f"奇波[{column},{row}] 在永不解锁名单，保持当前锁定状态。")
-                return False
+                return SLOT_UNCHANGED
             self.log_info(f"奇波[{column},{row}] 未达标且非奇特，执行解锁。")
-            return self._set_locked(frame, False)
-        return False
+            return slot_action(self._set_locked(frame, False), SLOT_UNLOCKED)
+        return SLOT_UNCHANGED
 
     def _goto_next_page(self, target: int) -> bool:
         """按 D 翻到下一页，等待页码真正变成 target 才返回 True。
@@ -1030,8 +1078,9 @@ class KiboHutLockTask(BaseGameTask):
         return False
 
     # ── 筛选清理模式：通过游戏内筛选面板，解锁单独异色/星彩，保留闪光 ──
-    def _is_flash(self, frame) -> bool:
-        return flash_from_pixels(self._box(_FLASH_BOX).crop_frame(frame))
+    def _is_flash(self, frame) -> bool | None:
+        """首位图标：True=闪光，False=确认无闪光，None=识别不确定。"""
+        return flash_state_from_pixels(self._box(_FLASH_BOX).crop_frame(frame))
 
     def _ocr_click(self, key: str, frame) -> bool:
         """在当前帧的右侧面板内 OCR 查找按钮文字并点击其中心。"""
@@ -1083,6 +1132,32 @@ class KiboHutLockTask(BaseGameTask):
                 box=self._box((30, 400, 140, 432)),
                 frame=frame,
                 match=_TEXT_PATTERNS["筛选中"],
+                det=True,
+            )
+            if boxes:
+                return True
+            self.sleep(0.3)
+        return False
+
+    def _filter_scope_ok(self, type_name: str) -> bool:
+        """二次核对筛选范围：左下角状态/漏斗区必须能读到所选类型文字。
+
+        审查意见：仅凭「找到类型按钮并点了确认」+ 通用「奇波筛选中」提示，
+        无法证明当前筛选就是本轮请求的类型；旧筛选残留时会误解锁非目标奇波。
+        读不到类型证据就跳过该类型，绝不放行解锁。
+        """
+        pattern = _TEXT_PATTERNS.get(type_name)
+        if pattern is None:
+            return False
+        for _ in range(5):
+            frame = self.next_frame()
+            if frame is None or self.is_loading_screen(frame):
+                self.sleep(0.3)
+                continue
+            boxes = self.ocr(
+                box=self._box(_FILTER_STATUS_BOX),
+                frame=frame,
+                match=pattern,
                 det=True,
             )
             if boxes:
@@ -1146,11 +1221,19 @@ class KiboHutLockTask(BaseGameTask):
         by = badge_y if badge_y is not None else row + _BADGE_CLICK_UP
         x1, x2 = column - _SELECT_CARD_HALF_W, column + _SELECT_CARD_HALF_W
         y1, y2 = by - _SELECT_CARD_TOP, by - _SELECT_CARD_BOTTOM
+        # 先把 ROI 钳制在 800x450 基准画面内。数字牌中心允许 y=40-49，
+        # badge_y=46 时 y1=-4；ok-script 的 crop_frame 会原样把负坐标换算成
+        # 负切片（1920x1080 下 -10:98），得到空图后 OpenCV 断言会中止整个扫描。
+        # 审查意见：先限制裁剪边界，再检查裁剪结果是否为空。
+        x1, x2 = max(0.0, min(800.0, x1)), max(0.0, min(800.0, x2))
+        y1, y2 = max(0.0, min(450.0, y1)), max(0.0, min(450.0, y2))
         if x2 <= x1 or y2 <= y1 or frame is None:
             return False
         # _box 的基准坐标是整数像素；数字牌中心经 DFT 子像素拟合后带小数，
         # 这里取整以免 ty 报 float/int 不匹配（对像素 ROI 无精度损失）。
         pixels = self._box((int(x1), int(y1), int(x2), int(y2))).crop_frame(frame)
+        if pixels is None or getattr(pixels, "size", 0) == 0:
+            return False
         return selected_card_from_pixels(pixels)
 
     def _click_slot_until_selected(
@@ -1260,17 +1343,35 @@ class KiboHutLockTask(BaseGameTask):
             # 这样名单里的奇波用起来就是"锁定"语义：原本解锁的会被锁上，
             # 原本已锁的保持不变（_set_locked 内部判等不会重复点击）。
             if name and protected_names and name_matches(name, protected_names):
+                # 区分「原本已锁 / 点击成功」与「点击被拒绝」：_set_locked 对
+                # 已处于目标态也返回 False，旧日志无条件声称已上锁会误导操作者。
+                already_locked = self._is_locked(frame)
                 locked = self._set_locked(frame, True)
                 if locked:
                     changed += 1
-                self.log_info(
-                    self.tr("奇波[{column},{row}] {name} 在名字保护名单中，已上锁。").format(
-                        column=round(column), row=round(badge_y), name=name
+                if already_locked or locked:
+                    self.log_info(
+                        self.tr("奇波[{column},{row}] {name} 在名字保护名单中，已确认上锁。").format(
+                            column=round(column), row=round(badge_y), name=name
+                        )
                     )
-                )
+                else:
+                    self.log_info(
+                        self.tr("奇波[{column},{row}] {name} 在名字保护名单中，但无法确认已上锁。").format(
+                            column=round(column), row=round(badge_y), name=name
+                        )
+                    )
                 continue
 
             flash = self._is_flash(frame)
+            if flash is None:
+                # 图标读不到 != 确认不闪光：跳过解锁，避免解除受保护奇波。
+                self.log_info(
+                    self.tr("奇波[{column},{row}] 闪光图标识别不确定，跳过解锁。").format(
+                        column=round(column), row=round(badge_y)
+                    )
+                )
+                continue
             # 闪光异色/星彩 -> 保留锁定；单独异色/星彩 -> 解锁。
             if self._set_locked(frame, flash):
                 changed += 1
@@ -1315,6 +1416,9 @@ class KiboHutLockTask(BaseGameTask):
             self.sleep(1.0)
             if not self._filter_active():
                 self.log_info(self.tr("筛选未生效，跳过该类型。"))
+                return 0
+            if not self._filter_scope_ok(type_name):
+                self.log_info(self.tr("未能确认筛选类型为 {name}，跳过该类型以避免误解锁。").format(name=type_name))
                 return 0
 
             total = 0
@@ -1411,6 +1515,9 @@ class KiboHutLockTask(BaseGameTask):
                 break
             self.sleep(0.2)
         # 逐屏推进：有「点击继续」就点，直到文字消失且画面不再是动画。
+        # continued 记录是否真的推进过结果页，作为「进化已发生」的佐证；
+        # 供调用方区分已证实完成与结果未知（审查意见）。
+        continued = False
         x, y = _EVO_CONTINUE_CLICK
         for _ in range(12):
             frame = self.next_frame()
@@ -1427,6 +1534,7 @@ class KiboHutLockTask(BaseGameTask):
                 if self.click_relative(x / 800, y / 450) is False:
                     self.sleep(0.2)
                     continue
+                continued = True
                 self.sleep(settle)
                 continue
             # 没有「点击继续」：若仍在满屏动画（可能过渡帧），再等一轮。
@@ -1435,6 +1543,7 @@ class KiboHutLockTask(BaseGameTask):
                 continue
             # 回到详情的可靠信号：可读详情名字且画面不再是满屏动画。
             if self._read_detail_name(frame) and not evolution_animation_active(frame):
+                self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": True}
                 return True
             self.sleep(0.2)
         # 收尾：再给详情面板最多 ~2s 稳定，仍读不到有效详情就判超时。
@@ -1446,8 +1555,10 @@ class KiboHutLockTask(BaseGameTask):
                 and self._read_detail_name(f)
                 and not evolution_animation_active(f)
             ):
+                self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": True}
                 return True
             self.sleep(0.2)
+        self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": False}
         return False
 
     def _evo_confirm_dialog(self, settle: float) -> bool:
@@ -1481,14 +1592,18 @@ class KiboHutLockTask(BaseGameTask):
             self.sleep(0.15)
         return False
 
-    def _evolve_detail(self, settle: float) -> int:
-        """当前已在某只奇波详情：反复进化到不可进化为止，返回进化次数。
+    def _evolve_detail(self, settle: float) -> EvolveResult:
+        """当前详情：反复进化到不可进化为止，分别返回已证实/已请求/结果未知次数。
+
+        审查意见：发出确认点击只是「已请求」，等待超时是「结果未知」，只有
+        回到稳定详情且观察到进化过场/结果页证据才算「已证实完成」，否则操作者
+        无法用任务结果核对不可逆操作的实际游戏状态。
 
         「部分奇波可进化两次」：完成一次进化、动画结束后回到详情，重新检测
         进化图标；只要仍可进化就再点一次，直到图标变为灰白火焰（不可进化）。
         判定完全依赖详情面板的进化图标（实时画面），不依赖任何网格红点颜色。
         """
-        count = 0
+        confirmed = requested = unknown = 0
         # 每次循环开头都重新取帧判定图标，保证二次进化复查用实时画面。
         for _ in range(4):  # 最多 4 次进化（正常 1-2 次），防止异常死循环
             frame = self.next_frame()
@@ -1507,13 +1622,21 @@ class KiboHutLockTask(BaseGameTask):
                 if not self._evo_confirm_dialog(settle):
                     self.log_info(self.tr("未出现进化确认框，跳过本次进化。"))
                     break
-            count += 1
+            requested += 1
             if not self._evo_wait_animation(settle):
                 # 等待耗尽说明还停在动画/结果页：不能当作已恢复详情继续点图标。
-                self.log_info(self.tr("等待进化动画结束超时，中止后续进化。"))
+                unknown += 1
+                self.log_info(self.tr("等待进化动画结束超时，本次进化结果未知，中止后续进化。"))
                 self._evo_aborted = True
                 break
-        return count
+            # 真实等待函数会记录是否看到过场/结果页；没有证据就不能声称已证实完成。
+            wait_info = getattr(self, "_evo_last_wait", None)
+            if wait_info is None or wait_info.get("animation_seen", False):
+                confirmed += 1
+            else:
+                unknown += 1
+                self.log_info(self.tr("回到详情但未观察到进化过场，本次结果标记为未知。"))
+        return EvolveResult(confirmed, requested, unknown)
 
     def _scan_evolve_screen(self, settle: float) -> int:
         """扫描当前页所有奇波（按数字牌），逐个点开详情，可进化则进化。
@@ -1523,14 +1646,17 @@ class KiboHutLockTask(BaseGameTask):
         每一只奇波，逐个点开后看详情面板的进化图标判定——这是 100% 可靠的判据，
         因为「没奇波就没数字牌」「可进化才有棕圆+青黄闪电图标」，且不受立绘颜色影响。
 
-        返回本页完成的进化次数。进化不改变奇波位置，故每页扫一次即可。
+        返回本页的 ``EvolveResult``（已证实/已请求/结果未知）。进化不改变奇波
+        位置，故每页扫一次即可。
         """
         screen = self.next_frame()
         if screen is None or self.is_loading_screen(screen):
-            return 0
+            return EvolveResult(0, 0, 0)
         centers = detect_badge_centers(screen)
         self.log_info(self.tr("本页检测到 {count} 个奇波，逐个检查进化图标。").format(count=len(centers)))
         changed = 0
+        requested = 0
+        unknown = 0
         for column, badge_y in centers:
             if self._evo_aborted:
                 break
@@ -1549,12 +1675,15 @@ class KiboHutLockTask(BaseGameTask):
                 continue
             name = self._read_detail_name(frame)
             self.log_info(self.tr("发现可进化奇波：{name}。").format(name=name or "?"))
-            changed += self._evolve_detail(settle)
+            result = self._evolve_detail(settle)
+            changed += result
+            requested += getattr(result, "requested", result)
+            unknown += getattr(result, "unknown", 0)
             if self._evo_aborted:
                 break
             # 进化动画结束后等详情稳定，避免残留过渡帧影响下一格判定。
             self._wait_grid_settled()
-        return changed
+        return EvolveResult(changed, requested, unknown)
 
     def _run_evolve(self) -> None:
         """奇波进化：双重确认 -> 进小屋 -> 逐页遍历所有奇波详情判定并进化。"""
@@ -1565,7 +1694,7 @@ class KiboHutLockTask(BaseGameTask):
         if not self._try_enter_hut():
             raise WaitFailedException(self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。"))
         settle = self.config_float("_识别等待(秒)", 0.35)
-        total = 0
+        total = EvolveResult(0, 0, 0)
         self._evo_aborted = False
         for page in range(_EVO_MAX_PAGES):
             self._wait_grid_settled()
@@ -1573,9 +1702,13 @@ class KiboHutLockTask(BaseGameTask):
             if frame is None or self.is_loading_screen(frame):
                 break
             # 进化不改变奇波位置，每页扫一次即可。
-            page_changed = self._scan_evolve_screen(settle)
-            total += page_changed
-            self.log_info(self.tr("第 {page} 页完成 {count} 次进化。").format(page=page + 1, count=page_changed))
+            page_result = self._scan_evolve_screen(settle)
+            total = EvolveResult(
+                total + page_result,
+                total.requested + getattr(page_result, "requested", page_result),
+                total.unknown + getattr(page_result, "unknown", 0),
+            )
+            self.log_info(self.tr("第 {page} 页已证实完成 {count} 次进化。").format(page=page + 1, count=page_result))
             if self._evo_aborted:
                 self.log_info(self.tr("进化流程因界面等待超时提前结束。"))
                 break
@@ -1588,8 +1721,13 @@ class KiboHutLockTask(BaseGameTask):
             if not grid_changed(before, after):
                 self.log_info(self.tr("已到最后一页，停止翻页。"))
                 break
-        self.log_info(self.tr("进化结束，共完成 {count} 次进化。").format(count=total))
-        self.info_set(self.tr("已进化次数"), str(total))
+        self.log_info(
+            self.tr("进化结束：已请求 {requested} 次，已证实完成 {confirmed} 次，结果未知 {unknown} 次。").format(
+                requested=total.requested, confirmed=int(total), unknown=total.unknown
+            )
+        )
+        self.info_set(self.tr("已进化次数"), str(int(total)))
+        self.info_set(self.tr("结果未知次数"), str(total.unknown))
 
     def run(self) -> None:
         mode = self.config_str(WORK_MODE_KEY, MODE_ATTR)
@@ -1644,12 +1782,13 @@ class KiboHutLockTask(BaseGameTask):
             raise WaitFailedException(self.tr("未检测到奇波小屋界面，请先打开该界面。"))
 
         locked = 0
+        unlocked = 0
         page = start
         while page <= max_page:
             self.log_info(f"开始扫描第 {page} 页")
             for row in _GRID_ROWS:
                 for column in _GRID_COLUMNS:
-                    if self._scan_slot(
+                    action = self._scan_slot(
                         column,
                         row,
                         requirement,
@@ -1657,12 +1796,20 @@ class KiboHutLockTask(BaseGameTask):
                         unlock_enabled,
                         name_targets,
                         never_unlock_targets=never_unlock_targets,
-                    ):
+                    )
+                    # 审查意见：上锁与解锁是相反方向的变更，不能都算作「已锁定」。
+                    if action == SLOT_LOCKED:
                         locked += 1
+                    elif action == SLOT_UNLOCKED:
+                        unlocked += 1
             if page >= max_page:
                 break
             if not self._goto_next_page(page + 1):
                 self.log_info(self.tr("未能从第 {page} 页翻到下一页，提前结束扫描。").format(page=page))
                 break
             page += 1
+        self.log_info(
+            self.tr("属性管理结束：上锁 {locked} 只，解锁 {unlocked} 只。").format(locked=locked, unlocked=unlocked)
+        )
         self.info_set(self.tr("已锁定奇波"), str(locked))
+        self.info_set(self.tr("已解锁奇波"), str(unlocked))

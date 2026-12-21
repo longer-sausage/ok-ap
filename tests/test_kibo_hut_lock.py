@@ -15,6 +15,9 @@ from src.tasks.onetime.kibo_hut_lock_task import (
     NEVER_UNLOCK_KEY,
     RARE_PRESET_KEY,
     RARE_PRESET_NAMES,
+    SLOT_LOCKED,
+    SLOT_UNCHANGED,
+    SLOT_UNLOCKED,
     STAT_KEYS,
     WEEKLY_BOSS_KEY,
     WEEKLY_BOSS_NAMES,
@@ -339,6 +342,32 @@ class TestRunStartup(unittest.TestCase):
         ):
             self.task.run()
         self.assertEqual(scan.call_count, len((67, 137, 208, 278, 348, 419)) * len((59, 133, 208, 282, 356)))
+
+
+class TestAttributeCounter(unittest.TestCase):
+    """审查回归：上锁与解锁必须分别统计，不能都算作「已锁定」。"""
+
+    def test_lock_and_unlock_are_reported_separately(self):
+        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        task.config_str = mock.Mock(side_effect=lambda k, d="": "S" if k in STAT_KEYS else d)
+        task.config_int = mock.Mock(side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d))
+        task.config_float = mock.Mock(return_value=0.1)
+        task.info_set = mock.Mock()
+        task.log_info = mock.Mock()
+        task.tr = lambda text: text
+        actions = iter([SLOT_LOCKED, SLOT_UNLOCKED, SLOT_UNCHANGED])
+        with (
+            mock.patch.object(task, "_try_enter_hut", return_value=True),
+            mock.patch.object(task, "loop", return_value=[mock.MagicMock()]),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "_read_page", return_value=1),
+            mock.patch.object(task, "_scan_slot", side_effect=lambda *a, **k: next(actions, SLOT_UNCHANGED)),
+        ):
+            task.run()
+        values = [c.args[1] for c in task.info_set.call_args_list]
+        self.assertIn("1", values)  # 上锁 1 只、解锁 1 只
+        self.assertEqual(values.count("1"), 2)
+        self.assertTrue(any("上锁 1 只，解锁 1 只" in str(c) for c in task.log_info.call_args_list))
 
 
 class TestRareIcon(unittest.TestCase):

@@ -27,6 +27,7 @@ from src.tasks.onetime.kibo_hut_lock_task import (
     bottom_row_centers,
     detect_badge_centers,
     flash_from_pixels,
+    flash_state_from_pixels,
     grid_changed,
     grid_settled,
     selected_card_from_pixels,
@@ -69,6 +70,8 @@ def _task() -> KiboHutLockTask:
     task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
     # 默认让所有点击都命中选中态；需要测试偏移重试的用例自行覆盖。
     task._card_selected = mock.Mock(return_value=True)
+    # 保护名单分支会先读当前锁态以区分「已锁」与「点击被拒」。
+    task._is_locked = mock.Mock(return_value=False)
     return task
 
 
@@ -208,6 +211,49 @@ class TestSelectedCardPixels(unittest.TestCase):
     def test_none_and_wrong_shape_are_safe(self):
         self.assertFalse(selected_card_from_pixels(None))
         self.assertFalse(selected_card_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+
+    def test_empty_crop_is_safe(self):
+        """空裁剪图必须在 OpenCV 之前被拒绝（审查回归）。"""
+        self.assertFalse(selected_card_from_pixels(np.zeros((0, 0, 3), dtype=np.uint8)))
+
+
+class TestCardSelectedClip(unittest.TestCase):
+    """审查回归：顶部数字牌 y=40-49 时高亮 ROI 必须钳制到画面内。"""
+
+    def test_negative_crop_returns_false_without_exception(self):
+        task = _task()
+        task._card_selected = KiboHutLockTask._card_selected.__get__(task)
+        task.box_of_screen = mock.Mock(
+            side_effect=lambda x1, y1, x2, y2: mock.Mock(crop_frame=lambda _frame: np.zeros((0, 0, 3), dtype=np.uint8))
+        )
+        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        # badge_y=46 -> 顶部 y1=-4；钳制后必须走空图守卫，而不是抛 OpenCV 断言。
+        self.assertFalse(task._card_selected(frame, 67, 26, badge_y=46))
+        coords = task.box_of_screen.call_args.args
+        self.assertGreaterEqual(coords[1], 0.0)
+
+    def test_normal_badge_y_keeps_full_roi(self):
+        task = _task()
+        task._card_selected = KiboHutLockTask._card_selected.__get__(task)
+        task.box_of_screen = mock.Mock(
+            side_effect=lambda x1, y1, x2, y2: mock.Mock(crop_frame=lambda _frame: np.zeros((0, 0, 3), dtype=np.uint8))
+        )
+        task._card_selected(np.zeros((1080, 1920, 3), dtype=np.uint8), 67, 70, badge_y=90)
+        coords = task.box_of_screen.call_args.args
+        self.assertAlmostEqual(coords[1], (90 - 50) / 450)
+
+
+class TestFlashState(unittest.TestCase):
+    """审查回归：图标读不到必须返回 None，不能当「确认不闪光」。"""
+
+    def test_uncertain_states(self):
+        self.assertIsNone(flash_state_from_pixels(None))
+        self.assertIsNone(flash_state_from_pixels(np.zeros((0, 0, 3), dtype=np.uint8)))
+        self.assertIsNone(flash_state_from_pixels(np.full((55, 40, 3), (120, 130, 130), dtype=np.uint8)))
+
+    def test_known_states(self):
+        self.assertIs(flash_state_from_pixels(_gold_icon()), True)
+        self.assertIs(flash_state_from_pixels(_purple_icon()), False)
 
 
 class TestBottomRowCenters(unittest.TestCase):
@@ -462,6 +508,29 @@ class TestScanCleanScreen(unittest.TestCase):
         self.assertEqual(changed, 0)
         task._set_locked.assert_not_called()
 
+    def test_unreadable_flash_icon_skips_unlock(self):
+        """审查回归：闪光图标识别不确定不得当成「确认不闪光」而解锁。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(return_value="星彩浮蝶")
+        task._is_flash = mock.Mock(return_value=None)
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(0.35)
+        self.assertEqual(changed, 0)
+        task._set_locked.assert_not_called()
+
+    def test_protected_name_reports_unconfirmed_lock(self):
+        """审查回归：点击被拒不能声称「已上锁」，必须标记为无法确认。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(return_value="星彩浮蝶")
+        task._is_locked = mock.Mock(return_value=False)
+        task._set_locked = mock.Mock(return_value=False)
+        task.log_info = mock.Mock()
+        task.tr = lambda text: text
+        task._scan_clean_screen(0.35, None, None, protected_names=["浮蝶"])
+        self.assertTrue(any("无法确认已上锁" in str(c) for c in task.log_info.call_args_list))
+
     def test_nonprotected_name_still_unlocks(self):
         """不在保护名单的单独异色/星彩仍正常解锁。"""
         task = self._task()
@@ -672,11 +741,20 @@ class TestCleanTypeScanCoverage(unittest.TestCase):
         task._open_filter = mock.Mock(return_value=True)
         task._find_and_click = mock.Mock(return_value=True)
         task._filter_active = mock.Mock(return_value=True)
+        task._filter_scope_ok = mock.Mock(return_value=True)
         task._close_filter = mock.Mock()
         task._wait_grid_settled = mock.Mock()
         task.scroll_relative = mock.Mock()
         task._scan_clean_screen = mock.Mock(return_value=0)
         return task
+
+    def test_unconfirmed_filter_scope_skips_type(self):
+        """审查回归：读不到所选类型证据时跳过，不放行解锁。"""
+        task = self._task()
+        task._filter_scope_ok = mock.Mock(return_value=False)
+        task._clean_type("星彩", 0.35)
+        task._filter_scope_ok.assert_called_once_with("星彩")
+        task._scan_clean_screen.assert_not_called()
 
     def test_first_screen_full_then_bottom_two(self):
         """首屏 scan_rows=None（全扫），之后每屏 scan_rows=2（最下两排）。"""
