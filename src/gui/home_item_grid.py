@@ -1130,12 +1130,13 @@ class EquipmentGrid(_CardGrid):
         scroll_pos = self.verticalScrollBar().value()
         req_totals: dict[int, list[int]] = {}
         for req in state.equip_requests:
+            progress = req.quantity - req.remaining
             pair = req_totals.get(req.target)
             if pair is None:
-                req_totals[req.target] = [req.quantity, req.done]
+                req_totals[req.target] = [req.quantity, progress]
             else:
                 pair[0] += req.quantity
-                pair[1] += req.done
+                pair[1] += progress
         order_index = {key: idx for idx, key in enumerate(EQUIPMENT_TARGETS_BY_ID)}
         craft = tr("可制作")
         counted_label = tr("上次盘点")

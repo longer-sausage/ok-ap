@@ -702,7 +702,8 @@ class TerminalPlanningTests(unittest.TestCase):
         req = state.request_equipment(gale_equip, 4, verify_output=True)
         req.baseline = 0
         req.awaiting_baseline = False
-        state.tab_updated[("equip", EQUIPMENT_TARGETS_BY_ID[gale_equip].slot)] = state.updated
+        state.equip_stock[gale_equip] = 0
+        state.equip_updated[gale_equip] = state.updated
 
         plan = state.plan_execution()
         forge_jobs = [j for j in plan.jobs if j.recipe_kind == "forge"]
@@ -777,6 +778,107 @@ class TerminalPlanningTests(unittest.TestCase):
         self.assertEqual(len(fplan.jobs), 1)
         self.assertEqual(fplan.jobs[0].quantity, 1)
         self.assertEqual(fplan.jobs[0].inputs, ((400103, 3),))
+
+    def test_direct_confirm_start_invalidates_output_tabs_and_tracks_queued_separately(self):
+        # 1. Direct item confirm_start marks BOTH input & output tabs stale and updates queued (never done).
+        state = TerminalState()
+        state.apply_full_scan({WOOD: 6, BOARD: 2})
+        req_direct = state.request(BOARD, 2, verify_output=False)
+        job = state.plan_execution().jobs[0]
+        unc = state.reserve_start(job, HomeBuilding.WORKBENCH, 2)
+        state.confirm_start(unc.id, job=job, building=HomeBuilding.WORKBENCH, slot=0, count=2)
+        self.assertEqual((req_direct.queued, req_direct.done, req_direct.remaining), (2, 0, 0))
+        self.assertFalse(state.is_tab_fresh(("bag", 33)))
+        # Subsequent verified request for BOARD must wait for a fresh baseline scan instead of locking stale 2.
+        req_ver = state.request(BOARD, 1, verify_output=True)
+        self.assertTrue(req_ver.awaiting_baseline)
+        self.assertIsNone(req_ver.baseline)
+
+        # 2. Direct forge confirm_start invalidates input tabs AND slot equipment freshness (including siblings).
+        sibling_ring = next(eid for eid, t in EQUIPMENT_TARGETS_BY_ID.items() if t.slot == 5 and eid != CLOUD_RING)
+        eq_state = TerminalState()
+        eq_state.apply_full_scan({313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8})
+        eq_state.apply_tab_scan({("equip", 5)}, equip_counts={CLOUD_RING: 4, sibling_ring: 2})
+        self.assertTrue(eq_state.is_equip_fresh(CLOUD_RING))
+        self.assertTrue(eq_state.is_equip_fresh(sibling_ring))
+        req_eq_dir = eq_state.request_equipment(CLOUD_RING, 1, verify_output=False)
+        forge_job = eq_state.plan_execution().jobs[0]
+        unc_eq = eq_state.reserve_start(forge_job, HomeBuilding.FORGE, 1)
+        eq_state.confirm_start(unc_eq.id, job=forge_job, building=HomeBuilding.FORGE, slot=0, count=1)
+        self.assertEqual((req_eq_dir.queued, req_eq_dir.done, req_eq_dir.remaining), (1, 0, 0))
+        self.assertFalse(eq_state.is_equip_fresh(CLOUD_RING))
+        self.assertFalse(eq_state.is_equip_fresh(sibling_ring))
+        req_eq_ver = eq_state.request_equipment(CLOUD_RING, 1, verify_output=True)
+        self.assertTrue(req_eq_ver.awaiting_baseline)
+        self.assertIsNone(req_eq_ver.baseline)
+
+        # 3. Verified queued facts: FIFO split across merged item requests, intermediates excluded, forge uncapped.
+        merged_state = TerminalState()
+        merged_state.apply_full_scan({WOOD: 30})
+        r1 = merged_state.request(BOARD, 3, verify_output=True)
+        r2 = merged_state.request(BOARD, 2, verify_output=True)
+        mplan = merged_state.plan_execution()
+        self.assertEqual(len(mplan.jobs), 1)
+        u_m = merged_state.reserve_start(mplan.jobs[0], HomeBuilding.WORKBENCH, 5)
+        merged_state.confirm_start(u_m.id, job=mplan.jobs[0], building=HomeBuilding.WORKBENCH, slot=0, count=5)
+        self.assertEqual((r1.queued, r1.done, r2.queued, r2.done), (3, 0, 2, 0))
+
+        # Intermediate BOARD batch for CARVING must NOT increment CARVING.queued.
+        inter_state = TerminalState()
+        inter_state.apply_full_scan({WOOD: 15, BOARD: 0})
+        r_carv = inter_state.request(CARVING, 1, verify_output=True)
+        iplan = inter_state.plan_execution()
+        board_job = next(j for j in iplan.jobs if j.target == BOARD)
+        u_b = inter_state.reserve_start(board_job, HomeBuilding.WORKBENCH, board_job.quantity)
+        inter_state.confirm_start(
+            u_b.id, job=board_job, building=HomeBuilding.WORKBENCH, slot=0, count=board_job.quantity
+        )
+        self.assertEqual((r_carv.queued, r_carv.done), (0, 0))
+
+        # Probabilistic forge queuing 4 + 4 runs for quantity=2 records factual queued=8 without clamping.
+        prob_state = TerminalState()
+        prob_state.apply_full_scan({313011: 40, 353002: 40, 702: 1600, 353007: 128, 353012: 64})
+        prob_state.apply_tab_scan({("equip", 5)}, equip_counts={CLOUD_RING: 0})
+        r_prob = prob_state.request_equipment(CLOUD_RING, 2, verify_output=True)
+        for _ in range(2):
+            fjob = prob_state.plan_execution().jobs[0]
+            u_f = prob_state.reserve_start(fjob, HomeBuilding.FORGE, 4)
+            prob_state.confirm_start(u_f.id, job=fjob, building=HomeBuilding.FORGE, slot=0, count=4)
+            prob_state.running.clear()
+        self.assertEqual((r_prob.queued, r_prob.done, r_prob.remaining), (8, 0, 2))
+
+    def test_partial_equip_scan_does_not_refresh_unscanned_sibling_in_same_slot(self):
+        sibling_ring = next(eid for eid, t in EQUIPMENT_TARGETS_BY_ID.items() if t.slot == 5 and eid != CLOUD_RING)
+        state = TerminalState()
+        state.apply_full_scan({313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8})
+        state.apply_tab_scan({("equip", 5)}, equip_counts={CLOUD_RING: 10})
+        self.assertTrue(state.is_equip_fresh(CLOUD_RING))
+        state.mark_stale()
+        self.assertFalse(state.is_equip_fresh(CLOUD_RING))
+        self.assertEqual(state.equip_stock[CLOUD_RING], 10)
+
+        # Scanning only sibling_ring in slot 5 refreshes sibling_ring, NOT CLOUD_RING.
+        state.apply_tab_scan({("equip", 5)}, equip_counts={sibling_ring: 3})
+        self.assertTrue(state.is_equip_fresh(sibling_ring))
+        self.assertFalse(state.is_equip_fresh(CLOUD_RING))
+        self.assertEqual(state.equip_stock[CLOUD_RING], 10)
+
+        # New verified request for CLOUD_RING must await baseline and request scanning CLOUD_RING.
+        req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
+        self.assertTrue(req.awaiting_baseline)
+        self.assertIsNone(req.baseline)
+        plan = state.plan_execution()
+        self.assertIn(("equip", 5), plan.needed_fresh_tabs)
+        self.assertIn(CLOUD_RING, plan.needed_equip_ids)
+        self.assertEqual(plan.jobs, [])
+
+    def test_available_stock_reserves_full_equipment_including_intermediates_after_ready_batch(self):
+        # CLOUD_RING x2 pending: 5 云棉布 (ready for 1) + 15 云棉 (crafts 5 云棉布 for 2nd) + shared inputs for 2.
+        state = TerminalState()
+        state.apply_full_scan({313011: 5, 305902: 15, 353002: 10, 702: 400, 353007: 32, 353012: 16})
+        state.request_equipment(CLOUD_RING, 2, verify_output=True)
+        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip", verify_output=True), 0)
+        self.assertTrue(state.preview(CLOUD_RING, 1, kind="equip", verify_output=True).missing)
 
 
 class StoreTests(unittest.TestCase):
@@ -1254,11 +1356,12 @@ class StoreTests(unittest.TestCase):
         state.next_check = 100.0
         r1.status = "批次待核对"
         r2.status = "制作中"
-        state.tab_updated[("equip", 5)] = state.updated
+        state.equip_stock[CLOUD_RING] = 0
+        state.equip_updated[CLOUD_RING] = state.updated
         self.assertTrue(state.cancel_request(r1.id))
         self.assertEqual(state.uncertain, [])
         self.assertFalse(state.is_tab_fresh(("bag", 33)))
-        self.assertFalse(state.is_tab_fresh(("equip", 5)))
+        self.assertFalse(state.is_equip_fresh(CLOUD_RING))
         self.assertEqual(len(state.running), 1)
         self.assertEqual(state.running[0].request_ids, [r2.id])
         self.assertEqual(state.next_check, 100.0)
@@ -2595,7 +2698,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 5
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 5
+            state.equip_updated[CLOUD_RING] = state.updated
 
         self.equip_scan_counts[CLOUD_RING] = 6
         self.scan.return_value = {BOARD: 1}
@@ -2613,7 +2717,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 6
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 6
+            state.equip_updated[CLOUD_RING] = state.updated
 
         wave_scans = [
             ({313011: 5, 353002: 5, 702: 200, 353007: 16, 353012: 8}, {CLOUD_RING: 6}),
@@ -2658,7 +2763,9 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(set(c.args[0]), {("bag", 33)})
         self.assertEqual(self.started, [(BOARD, 2)])
         # 1 remaining blocked by delivery reservation.
-        self.assertEqual([(r.target, r.done, r.remaining) for r in self.store.read().pending], [(BOARD, 2, 1)])
+        self.assertEqual(
+            [(r.target, r.queued, r.done, r.remaining) for r in self.store.read().pending], [(BOARD, 2, 0, 1)]
+        )
 
     def test_probabilistic_forge_wave_consuming_materials_feeds_watchdog_and_clears_when_exhausted(self):
         # Materials for 1 forge wave; RNG misses (equip count stays 5, materials drop to 0) and Forge goes idle.
@@ -2667,7 +2774,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 5
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 5
+            state.equip_updated[CLOUD_RING] = state.updated
 
         session = self.task.queue_context = Mock()
         self.equip_scan_counts[CLOUD_RING] = 5
@@ -2690,7 +2798,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 0
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 0
+            state.equip_updated[CLOUD_RING] = state.updated
 
         def enqueue_locked_cand0(job, *, before_start=None):
             if job.recipe_kind == "forge" and job.recipe_key == cand0.recipe_key:
@@ -2721,7 +2830,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(gale_equip, 4, verify_output=True)
             req.baseline = 0
             req.awaiting_baseline = False
-            state.tab_updated[("equip", EQUIPMENT_TARGETS_BY_ID[gale_equip].slot)] = state.updated
+            state.equip_stock[gale_equip] = 0
+            state.equip_updated[gale_equip] = state.updated
 
         occupied = 0
         seen_inputs: list[tuple[int, dict[int, int]]] = []
@@ -2761,7 +2871,10 @@ class RunnerTests(unittest.TestCase):
         ):
             visit1 = self.runner.advance(threshold=0)
             after1 = self.store.read()
-            self.assertEqual([(r.target, r.done, r.remaining) for r in after1.equip_requests], [(CLOUD_RING, 4, 2)])
+            self.assertEqual(
+                [(r.target, r.queued, r.done, r.remaining) for r in after1.equip_requests],
+                [(CLOUD_RING, 4, 0, 2)],
+            )
             self.assertEqual(len(after1.running), 1)
             self.assertFalse(after1.running[0].verify_output)
             self.assertGreater(after1.next_check, now_box[0])
@@ -2790,7 +2903,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 0
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 0
+            state.equip_updated[CLOUD_RING] = state.updated
 
         self.runner.advance(threshold=0)
         self.assertEqual(len(self.store.read().running), 2)
@@ -2805,7 +2919,8 @@ class RunnerTests(unittest.TestCase):
         # Subcase 2: Workbench still busy (idle=False) while Forge is idle (idle=True) -> waits for full wave.
         with self.store.edit() as state:
             state.apply_full_scan({WOOD: 3, 313011: 10, 353002: 10, 702: 400, 353007: 32, 353012: 16})
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 0
+            state.equip_updated[CLOUD_RING] = state.updated
         self.runner.advance(threshold=0)
         self.assertEqual({b.recipe_kind for b in self.store.read().running}, {"item", "forge"})
 
@@ -2826,7 +2941,8 @@ class RunnerTests(unittest.TestCase):
             req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
             req.baseline = 0
             req.awaiting_baseline = False
-            state.tab_updated[("equip", 5)] = state.updated
+            state.equip_stock[CLOUD_RING] = 0
+            state.equip_updated[CLOUD_RING] = state.updated
         self.runner.advance(threshold=0)
         self.assertEqual([b.recipe_kind for b in self.store.read().running], ["forge"])
 
@@ -3248,7 +3364,7 @@ class TerminalGuiTests(unittest.TestCase):
             state.snapshot({BOARD: 3})
         self.tab._tick()
         self.assertEqual(self.tab.history.rowCount(), 1)
-        self.assertEqual(self.tab.history.item(0, 2).text(), "1 / 3")
+        self.assertEqual([self.tab.history.item(0, c).text() for c in range(2, 5)], ["3", "0", "1"])
         with self.store.edit() as state:
             state.snapshot({BOARD: 5})
         self.tab._tick()
@@ -3593,7 +3709,7 @@ class TerminalGuiTests(unittest.TestCase):
         self.tab._tick(force=True)
         self.tab._track_update(self.executor.onetime_tasks[1])
         self.tab._page("details")
-        cancel_cell = self.tab.history.cellWidget(0, 4)
+        cancel_cell = self.tab.history.cellWidget(0, 5)
         self.assertIsNotNone(cancel_cell)
         assert cancel_cell is not None
         cancel_btn = cancel_cell.findChild(Button)
@@ -3641,8 +3757,13 @@ class TerminalGuiTests(unittest.TestCase):
                     request_ids=[req.id],
                 )
             )
+        self.tab.tabs.set_current("details")
         self.tab._tick(force=True)
-        self.assertEqual(self.tab._request_status(self.store.read().equip_requests[0])[0], "批次待核对")
+        detail_status = {
+            self.tab.details.item(r, 0).data(KEY): self.tab.details.item(r, 4).text()
+            for r in range(self.tab.details.rowCount())
+        }
+        self.assertEqual(detail_status[CLOUD_RING], "批次待核对")
         with patch.object(Dialog, "exec", return_value=False) as show:
             self.tab._launch(False)
             show.assert_called_once()
@@ -3702,7 +3823,7 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(detail_rows[CLOUD_RING][2], "6")
         self.assertEqual(self.tab.history.rowCount(), 1)
         self.assertEqual(self.tab.history.item(0, 1).text(), "手动")
-        self.assertEqual(self.tab.history.item(0, 2).text(), "0 / 6")
+        self.assertEqual([self.tab.history.item(0, c).text() for c in range(2, 5)], ["6", "0", "0"])
 
         # Simulate mid-run progress persisted to store
         with self.store.edit() as state:
@@ -3737,7 +3858,7 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertEqual(detail_rows[CLOUD_RING][2], "1")
         # Equipment status stays clean without recipe suffix.
         self.assertEqual(detail_rows[CLOUD_RING][3], "制作中")
-        self.assertEqual(self.tab.history.item(0, 2).text(), "2 / 6")
+        self.assertEqual([self.tab.history.item(0, c).text() for c in range(2, 5)], ["6", "0", "2"])
 
         # Double-clicking details or history does NOT open an edit dialog.
         with patch.object(Dialog, "exec") as show:
@@ -3771,7 +3892,7 @@ class TerminalGuiTests(unittest.TestCase):
             prompts.append(" ".join(lbl.text() for lbl in dialog.findChildren(Label)))
             return True
 
-        row0_cell = self.tab.history.cellWidget(0, 4)
+        row0_cell = self.tab.history.cellWidget(0, 5)
         self.assertIsNotNone(row0_cell)
         assert row0_cell is not None
         row0_cancel = row0_cell.findChild(Button)
@@ -3818,7 +3939,7 @@ class TerminalGuiTests(unittest.TestCase):
         # Reversed display: row 0 = manual CARVING, row 1 = board BOARD.
         self.assertEqual(self.tab.history.item(0, 1).text(), "手动")
         self.assertEqual(self.tab.history.item(1, 1).text(), "家园订单")
-        board_cell = self.tab.history.cellWidget(1, 4)
+        board_cell = self.tab.history.cellWidget(1, 5)
         assert board_cell is not None
         board_cancel = board_cell.findChild(Button)
         assert isinstance(board_cancel, Button)
@@ -3885,6 +4006,7 @@ class TerminalGuiTests(unittest.TestCase):
         with self.store.edit() as state:
             state.snapshot({313011: 10, 353002: 10, 702: 400, 353007: 32})
             r1 = state.request_equipment(CLOUD_RING, 1)
+            r1.queued = 4
             r2 = state.request_equipment(CLOUD_RING, 1)
             r2.status = "原材料不足"
             cand0 = EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0]
@@ -3908,20 +4030,26 @@ class TerminalGuiTests(unittest.TestCase):
             assert status_cell is not None
             self.assertNotIn("缺少", status_cell.text())
 
-        # 2. Per-request status in history distinguishes r1 (制作中) from r2 (原材料不足) even with same target.
+        # 2. History table shows factual columns: 物品 | 来源 | 请求 | 已入队 | 已入包 | (取消).
+        self.assertEqual(self.tab.history.columnCount(), 6)
+        self.assertEqual(
+            [self.tab.history.horizontalHeaderItem(c).text() for c in range(6)],
+            ["物品", "来源", "请求", "已入队", "已入包", ""],
+        )
         self.assertEqual(self.tab.history.rowCount(), 2)
         # Reversed order: row 0 = r2, row 1 = r1.
-        self.assertEqual(self.tab.history.item(0, 3).text(), "原材料不足")
-        self.assertEqual(self.tab.history.item(1, 3).text(), "制作中")
+        self.assertEqual([self.tab.history.item(0, c).text() for c in range(2, 5)], ["1", "0", "0"])
+        self.assertEqual([self.tab.history.item(1, c).text() for c in range(2, 5)], ["1", "4", "0"])
 
-        # 3. When an owning queue task runs (owns_game=True), 全部取消 & inline cancel buttons stay visible but disable.
+        # 3. When an owning queue task runs (owns_game=True) OR executor.current_job is active,
+        # 全部取消 & inline cancel buttons stay visible but disable, then re-enable once cleared.
         owner = Mock(owns_game=True, enabled=True, running=True)
         self.executor.onetime_tasks.append(owner)
         self.tab._tick()
         self.assertTrue(self.tab.cancel_button.isVisible())
         self.assertFalse(self.tab.cancel_button.isEnabled())
         for row in range(self.tab.history.rowCount()):
-            cell = self.tab.history.cellWidget(row, 4)
+            cell = self.tab.history.cellWidget(row, 5)
             assert cell is not None
             btn = cell.findChild(Button)
             assert btn is not None
@@ -3932,7 +4060,27 @@ class TerminalGuiTests(unittest.TestCase):
         self.assertTrue(self.tab.cancel_button.isVisible())
         self.assertTrue(self.tab.cancel_button.isEnabled())
         for row in range(self.tab.history.rowCount()):
-            cell = self.tab.history.cellWidget(row, 4)
+            cell = self.tab.history.cellWidget(row, 5)
+            assert cell is not None
+            btn = cell.findChild(Button)
+            assert btn is not None
+            self.assertTrue(btn.isEnabled())
+
+        self.executor.current_job = object()
+        self.tab._tick()
+        self.assertTrue(self.tab.cancel_button.isVisible())
+        self.assertFalse(self.tab.cancel_button.isEnabled())
+        for row in range(self.tab.history.rowCount()):
+            cell = self.tab.history.cellWidget(row, 5)
+            assert cell is not None
+            btn = cell.findChild(Button)
+            assert btn is not None
+            self.assertFalse(btn.isEnabled())
+        self.executor.current_job = None
+        self.tab._tick()
+        self.assertTrue(self.tab.cancel_button.isEnabled())
+        for row in range(self.tab.history.rowCount()):
+            cell = self.tab.history.cellWidget(row, 5)
             assert cell is not None
             btn = cell.findChild(Button)
             assert btn is not None
@@ -3986,7 +4134,7 @@ class TerminalGuiTests(unittest.TestCase):
         req = self.store.read().item_requests[0]
         self.assertEqual((req.target, req.quantity, req.verify_output, req.kiln), (CARVING, 1, False, False))
         self.tab.tabs.set_current("details")
-        self.assertIn("不核对产物", self.tab.history.item(0, 3).text())
+        self.assertEqual([self.tab.history.item(0, c).text() for c in range(2, 5)], ["1", "0", "—"])
 
         # 2. Equipment dialog: raw materials only (0 ready intermediates) -> verified MAX=2, unverified MAX=0 (disabled).
         with self.store.edit() as state:
@@ -4067,7 +4215,7 @@ class TerminalGuiTests(unittest.TestCase):
         with self.store.edit() as state:
             state.uncertain.clear()
             req_item = state.request(BOARD, 120, verify_output=False)
-            req_item.done = 100
+            req_item.queued = 100
             state.running.append(
                 RunningBatch(
                     recipe_kind="item",
@@ -4083,7 +4231,7 @@ class TerminalGuiTests(unittest.TestCase):
                 )
             )
             req_eq = state.request_equipment(CLOUD_RING, 6, verify_output=False)
-            req_eq.done = 4
+            req_eq.queued = 4
             state.running.append(
                 RunningBatch(
                     recipe_kind="forge",
@@ -4485,6 +4633,9 @@ class ForgeCascadeAndLocaleTests(unittest.TestCase):
                 "装备在开工盘点的起始件数基础上按新增入包件数核销。",
                 "全部取消",
                 "取消请求",
+                "请求",
+                "已入队",
+                "已入包",
                 "取消「{name}」？游戏内已开工的批次会继续生产。",
                 "取消「{name}」？对应的家园订单预留也会一并清除，游戏内已开工的批次会继续生产。",
                 "还没有制作请求。请在道具或装备页选择目标。",

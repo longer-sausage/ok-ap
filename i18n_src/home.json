@@ -383,6 +383,12 @@
     "ja_JP": "停止しました。未完了の装備依頼は保留されています。",
     "ko_KR": "중지했습니다. 완료되지 않은 장비 요청은 대기 상태로 유지됩니다."
   },
+  "已入包": {
+    "zh_TW": "已入包",
+    "en_US": "Received",
+    "ja_JP": "入手済み",
+    "ko_KR": "획득"
+  },
   "已入包 / 请求": {
     "zh_TW": "已入包 / 請求",
     "en_US": "Received / requested",
@@ -394,6 +400,12 @@
     "en_US": "Received {done} / {quantity}",
     "ja_JP": "入手済み {done} / {quantity}",
     "ko_KR": "획득 {done} / {quantity}"
+  },
+  "已入队": {
+    "zh_TW": "已入佇",
+    "en_US": "Queued",
+    "ja_JP": "予約済み",
+    "ko_KR": "대기열 등록"
   },
   "已备齐": {
     "zh_TW": "已備齊",
@@ -1086,6 +1098,12 @@
     "en_US": "Update your inventory first.",
     "ja_JP": "先にバッグの在庫を更新してください。",
     "ko_KR": "먼저 가방 재고를 갱신하세요."
+  },
+  "请求": {
+    "zh_TW": "請求",
+    "en_US": "Requested",
+    "ja_JP": "依頼数",
+    "ko_KR": "요청"
   },
   "请求管理": {
     "zh_TW": "請求管理",

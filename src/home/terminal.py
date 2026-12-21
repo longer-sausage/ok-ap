@@ -97,6 +97,7 @@ class CraftRequest:
     quantity: int
     source: str = "manual"
     kind: Literal["item", "equip"] = "item"
+    queued: int = 0
     done: int = 0
     verify_output: bool = True
     kiln: bool = False
@@ -114,7 +115,8 @@ class CraftRequest:
 
     @property
     def remaining(self) -> int:
-        return max(0, self.quantity - self.done)
+        progress = self.done if self.verify_output else self.queued
+        return max(0, self.quantity - progress)
 
     def to_spec(self) -> RequestSpec:
         return RequestSpec(
@@ -174,6 +176,7 @@ class TerminalState:
     updated: float = 0.0
     stale: bool = False
     tab_updated: dict[TabKey, float] = field(default_factory=dict)
+    equip_updated: dict[int, float] = field(default_factory=dict)
     stock: Counter[int] = field(default_factory=Counter)
     equip_stock: dict[int, int] = field(default_factory=dict)
     delta: Counter[int] = field(default_factory=Counter)
@@ -235,15 +238,23 @@ class TerminalState:
     def is_tab_fresh(self, tab: TabKey) -> bool:
         return self.tab_updated.get(tab, 0.0) > 0.0
 
+    def is_equip_fresh(self, equip_id: int) -> bool:
+        return self.equip_updated.get(equip_id, 0.0) > 0.0 and equip_id in self.equip_stock
+
     def mark_stale(self) -> None:
         self.stale = True
         self.tab_updated.clear()
+        self.equip_updated.clear()
 
     def mark_tabs_stale(self, tabs: Iterable[TabKey]) -> None:
         for tab in tabs:
             self.tab_updated.pop(tab, None)
             if tab in REGULAR_TABS:
                 self.stale = True
+            elif tab[0] == "equip":
+                slot = tab[1]
+                for eid in [k for k in self.equip_updated if EQUIPMENT_TARGETS_BY_ID[k].slot == slot]:
+                    self.equip_updated.pop(eid, None)
 
     def bind_empty(self, account: str) -> None:
         """Only a pristine ledger (including freshly reset legacy stale state) may acquire an owner."""
@@ -263,6 +274,7 @@ class TerminalState:
         self.updated = 0.0
         self.stale = True
         self.tab_updated.clear()
+        self.equip_updated.clear()
         self.stock.clear()
         self.equip_stock.clear()
         self.delta.clear()
@@ -371,7 +383,7 @@ class TerminalState:
                     owner=owner,
                 )
             else:
-                fresh = self.is_tab_fresh(equip_tab_key(target)) and target in self.equip_stock and not self.uncertain
+                fresh = self.is_equip_fresh(target) and not self.uncertain
                 awaiting = not fresh
                 baseline = None if awaiting else self.equip_stock[target]
                 req = CraftRequest(
@@ -654,6 +666,33 @@ class TerminalState:
                     req.recipe = job.recipe_key
         return entry
 
+    def _record_queued(self, job: PlannedJob, count: int) -> None:
+        """Credit confirmed enqueued units to matching target requests in FIFO order."""
+        if count <= 0:
+            return
+        expected_kind = "equip" if job.recipe_kind == "forge" else "item"
+        matched = [
+            req
+            for req in self.requests
+            if req.id in job.request_ids
+            and req.kind == expected_kind
+            and req.verify_output == job.verify_output
+            and req.target == job.target
+        ]
+        if not matched:
+            return
+        left = count
+        for req in matched:
+            headroom = max(0, req.quantity - req.queued)
+            take = min(left, headroom)
+            if take:
+                req.queued += take
+                left -= take
+                if not left:
+                    return
+        target = next((req for req in matched if req.remaining > 0), matched[-1])
+        target.queued += left
+
     def confirm_start(
         self,
         uncertain_id: str,
@@ -665,22 +704,26 @@ class TerminalState:
         visible_buildings: int = 1,
         started_at: float | None = None,
     ) -> RunningBatch | None:
-        """Promote a confirmed start out of ``uncertain`` and update running / direct progress."""
+        """Promote a confirmed start out of ``uncertain`` and update running / queued facts."""
         self.uncertain = [u for u in self.uncertain if u.id != uncertain_id]
         now = time.time() if started_at is None else started_at
 
         duration = job.seconds_per_unit * count
         eta = now + duration
+        self._record_queued(job, count)
 
         if not job.verify_output:
-            # Clicking Start immediately spends raw inputs without a follow-up verification scan.
-            input_tabs = recipe_input_tabs(job.recipe)
-            if input_tabs:
-                self.mark_tabs_stale(input_tabs)
+            # Clicking Start immediately spends raw inputs and queues output without a follow-up scan.
+            stale_tabs = set(recipe_input_tabs(job.recipe))
+            if job.recipe_kind == "forge":
+                stale_tabs.add(equip_tab_key(job.target))
+            else:
+                stale_tabs.update(item_output_tabs(job.target))
+            if stale_tabs:
+                self.mark_tabs_stale(stale_tabs)
             still_remaining = False
             for req in self.requests:
                 if req.id in job.request_ids and not req.verify_output:
-                    req.done = min(req.quantity, req.done + count)
                     req.status = "制作中" if req.remaining > 0 else ""
                     if job.recipe_key:
                         req.recipe = job.recipe_key
@@ -1065,11 +1108,12 @@ class TerminalState:
         self.request_base = Counter({k: v for k, v in self.request_base.items() if k in retained})
 
         self.stock = new_stock
-        scanned_equip_slots = {EQUIPMENT_TARGETS_BY_ID[eid].slot for eid in equip_counts}
         for tab in scanned_tabs:
-            if tab[0] == "equip" and tab[1] not in scanned_equip_slots:
+            if tab[0] == "equip":
                 continue
             self.tab_updated[tab] = stamp
+        for eid in equip_counts:
+            self.equip_updated[eid] = stamp
         if full_regular or self.tab_updated.keys() >= REGULAR_TABS:
             self.updated = stamp
             self.stale = False
@@ -1232,6 +1276,7 @@ class TerminalState:
             self.stock,
             self.delivery,
             tab_fresh=self.is_tab_fresh if check_freshness else (lambda _: True),
+            equip_fresh=self.is_equip_fresh if check_freshness else (lambda _: True),
             particles=particles,
             include_equipment=include_equipment,
             forge_wave_limit=forge_wave_limit,
@@ -1251,9 +1296,11 @@ class TerminalState:
             self.stock,
             self.delivery,
             tab_fresh=lambda _: True,
+            equip_fresh=lambda _: True,
             include_equipment=True,
             forge_wave_limit=None,
             check_freshness=False,
+            reserve_full_equipment=True,
         )
         available = self.stock - self.delivery - planned.used
         particle_pool = max(
@@ -1363,6 +1410,7 @@ class TerminalStore:
 
             try:
                 tab_updated = {_decode_tab(k): v for k, v in data.get("tab_updated", {}).items()}
+                equip_updated = {int(k): v for k, v in data.get("equip_updated", {}).items()}
                 equip_stock = {int(k): v for k, v in data.get("equip_stock", {}).items()}
                 requests = [CraftRequest(**r) for r in data["requests"]]
                 running = [
@@ -1395,6 +1443,7 @@ class TerminalStore:
                     updated=data["updated"],
                     stale=data["stale"],
                     tab_updated=tab_updated,
+                    equip_updated=equip_updated,
                     stock=_counts(data["stock"]),
                     equip_stock=equip_stock,
                     delta=_counts(data["delta"]),
@@ -1436,6 +1485,10 @@ class TerminalStore:
             not _valid_ts(state.updated)
             or type(state.stale) is not bool
             or any(not _valid_ts(ts) for ts in state.tab_updated.values())
+            or any(
+                type(k) is not int or k not in EQUIPMENT_TARGETS_BY_ID or not _valid_ts(ts)
+                for k, ts in state.equip_updated.items()
+            )
             or not _valid_ts(state.next_check)
             or type(state.deliver_after) is not int
             or state.deliver_after < 0
@@ -1462,8 +1515,11 @@ class TerminalStore:
                 or not r.id
                 or r.kind not in ("item", "equip")
                 or type(r.quantity) is not int
+                or type(r.queued) is not int
+                or r.queued < 0
                 or type(r.done) is not int
                 or type(r.verify_output) is not bool
+                or (not r.verify_output and r.done != 0)
                 or type(r.kiln) is not bool
                 or type(r.awaiting_baseline) is not bool
                 or not isinstance(r.owner, str)
@@ -1606,6 +1662,7 @@ class TerminalStore:
                 "updated": state.updated,
                 "stale": state.stale,
                 "tab_updated": {_encode_tab(tab): ts for tab, ts in state.tab_updated.items()},
+                "equip_updated": state.equip_updated,
                 "rules": {k: asdict(v) for k, v in state.rules.items()},
                 "requests": [asdict(r) for r in state.requests],
                 "running": [

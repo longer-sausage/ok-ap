@@ -269,7 +269,7 @@ class SuperQueueTask(BaseRouteTask):
                 with self.home_store.edit(account=plan.account) as current:
                     if current.updated == ledger.updated and current.deliver_after:
                         current.mark_tabs_stale(delivery_tabs)
-            elif ledger.item_requests or not ledger.ready_to_deliver:
+            elif ledger.pending or not ledger.ready_to_deliver:
                 with self.home_store.edit(account=plan.account) as current:
                     if current.updated == ledger.updated and current.deliver_after:
                         current.mark_stale()

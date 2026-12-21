@@ -212,6 +212,7 @@ class HomeTerminalTab(CustomTab):
         self.state = TerminalState()
         self._updating = None
         self._was_owned = False
+        self._was_task_active = False
         self._production_started = False
         self._completed_before_update = 0
         self._refresh_open_dialog: Callable[[], None] | None = None
@@ -308,7 +309,14 @@ class HomeTerminalTab(CustomTab):
         self.details = _table(self.tr("物品"), self.tr("库存"), self.tr("制作中"), self.tr("排队中"), self.tr("状态"))
         layout.addWidget(self.details, 3)
         layout.addWidget(Label(self.tr("制作请求"), "strong"))
-        self.history = _table(self.tr("物品"), self.tr("来源"), self.tr("已入包 / 请求"), self.tr("状态"), "")
+        self.history = _table(
+            self.tr("物品"),
+            self.tr("来源"),
+            self.tr("请求"),
+            self.tr("已入队"),
+            self.tr("已入包"),
+            "",
+        )
         layout.addWidget(self.history, 2)
         self.pages.addWidget(details)
         self.rules = _table(self.tr("物品"), self.tr("库存"), self.tr("低于"), self.tr("下单数量"), self.tr("状态"), "")
@@ -503,6 +511,10 @@ class HomeTerminalTab(CustomTab):
         if owned != self._was_owned:
             self._was_owned = owned
             force = True
+        task_active = self._task_active()
+        if task_active != self._was_task_active:
+            self._was_task_active = task_active
+            force = True
         self._apply_state(state, force=force)
         self.continue_button.setEnabled(
             bool((state.pending or state.running or state.uncertain) and not (self._busy or owned))
@@ -527,11 +539,11 @@ class HomeTerminalTab(CustomTab):
         self.equip_rarity.setVisible(key == "equipment")
         self.add_rule.setVisible(key == "rules")
         self.cancel_button.setVisible(key == "details")
-        cancel_blocked = self._busy or self._owned
+        cancel_blocked = self._task_active()
         self.cancel_button.setEnabled(bool(self.state.unsettled) and not cancel_blocked)
         if key == "details":
             for row in range(self.history.rowCount()):
-                cell = self.history.cellWidget(row, 4)
+                cell = self.history.cellWidget(row, 5)
                 button = cell.findChild(Button) if cell is not None else None
                 if button is not None:
                     button.setEnabled(not cancel_blocked)
@@ -594,26 +606,6 @@ class HomeTerminalTab(CustomTab):
         if key in self.equip_names:
             return self.equip_names[key]
         return format_graded_name(self.names[key], item_grade(key))
-
-    @staticmethod
-    def _batch_matches_request(batch, req: CraftRequest) -> bool:
-        if batch.request_ids:
-            return req.id in batch.request_ids
-        expected_kind = "forge" if req.kind == "equip" else "item"
-        return batch.recipe_kind == expected_kind and batch.target == req.target
-
-    def _request_status(self, req: CraftRequest) -> tuple[str, str]:
-        if any(self._batch_matches_request(u, req) for u in self.state.uncertain) or req.status == "批次待核对":
-            return self.tr("批次待核对"), "warning"
-        if any(self._batch_matches_request(b, req) for b in self.state.running) or req.status == "制作中":
-            return self.tr("制作中"), "accent"
-        if req.status in _DANGER_EQUIP_STATUSES:
-            return self.tr(req.status), "danger"
-        if req.status in _WARNING_EQUIP_STATUSES:
-            return self.tr(req.status), "warning"
-        if req.status:
-            return self.tr(req.status), "text_secondary"
-        return self.tr("排队中"), "text_secondary"
 
     def _equip_group_status(self, equip_id: int, reqs: list[CraftRequest]) -> tuple[str, str]:
         if self.state.uncertain_count("equip", equip_id) > 0 or any(r.status == "批次待核对" for r in reqs):
@@ -730,25 +722,21 @@ class HomeTerminalTab(CustomTab):
                 "rule": self.tr("自动补货"),
             }
             for req in reversed(state.requests):
-                status, role = self._request_status(req)
-                if not req.verify_output:
-                    status = f"{status} · {self.tr('不核对产物')}"
                 _row(
                     self.history,
                     req.target,
                     self.equip_names[req.target] if req.kind == "equip" else self._item_name(req.target),
                     sources[req.source],
-                    f"{req.done} / {req.quantity}",
-                    status,
+                    req.quantity,
+                    req.queued,
+                    req.done if req.verify_output else "—",
                     "",
-                    role=role,
-                    role_column=3,
                 )
                 cancel = Button(self.tr("取消"), variant="subtle", size="small")
                 cancel.unsetCursor()
-                cancel.setEnabled(not (self._busy or self._owned))
+                cancel.setEnabled(not self._task_active())
                 cancel.clicked.connect(lambda _, rid=req.id: self._cancel_request(rid))
-                self.history.setCellWidget(self.history.rowCount() - 1, 4, _cell_button(cancel))
+                self.history.setCellWidget(self.history.rowCount() - 1, 5, _cell_button(cancel))
         finally:
             self.details.setUpdatesEnabled(True)
             self.history.setUpdatesEnabled(True)

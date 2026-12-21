@@ -1938,13 +1938,12 @@ class HostCase(QueueFixture):
             state.snapshot({card_item: 5})
             state.order({card_item: 5}, kiln=False, followup=[card])
             state.request_equipment(50045, 1, verify_output=True)
-        # Already ready board is NOT invalidated on _load just because an unrelated equip request exists.
+        # Restart with deliver_after and any pending request (including equipment) marks the ledger stale
+        # so PRODUCTION rescans tab 31 before delivering without triggering a 60s backoff.
         self.host._load(Plan())
-        self.assertTrue(self.home.read().ready_to_deliver)
+        self.assertTrue(self.home.read().stale)
+        self.assertFalse(self.home.read().ready_to_deliver)
 
-        # Even if explicitly marked stale, PRODUCTION scans tab 31, restores ready_to_deliver, and does not backoff 60s.
-        with self.home.edit() as state:
-            state.mark_stale()
         q = self.host.queue
         seen_tabs: list[set[tuple[str, int]]] = []
 

@@ -1255,14 +1255,17 @@ def build_execution_plan(
     delivery: Counter[int],
     *,
     tab_fresh: Callable[[TabKey], bool] = lambda _: True,
+    equip_fresh: Callable[[int], bool] | None = None,
     particles: int | None = None,
     include_equipment: bool = True,
     forge_wave_limit: int | None = 4,
     check_freshness: bool = True,
     delivery_needs_fresh: bool = False,
+    reserve_full_equipment: bool = False,
 ) -> ExecutionPlan:
     """Plan dispatchable item and equipment jobs in FIFO order (board orders first) with shared-intermediate merging."""
     plan = ExecutionPlan()
+    equip_is_fresh = (lambda eid: tab_fresh(equip_tab_key(eid))) if equip_fresh is None else equip_fresh
     available = stock - delivery
     particle_pool = sum(available[pid] for pid in PARTICLE_IDS) if particles is None else max(0, particles)
     available[PARTICLES] = particle_pool
@@ -1318,8 +1321,8 @@ def build_execution_plan(
                 needed_eq: set[TabKey] = set()
                 for cand in candidates:
                     needed_eq.update(recursive_forge_tabs(cand.recipe.recipe_id, req.target))
-                stale_tabs = {tab for tab in needed_eq if not tab_fresh(tab)}
-                if req.awaiting_baseline or req.baseline is None:
+                stale_tabs = {tab for tab in needed_eq if tab[0] != "equip" and not tab_fresh(tab)}
+                if not equip_is_fresh(req.target) or req.awaiting_baseline or req.baseline is None:
                     stale_tabs.add(equip_tab)
                 if stale_tabs:
                     plan.needed_fresh_tabs.update(stale_tabs)
@@ -1535,6 +1538,22 @@ def build_execution_plan(
                         constrained_by_delivery=has_delivery_overlap,
                     )
                 )
+            if reserve_full_equipment:
+                ready_qty = sum(qty for qty, _ in batches)
+                left = req.remaining - ready_qty
+                if left > 0:
+                    scoped_left = available.copy()
+                    for pid in PARTICLE_IDS:
+                        scoped_left[pid] = min(scoped_left[pid], particle_pool)
+                    for cand_left in candidates:
+                        craftable = max_forging_quantity(cand_left.recipe, scoped_left, limit=left)
+                        if craftable > 0:
+                            sub_left = plan_forging(cand_left.recipe, craftable, scoped_left)
+                            if not sub_left.missing:
+                                consumed_left = sub_left.kept + sub_left.used
+                                plan.used.update(consumed_left)
+                                particle_pool = _debit_stock(available, consumed_left, particle_pool)
+                                break
         elif chosen_sub is not None:
             cand, sub = chosen_sub
             consumed = sub.kept + sub.used
