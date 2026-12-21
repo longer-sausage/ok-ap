@@ -28,14 +28,6 @@ class HomeInventoryTask(BaseGameTask):
         self.crafting = False
         self.completed_runs = 0
 
-    @property
-    def requested_store(self):
-        return self.requested_terminal.store if self.requested_terminal is not None else None
-
-    @requested_store.setter
-    def requested_store(self, store) -> None:
-        self.requested_terminal = None if store is None else HomeTerminal(store)
-
     def disable(self):
         self.requested_terminal = None
         super().disable()
@@ -86,14 +78,6 @@ class HomeProductionTask(BaseGameTask):
         self.visible = False
         self.requested_terminal: HomeTerminal | None = None
         self.completed_runs = 0
-
-    @property
-    def requested_store(self):
-        return self.requested_terminal.store if self.requested_terminal is not None else None
-
-    @requested_store.setter
-    def requested_store(self, store) -> None:
-        self.requested_terminal = None if store is None else HomeTerminal(store)
 
     def disable(self):
         self.requested_terminal = None

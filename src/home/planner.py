@@ -15,6 +15,7 @@ from src.data.home_orders import (
     ITEM_RECIPES,
     PARTICLE_IDS,
     TERMINAL_RECIPES,
+    output_ids,
 )
 from src.data.home_recipes import FORGING_RECIPES_BY_ID, ForgingRecipe, HomeRecipe, Ingredient, IngredientSlot
 from src.data.home_tabs import (
@@ -1461,3 +1462,75 @@ def build_execution_plan(
 
     plan.jobs = _merge_verified_item_jobs(plan.jobs)
     return plan
+
+
+def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
+    """Select a conflict-free parallel wave: never produce and consume the same verified item."""
+    verified_items = [
+        j for j in jobs if j.recipe_kind == "item" and j.verify_output and j.target not in FOOD_PRIORITIES
+    ]
+    verified_products = {j.target for j in verified_items}
+
+    wave: list[PlannedJob] = []
+    for job in verified_items:
+        if all(key not in verified_products for key, _ in job.inputs):
+            wave.append(job)
+
+    verified_inputs = {key for job in wave for key, _ in job.inputs}
+    occupied = verified_products | {key for job in verified_items for key, _ in job.inputs}
+
+    for job in jobs:
+        if job.recipe_kind == "item" and job.verify_output and job.target in FOOD_PRIORITIES:
+            affected = set(output_ids(job.target))
+            affected.update(o.item.item_id for s in job.recipe.ingredients if s.affects_quality for o in s.options)
+            if occupied.isdisjoint(affected):
+                wave.append(job)
+                verified_inputs.update(key for key, _ in job.inputs)
+            occupied.update(affected)
+
+    for job in jobs:
+        if job.recipe_kind == "forge" and job.verify_output:
+            all_forge_non_particles = {
+                opt.item.item_id for slot in job.recipe.ingredients for opt in slot.options if opt.item.item_type != 10
+            }
+            if not all(key not in verified_products for key, _ in job.inputs):
+                continue
+            if not all_forge_non_particles.isdisjoint(verified_products):
+                continue
+            wave.append(job)
+            for key, _ in job.inputs:
+                verified_inputs.add(key)
+                occupied.add(key)
+                if key in PARTICLE_IDS:
+                    verified_inputs.add(PARTICLES)
+                    occupied.add(PARTICLES)
+
+    for job in jobs:
+        if job.recipe_kind == "item" and not job.verify_output:
+            direct_inputs = {
+                PARTICLES if opt.item.item_type == 10 else opt.item.item_id
+                for slot in job.recipe.ingredients
+                for opt in slot.options
+            }
+            direct_outputs = set(output_ids(job.target))
+            if (
+                all(key not in verified_products for key, _ in job.inputs)
+                and direct_inputs.isdisjoint(verified_products)
+                and direct_inputs.isdisjoint(verified_inputs)
+                and direct_outputs.isdisjoint(occupied)
+            ):
+                wave.append(job)
+        elif job.recipe_kind == "forge" and not job.verify_output:
+            all_forge_non_particles = {
+                opt.item.item_id for slot in job.recipe.ingredients for opt in slot.options if opt.item.item_type != 10
+            }
+            all_forge_inputs = {opt.item.item_id for slot in job.recipe.ingredients for opt in slot.options}
+            uses_particles = any(opt.item.item_type == 10 for slot in job.recipe.ingredients for opt in slot.options)
+            if (
+                all(key not in verified_products for key, _ in job.inputs)
+                and all_forge_non_particles.isdisjoint(verified_products)
+                and all_forge_inputs.isdisjoint(verified_inputs)
+                and not (uses_particles and PARTICLES in verified_inputs)
+            ):
+                wave.append(job)
+    return wave

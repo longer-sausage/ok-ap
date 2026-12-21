@@ -64,20 +64,25 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
-from src.home.home_terminal import HomeTerminal, home_terminal
+from src.home.home_terminal import HomeTerminal, StateSnapshot, home_terminal
 from src.home.planner import Plan
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     MAX_QUANTITY,
     MIN_EQUIP_QUANTITY,
+    STATUS_CRAFTING,
+    STATUS_INSUFFICIENT_MATERIALS,
+    STATUS_RECIPE_LOCKED,
+    STATUS_RECIPE_NOT_FOUND,
+    STATUS_UNCERTAIN,
     CraftRequest,
     Rule,
     TerminalState,
 )
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 
-_DANGER_EQUIP_STATUSES = frozenset({"原材料不足", "该套装或难度尚未解锁", "未找到配方", "未找到建筑"})
-_WARNING_EQUIP_STATUSES = frozenset({"批次待核对", "队列被占用", "无法读取锻造铺界面"})
+_DANGER_EQUIP_STATUSES = frozenset({STATUS_INSUFFICIENT_MATERIALS, STATUS_RECIPE_LOCKED, STATUS_RECIPE_NOT_FOUND})
+_WARNING_EQUIP_STATUSES = frozenset({STATUS_UNCERTAIN})
 
 
 def _restore_default_cursors(parent):
@@ -217,7 +222,6 @@ class HomeTerminalTab(CustomTab):
             self.terminal = store
         else:
             self.terminal = HomeTerminal(store)
-        self.store = self.terminal.store
         self.state = TerminalState()
         self._state_version: int | None = None
         self._updating = None
@@ -618,9 +622,9 @@ class HomeTerminalTab(CustomTab):
         return format_graded_name(self.names[key], item_grade(key))
 
     def _equip_group_status(self, equip_id: int, reqs: list[CraftRequest]) -> tuple[str, str]:
-        if self.state.uncertain_count("equip", equip_id) > 0 or any(r.status == "批次待核对" for r in reqs):
+        if self.state.uncertain_count("equip", equip_id) > 0 or any(r.status == STATUS_UNCERTAIN for r in reqs):
             return self.tr("批次待核对"), "warning"
-        if self.state.running_count("equip", equip_id) > 0 or any(r.status == "制作中" for r in reqs):
+        if self.state.running_count("equip", equip_id) > 0 or any(r.status == STATUS_CRAFTING for r in reqs):
             return self.tr("制作中"), "accent"
         if not reqs or any(not r.status for r in reqs):
             return self.tr("排队中"), "text_secondary"
@@ -640,7 +644,6 @@ class HomeTerminalTab(CustomTab):
             self.history.setRowCount(0)
             state = self.state
             full_plan = self.terminal.plan_execution(
-                state=state,
                 snapshot=self._current_snapshot(),
                 include_equipment=True,
                 check_freshness=False,
@@ -670,7 +673,9 @@ class HomeTerminalTab(CustomTab):
                 unc = state.uncertain_count("item", key)
                 queued = max(0, max(production[key], full_plan.targets[key]) - busy_verified - unc)
                 reqs_for_key = item_reqs_by_target.get(key, ())
-                direct_short = bool(reqs_for_key) and all(r.status == "原材料不足" for r in reqs_for_key)
+                direct_short = bool(reqs_for_key) and all(
+                    r.status == STATUS_INSUFFICIENT_MATERIALS for r in reqs_for_key
+                )
                 if unc:
                     status, role = self.tr("批次待核对"), "warning"
                 elif busy:
@@ -757,8 +762,8 @@ class HomeTerminalTab(CustomTab):
             self.details.setUpdatesEnabled(True)
             self.history.setUpdatesEnabled(True)
 
-    def _current_snapshot(self) -> tuple[int, TerminalState] | None:
-        return None if self._state_version is None else (self._state_version, self.state)
+    def _current_snapshot(self) -> StateSnapshot:
+        return (self._state_version, self.state) if self._state_version is not None else self.state
 
     def _apply_state(self, state: TerminalState, *, version: int | None = None, force: bool = False) -> None:
         if not (force or self.state != state or not self.pages.isEnabled()):
@@ -973,7 +978,6 @@ class HomeTerminalTab(CustomTab):
             account=account,
             max_value=lambda verify, k=key: self.terminal.max_craftable(
                 k,
-                state=self.state,
                 snapshot=self._current_snapshot(),
                 kind="equip",
                 verify_output=verify,
@@ -981,7 +985,6 @@ class HomeTerminalTab(CustomTab):
             build_plan=lambda qty, verify, k=key: self.terminal.preview(
                 k,
                 qty,
-                state=self.state,
                 snapshot=self._current_snapshot(),
                 kind="equip",
                 verify_output=verify,
@@ -1137,7 +1140,6 @@ class HomeTerminalTab(CustomTab):
             account=account,
             max_value=lambda verify, k=key, box=kiln: self.terminal.max_craftable(
                 k,
-                state=self.state,
                 snapshot=self._current_snapshot(),
                 kind="item",
                 verify_output=verify,
@@ -1146,7 +1148,6 @@ class HomeTerminalTab(CustomTab):
             build_plan=lambda qty, verify, k=key, box=kiln: self.terminal.preview(
                 k,
                 qty,
-                state=self.state,
                 snapshot=self._current_snapshot(),
                 kind="item",
                 verify_output=verify,

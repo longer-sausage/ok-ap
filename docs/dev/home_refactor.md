@@ -68,7 +68,7 @@ flowchart TD
 | [session.py](../../src/home/session.py) | 随单次任务调用创建与销毁的 `HomeGameSession(task)`，聚合 `BuildingSession` 与 `HomeVerifier`，不挂到常驻门面实例上 |
 | [crafter.py](../../src/home/crafter.py) | 统一建筑下单与会话层：`BuildingSession` 管理单次建筑列表索引、面板开/关、多栋同名建筑实例切换、全量空闲核对与返回主页；`BuildingCrafter` 协议与 `OrdinaryCrafter` / `ForgeCrafter` 将建筑面板操作标准化为无库存校验的结构化入队结果 |
 | [verifier.py](../../src/home/verifier.py) | 统一核对层：`HomeVerifier` 负责收取家园产物（`claim`）并按需批量扫描常规页签、元素微粒弹窗与装备部位子页签（`verify_tabs` / `scan_full_regular`） |
-| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler`（别名 `TerminalRunner`）接收局部 `HomeGameSession` 统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位；不直接依赖图像、输入或页面导航模块 |
+| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler` 接收局部 `HomeGameSession` 统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位；不直接依赖图像、输入或页面导航模块 |
 | [workshop.py](../../src/home/workshop.py) | `Workshop` 核对木材、草药、微粒与成品星级，补做前确认队列空闲 |
 | [buildings.py](../../src/home/buildings.py) | `BuildingNavigator` 进入列表、检查遮挡、翻页索引可见建筑（含云游戏重叠视口像素去重）、双向翻页、打开和关闭详情及返回主页 |
 | [production.py](../../src/home/production.py) | `ProductionPanel` 绑定导航器与目标建筑，查找配方、切换页签和品质、读槽位、设置数量、核对开工结果 |

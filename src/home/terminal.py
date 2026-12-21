@@ -5,7 +5,7 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -44,8 +44,12 @@ LEDGER_VERSION = 3
 MAX_QUANTITY = 99999
 MIN_EQUIP_QUANTITY = 1
 MAX_EQUIP_QUANTITY = 999
-MIN_EQUIP_TARGET = MIN_EQUIP_QUANTITY
-MAX_EQUIP_TARGET = MAX_EQUIP_QUANTITY
+
+STATUS_CRAFTING = "制作中"
+STATUS_UNCERTAIN = "批次待核对"
+STATUS_INSUFFICIENT_MATERIALS = "原材料不足"
+STATUS_RECIPE_NOT_FOUND = "未找到配方"
+STATUS_RECIPE_LOCKED = "该套装或难度尚未解锁"
 
 _VALID_BAG_TABS = frozenset(tab for kind, tab in REGULAR_TABS if kind == "bag")
 _VALID_EQUIP_SLOTS = frozenset({1, 2, 3, 4, 5})
@@ -238,10 +242,6 @@ class TerminalState:
     @property
     def unsettled(self) -> bool:
         return bool(self.has_work or self.delivery or self.delivery_orders or self.deliver_after)
-
-    @property
-    def needs_review(self) -> bool:
-        return bool(self.uncertain)
 
     @property
     def has_full_regular_stock(self) -> bool:
@@ -558,22 +558,13 @@ class TerminalState:
         self.uncertain = kept_uncertain
 
         if removed_uncertain:
-            affected: set[TabKey] = set()
-            for u in removed_uncertain:
-                if u.recipe_kind == "forge":
-                    affected.add(equip_tab_key(u.target))
-                    affected.update(recipe_input_tabs(FORGING_RECIPES_BY_ID[u.recipe_id]))
-                else:
-                    affected.update(item_output_tabs(u.target))
-                    affected.update(recipe_input_tabs(TERMINAL_RECIPES[u.target]))
-            if affected:
-                self.mark_tabs_stale(affected)
+            self._invalidate_uncertain_tabs(removed_uncertain)
 
         active_rids = {rid for b in self.running for rid in b.request_ids} | {
             rid for u in self.uncertain for rid in u.request_ids
         }
         for req in self.requests:
-            if req.status in ("制作中", "批次待核对") and req.id not in active_rids:
+            if req.status in (STATUS_CRAFTING, STATUS_UNCERTAIN) and req.id not in active_rids:
                 req.status = ""
 
         self.next_check = self._compute_next_check(time.time())
@@ -595,12 +586,53 @@ class TerminalState:
         rkind = "forge" if kind == "equip" else "item"
         return sum(u.quantity for u in self.uncertain if u.recipe_kind == rkind and u.target == target)
 
-    def running_buildings_required(self) -> dict[HomeBuilding, int]:
+    def running_buildings_required(self, *, include_equipment: bool = True) -> dict[HomeBuilding, int]:
         required: dict[HomeBuilding, int] = {}
         for batch in self.running:
+            if not include_equipment and batch.recipe_kind != "item":
+                continue
             building = HomeBuilding(batch.building)
             required[building] = max(required.get(building, 0), batch.visible_buildings)
         return required
+
+    def clear_expired_unverified(self, now: float, *, include_equipment: bool = True) -> None:
+        """Drop expired direct-run cooldown batches within scope and refresh wake / wave baselines."""
+        self.running = [
+            b
+            for b in self.running
+            if b.verify_output or (not include_equipment and b.recipe_kind == "forge") or b.eta_at > now
+        ]
+        self.next_check = self._compute_next_check(now)
+        if not self.running and not self.uncertain:
+            self.wave_stock = None
+
+    def clear_running_wave(self, now: float, *, include_equipment: bool = True) -> None:
+        """Clear active running batches within scope after all required buildings are confirmed idle."""
+        if include_equipment:
+            self.running.clear()
+        else:
+            self.running = [b for b in self.running if b.recipe_kind == "forge"]
+        still_active = {rid for b in self.running for rid in b.request_ids}
+        for req in self.requests:
+            if req.status == STATUS_CRAFTING and req.id not in still_active:
+                req.status = ""
+        self.next_check = self._compute_next_check(now)
+        if not self.running:
+            self.wave_stock = None
+
+    def mark_recipe_locked(self, request_ids: Collection[str], recipe_key: str) -> None:
+        """Persist a locked recipe key on matching requests and mark them locked."""
+        for req in self.requests:
+            if req.id in request_ids:
+                if recipe_key and recipe_key not in req.locked_recipes:
+                    req.locked_recipes.append(recipe_key)
+                req.status = STATUS_RECIPE_LOCKED
+
+    def mark_requests_status(self, request_ids: Collection[str], status: str) -> None:
+        """Update the user-visible status on matching requests."""
+        for req in self.requests:
+            if req.id in request_ids:
+                req.status = status
 
     def estimated_check(self) -> float:
         """Jobs on one building are serial; distinct buildings work in parallel (verified batches only)."""
@@ -671,7 +703,7 @@ class TerminalState:
         self.uncertain.append(entry)
         for req in self.requests:
             if req.id in job.request_ids:
-                req.status = "批次待核对"
+                req.status = STATUS_UNCERTAIN
                 if job.recipe_key:
                     req.recipe = job.recipe_key
         return entry
@@ -734,7 +766,7 @@ class TerminalState:
             still_remaining = False
             for req in self.requests:
                 if req.id in job.request_ids and not req.verify_output:
-                    req.status = "制作中" if req.remaining > 0 else ""
+                    req.status = STATUS_CRAFTING if req.remaining > 0 else ""
                     if job.recipe_key:
                         req.recipe = job.recipe_key
                     if req.remaining > 0:
@@ -806,27 +838,32 @@ class TerminalState:
         self.next_check = min(self.estimated_check(), now + 300)
         for req in self.requests:
             if req.id in job.request_ids:
-                req.status = "制作中"
+                req.status = STATUS_CRAFTING
                 if job.recipe_key:
                     req.recipe = job.recipe_key
         return batch
 
-    def clear_uncertain(self) -> None:
-        """Clear manual-review blocks after the user confirms the in-game queues."""
+    def _invalidate_uncertain_tabs(self, batches: Iterable[UncertainBatch]) -> None:
         affected: set[TabKey] = set()
-        for u in self.uncertain:
+        for u in batches:
             if u.recipe_kind == "forge":
                 affected.add(equip_tab_key(u.target))
                 affected.update(recipe_input_tabs(FORGING_RECIPES_BY_ID[u.recipe_id]))
             else:
                 affected.update(item_output_tabs(u.target))
                 affected.update(recipe_input_tabs(TERMINAL_RECIPES[u.target]))
-        self.uncertain.clear()
-        for req in self.requests:
-            if req.status == "批次待核对":
-                req.status = ""
         if affected:
             self.mark_tabs_stale(affected)
+
+    def clear_uncertain(self) -> None:
+        """Clear manual-review blocks after the user confirms the in-game queues."""
+        batches = list(self.uncertain)
+        self.uncertain.clear()
+        for req in self.requests:
+            if req.status == STATUS_UNCERTAIN:
+                req.status = ""
+        if batches:
+            self._invalidate_uncertain_tabs(batches)
 
     def _credit_item_requests(
         self,
@@ -1110,12 +1147,12 @@ class TerminalState:
                     kept_uncertain.append(u)
         self.uncertain = kept_uncertain
 
-        # Reset transient "制作中" status on requests no longer attached to running/uncertain batches.
+        # Reset transient crafting status on requests no longer attached to running/uncertain batches.
         active_rids = {rid for b in self.running for rid in b.request_ids} | {
             rid for u in self.uncertain for rid in u.request_ids
         }
         for req in self.requests:
-            if req.status == "制作中" and req.id not in active_rids:
+            if req.status == STATUS_CRAFTING and req.id not in active_rids:
                 req.status = ""
 
         self.wave_stock = before_wave if (self.running or self.uncertain) else None

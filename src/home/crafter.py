@@ -10,7 +10,7 @@ from ok.feature.Box import Box
 
 from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HomeBuilding
-from src.data.home_recipes import FORGING_RECIPES_BY_ID
+from src.data.home_recipes import FORGING_RECIPES_BY_ID, HomeRecipe
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgePanel, ForgeRecipeLockedError, ForgeTargetingOccupiedError, planned_slot_targets
 from src.home.planner import Batch, PlannedJob
@@ -214,6 +214,15 @@ class BuildingSession:
         self.nav.open(building, target)
         self.current = crafter_for(self.nav, building)
         return self.current
+
+    def read_kiln_particles(self, recipe: HomeRecipe, required: int) -> int:
+        """Open the indexed Elemental Kiln and read live particle stock for ``recipe``."""
+        if not self.has_building(HomeBuilding.ELEMENTAL_KILN):
+            return 0
+        worker = self.open(HomeBuilding.ELEMENTAL_KILN)
+        if not isinstance(worker, OrdinaryCrafter):
+            raise TypeError(f"Expected OrdinaryCrafter for elemental kiln, got {type(worker).__name__}")
+        return worker.particle_stock(recipe, required)
 
     def advance_instance(self, building: HomeBuilding) -> bool:
         """Close the active panel and move to the next indexed copy of the same building if available."""

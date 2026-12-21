@@ -163,10 +163,6 @@ class SuperQueueTask(BaseRouteTask):
     def home_terminal(self):
         return home_terminal
 
-    @property
-    def home_store(self):
-        return self.home_terminal.store
-
     def _member_tasks(self):
         if not any(m.kind == "task" for m in self.queue.members.values()):
             return {}

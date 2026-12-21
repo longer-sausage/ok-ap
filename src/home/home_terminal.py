@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from src.home.scheduler import TerminalScheduler, Visit
     from src.home.session import HomeGameSession
 
+StateSnapshot = TerminalState | tuple[int, TerminalState]
+
 
 def _clone_execution_plan(plan: ExecutionPlan) -> ExecutionPlan:
     return ExecutionPlan(
@@ -101,16 +103,15 @@ class HomeTerminal:
     def plan_execution(
         self,
         *,
-        state: TerminalState | None = None,
-        snapshot: tuple[int, TerminalState] | None = None,
+        snapshot: StateSnapshot | None = None,
         particles: int | None = None,
         include_equipment: bool = True,
         check_freshness: bool = True,
         forge_wave_limit: int | None = 4,
     ) -> ExecutionPlan:
-        if snapshot is None and state is not None:
+        if isinstance(snapshot, TerminalState):
             return plan_state_execution(
-                state,
+                snapshot,
                 particles=particles,
                 include_equipment=include_equipment,
                 check_freshness=check_freshness,
@@ -142,16 +143,15 @@ class HomeTerminal:
         target: int,
         quantity: int,
         *,
-        state: TerminalState | None = None,
-        snapshot: tuple[int, TerminalState] | None = None,
+        snapshot: StateSnapshot | None = None,
         kind: Literal["item", "equip"] = "item",
         verify_output: bool = True,
         kiln: bool = False,
         exclude_request_id: str | None = None,
     ) -> Plan:
-        if snapshot is None and state is not None:
+        if isinstance(snapshot, TerminalState):
             return preview_state(
-                state,
+                snapshot,
                 target,
                 quantity,
                 kind=kind,
@@ -181,16 +181,15 @@ class HomeTerminal:
         self,
         target: int,
         *,
-        state: TerminalState | None = None,
-        snapshot: tuple[int, TerminalState] | None = None,
+        snapshot: StateSnapshot | None = None,
         kind: Literal["item", "equip"] = "item",
         verify_output: bool = True,
         kiln: bool = False,
         exclude_request_id: str | None = None,
     ) -> int:
-        if snapshot is None and state is not None:
+        if isinstance(snapshot, TerminalState):
             return max_state_craftable(
-                state,
+                snapshot,
                 target,
                 kind=kind,
                 verify_output=verify_output,

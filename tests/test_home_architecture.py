@@ -102,6 +102,8 @@ class HomeDependencyTests(unittest.TestCase):
             "src.home.workshop",
             "src.home.verifier",
             "src.home.home_terminal",
+            "src.home.crafter.OrdinaryCrafter",
+            "src.home.crafter.ForgeCrafter",
         )
         for name in imports(HOME / "scheduler.py"):
             with self.subTest(dependency=name):

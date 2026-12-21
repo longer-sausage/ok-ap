@@ -3,7 +3,8 @@
 from dataclasses import dataclass, replace
 
 from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES
-from src.home.planner import PARTICLES, Batch
+from src.data.home_tabs import PARTICLES
+from src.home.planner import Batch
 from src.home.production import (
     QUEUE_CAPACITY,
     InsufficientMaterials,

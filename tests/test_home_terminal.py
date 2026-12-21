@@ -71,6 +71,7 @@ from src.home.planner import (
     PlannedJob,
     item_verify_tabs,
     plan_items,
+    select_wave_jobs,
 )
 from src.home.planning import (
     available_state_stock,
@@ -85,6 +86,8 @@ from src.home.scheduler import TerminalScheduler
 from src.home.session import HomeGameSession
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
+    STATUS_INSUFFICIENT_MATERIALS,
+    STATUS_RECIPE_LOCKED,
     Rule,
     RunningBatch,
     TerminalState,
@@ -3211,7 +3214,7 @@ class RunnerTests(unittest.TestCase):
         # 3. Direct job sharing raw inputs with a verified item or verified forge job in the same wave is deferred.
         v_job = _item_job(BOARD, 1, verify_output=True, inputs=((WOOD, 3),))
         d_job = _item_job(BOARD, 1, verify_output=False, inputs=())
-        self.assertEqual(self.runner._select_wave_jobs([v_job, d_job]), [v_job])
+        self.assertEqual(select_wave_jobs([v_job, d_job]), [v_job])
 
         forge_recipe = FORGING_RECIPES["blazing_flame_guard_3"]
         v_forge = PlannedJob(
@@ -3229,7 +3232,7 @@ class RunnerTests(unittest.TestCase):
             batch_limit=4,
         )
         d_kiln = _item_job(303007, 1, verify_output=False, inputs=())
-        self.assertEqual(self.runner._select_wave_jobs([v_forge, d_kiln]), [v_forge])
+        self.assertEqual(select_wave_jobs([v_forge, d_kiln]), [v_forge])
 
 
 class TerminalGuiTests(unittest.TestCase):
@@ -3295,7 +3298,7 @@ class TerminalGuiTests(unittest.TestCase):
         self.executor.submit.assert_not_called()
         self.tab.stop.click()
         self.assertFalse(controller.is_task_pending(task))
-        self.assertIsNone(task.requested_store)
+        self.assertIsNone(task.requested_terminal)
         self.tab._tick()
         self.assertTrue(self.tab.refresh.isVisible())
         self.assertFalse(self.tab.stop.isVisible())
@@ -3334,7 +3337,7 @@ class TerminalGuiTests(unittest.TestCase):
             daily.home_inventory.run()
             make_runner.return_value.run.assert_called_once_with(refresh=False, include_equipment=True)
             self.assertEqual(task.completed_runs, 0)
-            self.assertIs(task.requested_store, self.store)
+            self.assertIs(task.requested_terminal, self.tab.terminal)
             self.queue_pending_task(controller)
             task.run()
             self.assertEqual(task.completed_runs, 1)
@@ -5049,7 +5052,6 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
         prod.requested_terminal = self.terminal
         prod.disable()
         self.assertIsNone(prod.requested_terminal)
-        self.assertIsNone(prod.requested_store)
 
         with self.store.edit() as state:
             state.account = "acct_a"
@@ -5071,7 +5073,6 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
             self.assertEqual(
                 tab.terminal.max_craftable(
                     BOARD,
-                    state=tab.state,
                     snapshot=tab._current_snapshot(),
                     kind="item",
                     verify_output=True,
@@ -5080,3 +5081,51 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
             )
             tab._update_details()
         tab.deleteLater()
+
+    def test_snapshot_accepts_plain_state_and_ledger_mutation_helpers(self):
+        plain = TerminalState()
+        plain.snapshot({WOOD: 9})
+        plain.request(BOARD, 2)
+        with patch.object(self.store, "read_snapshot", side_effect=AssertionError("unexpected disk read")):
+            self.assertEqual(
+                self.terminal.plan_execution(snapshot=plain, check_freshness=False).item_production, {BOARD: 2}
+            )
+            self.assertEqual(self.terminal.max_craftable(BOARD, snapshot=plain), 1)
+            self.assertFalse(self.terminal.preview(BOARD, 1, snapshot=plain).missing)
+
+        req_item = plain.requests[0]
+        req_equip = plain.request_equipment(CLOUD_RING, 1)
+        plain.mark_recipe_locked(req_equip.id, "blazing_flame_guard_3")
+        self.assertEqual(req_equip.locked_recipes, ["blazing_flame_guard_3"])
+        self.assertEqual(req_equip.status, STATUS_RECIPE_LOCKED)
+        plain.mark_requests_status({req_item.id}, STATUS_INSUFFICIENT_MATERIALS)
+        self.assertEqual(req_item.status, STATUS_INSUFFICIENT_MATERIALS)
+
+        item_batch = _running_item(BOARD, 2, verify_output=False)
+        item_batch.eta_at = 50.0
+        forge_batch = RunningBatch(
+            recipe_kind="forge",
+            target=CLOUD_RING,
+            recipe_id=FORGING_RECIPES["blazing_flame_guard_3"].recipe_id,
+            building=HomeBuilding.FORGE.value,
+            slot=0,
+            quantity=1,
+            started_at=1.0,
+            eta_at=120.0,
+            visible_buildings=1,
+            verify_output=True,
+        )
+        plain.running = [item_batch, forge_batch]
+        plain.wave_stock = Counter({WOOD: 9})
+        self.assertEqual(plain.running_buildings_required(include_equipment=False), {HomeBuilding.WORKBENCH: 1})
+        self.assertEqual(
+            plain.running_buildings_required(include_equipment=True),
+            {HomeBuilding.WORKBENCH: 1, HomeBuilding.FORGE: 1},
+        )
+        plain.clear_expired_unverified(now=60.0)
+        self.assertEqual(plain.running, [forge_batch])
+        self.assertEqual(plain.next_check, 120.0)
+        plain.clear_running_wave(now=60.0)
+        self.assertEqual(plain.running, [])
+        self.assertIsNone(plain.wave_stock)
+        self.assertEqual(plain.next_check, 0.0)

@@ -64,9 +64,7 @@ from src.home.reading import HomeReadError
 from src.home.scheduler import TerminalScheduler
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
-    MAX_EQUIP_TARGET,
     MIN_EQUIP_QUANTITY,
-    MIN_EQUIP_TARGET,
     Rule,
     TerminalState,
     TerminalStore,
@@ -1076,8 +1074,6 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
     def test_terminal_state_equipment_requests_plus_n_semantics_rebind_and_cancel(self) -> None:
         self.assertEqual(MIN_EQUIP_QUANTITY, 1)
         self.assertEqual(MAX_EQUIP_QUANTITY, 999)
-        self.assertEqual(MIN_EQUIP_TARGET, MIN_EQUIP_QUANTITY)
-        self.assertEqual(MAX_EQUIP_TARGET, MAX_EQUIP_QUANTITY)
 
         wood, board = 300000, 350000
         bracelet = 50045
