@@ -172,7 +172,7 @@ class HomeProductionModule(_LangModuleBaseT):
     """^开始孵化$"""
 
     hatch_card_prompt: re.Pattern[str]
-    """本次孵化将消耗.*星结卡[*×xX]1[,，]?是否确认孵化"""
+    """^本次孵化将消耗[^*×xX0-9]+星结卡[*×xX]1[,，]?是否确认孵化[?？]?$"""
 
     no_upgrade_chance: re.Pattern[str]
     """升星概率[:：]?无"""
