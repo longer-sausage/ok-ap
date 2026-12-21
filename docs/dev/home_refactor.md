@@ -30,13 +30,14 @@ flowchart TD
     Sched --> Verifier[HomeVerifier 核对层]
     Verifier --> Harvest
     Verifier --> Scan[HomeInventory.scan_tabs / scan]
-    Sched --> Crafter[BuildingCrafter 下单层]
-    Crafter --> OrdCrafter[OrdinaryCrafter]
-    Crafter --> FgCrafter[ForgeCrafter]
+    Sched --> Session[BuildingSession / BuildingCrafter 下单层]
+    Session --> Nav[BuildingNavigator]
+    Session --> OrdCrafter[OrdinaryCrafter]
+    Session --> FgCrafter[ForgeCrafter]
     OrdCrafter --> Workshop[选料与批次核对]
     Workshop --> Panel[ProductionPanel]
     FgCrafter --> ForgePanel[ForgePanel]
-    Panel --> Nav[BuildingNavigator]
+    Panel --> Nav
     ForgePanel --> Nav
     Daily[HomeDailyTask] --> Harvest
     Daily -.-> Hatch[HomeHatchTask]
@@ -57,11 +58,11 @@ flowchart TD
 | [home_order_task.py](../../src/tasks/onetime/home_order_task.py) | `HomeOrderTask` 提交现成订单，按整单登记缺口。开启「自动开始制作并提交」时用 `run(include_equipment=False)` 处理道具制作，与随队制作共用 `submit_reserved_orders` 核对交付 |
 | [terminal.py](../../src/home/terminal.py) | v3 账本 `TerminalState` 统一记录页签级新鲜度 `tab_updated`、常规库存 `stock`、装备盘点数 `equip_stock`、统一请求 `CraftRequest`（道具/装备及 `verify_output` 模式）、在制批次 `RunningBatch`、待核对批次 `UncertainBatch` 与补货规则。`TerminalStore` 用短事务原子保存到 `user_data/home/terminal.json`；旧版 v1/v2 文件读取时重置为空过期账本 |
 | [planner.py](../../src/home/planner.py) | 统一规划器：`build_execution_plan` 按 `board` 优先、其余道具与装备严格 FIFO 顺序统一排产，合并多个核对模式请求（含不同装备或道具与装备间）共用的中间物制作作业，同时规划核对模式（递归展开中间物、收集待刷新的页签集合）与不核对模式（跳过中间物展开，仅在原料与 `delivery` 重叠时约束数量）；`plan_items` / `plan_item_direct` / `plan_equipment` / `plan_equipment_direct` 与 `max_*` 供界面预览与 `MAX` 使用，`plan_orders` 选择可完整交付的订单组合。只依赖静态数据和标准库 |
-| [crafter.py](../../src/home/crafter.py) | 统一建筑下单层：`BuildingCrafter` 协议与 `EnqueueResult` / `EnqueueStatus`，由 `OrdinaryCrafter`（封装 `Workshop` + `ProductionPanel`）和 `ForgeCrafter`（封装 `ForgePanel`）把建筑面板操作标准化为无库存校验的结构化入队结果 |
-| [verifier.py](../../src/home/verifier.py) | 统一核对层：`HomeVerifier` 负责收取家园产物并按需批量扫描常规页签、元素微粒弹窗与装备部位子页签（`verify_tabs` / `scan_full_regular`） |
-| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler`（别名 `TerminalRunner`）统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位 |
+| [crafter.py](../../src/home/crafter.py) | 统一建筑下单与会话层：`BuildingSession` 管理单次建筑列表索引、面板开/关、多栋同名建筑实例切换、全量空闲核对与返回主页；`BuildingCrafter` 协议与 `OrdinaryCrafter` / `ForgeCrafter` 将建筑面板操作标准化为无库存校验的结构化入队结果 |
+| [verifier.py](../../src/home/verifier.py) | 统一核对层：`HomeVerifier` 负责收取家园产物（`claim`）并按需批量扫描常规页签、元素微粒弹窗与装备部位子页签（`verify_tabs` / `scan_full_regular`） |
+| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler`（别名 `TerminalRunner`）统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位；不直接依赖图像、输入或页面导航模块 |
 | [workshop.py](../../src/home/workshop.py) | `Workshop` 核对木材、草药、微粒与成品星级，补做前确认队列空闲 |
-| [buildings.py](../../src/home/buildings.py) | `BuildingNavigator` 进入列表、检查遮挡、识别可见建筑、双向翻页、打开和关闭详情 |
+| [buildings.py](../../src/home/buildings.py) | `BuildingNavigator` 进入列表、检查遮挡、翻页索引可见建筑（含云游戏重叠视口像素去重）、双向翻页、打开和关闭详情及返回主页 |
 | [production.py](../../src/home/production.py) | `ProductionPanel` 绑定导航器与目标建筑，查找配方、切换页签和品质、读槽位、设置数量、核对开工结果 |
 | [forge.py](../../src/home/forge.py) | `ForgePanel` 封装锻造铺配方选择、多选一选料对齐、防误用定向织造图谱（`ForgeTargetingOccupiedError`）、队列空闲判定与批量开工确认 |
 | [harvest.py](../../src/home/harvest.py) | `claim_home(task)` 退出建筑列表、关闭升级弹窗、收取建筑和牧场产物。终端、家园每日、订单和装备锻造共用 |
@@ -131,7 +132,7 @@ flowchart TD
 
 同一轮不同时生产和消耗同一物品，以免净变化掩盖入包数量。
 手动制作、库存刷新、家园订单和随队制作共用 `TerminalState.snapshot`。回访先一键收取并查包，不等待原槽位完成。
-新开工的槽位信息只用于安排首次回访，每次完整扫描都会清空槽位和预计时刻。
+新开工的槽位信息用于安排首次回访；扫描后按剩余需求和待办保留仍未结清的运行批次及其槽位与预计时刻，待需求结清或空闲重排确认后清空运行批次。
 用户停止后，游戏中已开工的批次继续运行。
 
 v3 账本统一道具与装备模型，不再迁移 v1/v2 旧文件（读取到旧版本时重置为空的过期账本，提示用户刷新一次库存）。主要字段及语义如下：
@@ -141,7 +142,7 @@ v3 账本统一道具与装备模型，不再迁移 v1/v2 旧文件（读取到�
   局部页签扫描只覆写被扫页签与目标装备的库存并保留其余条目，只有全部常规页签
   新鲜时（`has_full_regular_stock`）才会触发补货规则。
 - `stock` 保存常规物品与元素微粒计数，`equip_stock` 保存装备部位盘点计数。
-  多次收取时保留开工前的 `wave_stock`，`delta` 保存相邻快照的有符号差值。
+  波次仍存在时 `delta` 相对开工前的 `wave_stock` 计算，否则相对上一次库存计算。
 - `requests` 统一存放
   `CraftRequest(kind="item"|"equip", verify_output=True|False, ...)`：
     - **勾选「核对产物」（`verify_output=True`，默认）**：规划器递归展开中间物，

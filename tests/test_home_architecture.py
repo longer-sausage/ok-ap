@@ -49,3 +49,17 @@ class HomeDependencyTests(unittest.TestCase):
     def test_item_browser_does_not_load_game_automation(self):
         for name in imports(SRC / "gui" / "home_item_grid.py"):
             self.assertFalse(name.startswith(("src.home.", "src.tasks.")), name)
+
+    def test_scheduler_delegates_screen_and_input_details_to_execution_layer(self):
+        forbidden = (
+            "src.image",
+            "src.interaction",
+            "src.data.page",
+            "src.home.buildings",
+            "src.home.harvest",
+            "src.home.inventory",
+            "src.home.workshop",
+        )
+        for name in imports(HOME / "scheduler.py"):
+            with self.subTest(dependency=name):
+                self.assertFalse(any(name == prefix or name.startswith(prefix + ".") for prefix in forbidden))

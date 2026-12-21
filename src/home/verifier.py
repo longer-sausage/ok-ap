@@ -24,6 +24,10 @@ class HomeVerifier:
     def __init__(self, task):
         self.task = task
 
+    def claim(self) -> None:
+        """Collect ready home output without scanning the backpack."""
+        claim_home(self.task)
+
     def verify_tabs(
         self,
         tabs: Iterable[TabKey],

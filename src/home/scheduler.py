@@ -3,17 +3,13 @@
 import math
 import time
 from collections import Counter, defaultdict
-from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import FOOD_PRIORITIES, PARTICLE_IDS, output_ids
-from src.data.page import page_home
-from src.home.buildings import BuildingNavigator
-from src.home.crafter import BuildingCrafter, EnqueueResult, EnqueueStatus, OrdinaryCrafter, crafter_for
+from src.home.crafter import BuildingSession, EnqueueResult, EnqueueStatus, OrdinaryCrafter
 from src.home.forge import ForgeTargetingOccupiedError
-from src.home.harvest import claim_home
 from src.home.planner import (
     PARTICLES,
     REGULAR_TABS,
@@ -28,8 +24,6 @@ from src.home.production import QUEUE_CAPACITY, BatchUnconfirmed
 from src.home.reading import HomeReadError
 from src.home.terminal import MAX_QUANTITY, ScanOutcome, TerminalState, terminal_store
 from src.home.verifier import HomeVerifier
-from src.image.home_buildings import building_scroll_distance
-from src.interaction.cloud_game import CloudInteraction
 
 
 @dataclass(frozen=True)
@@ -56,90 +50,16 @@ class TerminalScheduler:
         self.store = store
         self.issued: set[int] = set()
         self.task = task
-        self.nav = BuildingNavigator(task)
+        self.buildings = BuildingSession.for_task(task)
         self.verifier = HomeVerifier(task)
-        self.locations: defaultdict[HomeBuilding, list] = defaultdict(list)
-        self.page = 0
-        self.current: BuildingCrafter | None = None
-
-    def _index_buildings(
-        self,
-        buildings: set[HomeBuilding],
-        *,
-        exhaustive: bool = False,
-        ready: Callable[[], bool] | None = None,
-    ) -> Counter[HomeBuilding]:
-        if not buildings:
-            return Counter()
-        self.locations.clear()
-        self.page = 0
-        self.nav.ensure_list()
-        visible: Counter[HomeBuilding] = Counter()
-        cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
-        previous = None
-        seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
-        offset = 0
-        for page in range(self.nav.MAX_SCROLLS):
-            if page and self.nav.scroll(down=True):
-                break
-            self.page = page
-            frame = self.nav.list_frame()
-            if cloud:
-                if previous is not None:
-                    distance = building_scroll_distance(previous, frame)
-                    if distance is None:
-                        seen.clear()
-                        offset = 0
-                    else:
-                        offset += distance
-                previous = frame.copy()
-            for building in buildings:
-                cards = self.nav.cards(building, frame)
-                visible[building] = max(visible[building], len(cards))
-                for target in cards.values():
-                    if cloud:
-                        x, y = target.center()
-                        y += offset
-                        if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building]):
-                            continue
-                        seen[building].append((x, y))
-                    self.locations[building].append((page, target))
-            if not exhaustive and (ready() if ready is not None else all(b in self.locations for b in buildings)):
-                break
-        self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in self.locations.items()} }")
-        return visible
 
     def _index(self, jobs: list[PlannedJob], *, exhaustive: bool = False) -> Counter[HomeBuilding]:
         needed = {b for job in jobs for b in job.buildings}
-        return self._index_buildings(
+        return self.buildings.index_buildings(
             needed,
             exhaustive=exhaustive,
-            ready=lambda: all(any(b in self.locations for b in j.buildings) for j in jobs),
+            ready=lambda locs: all(any(b in locs for b in j.buildings) for j in jobs),
         )
-
-    def _close(self) -> None:
-        if self.current:
-            self.nav.close()
-            self.current = None
-
-    def _open(self, building: HomeBuilding, *, location=None) -> BuildingCrafter:
-        if location is None and self.current and self.current.building == building:
-            return self.current
-        self._close()
-        page, target = location if location is not None else self.locations[building][0]
-        self.nav.seek(self.page, page)
-        self.page = page
-        self.nav.open(building, target)
-        self.current = crafter_for(self.nav, building)
-        return self.current
-
-    def _finish_visit(self) -> None:
-        self._close()
-        self.nav.leave_list()
-        if self.task.ui_ensure(page_home) is False:
-            raise HomeReadError("Could not leave production")
-        self.locations.clear()
-        self.page = 0
 
     @staticmethod
     def _wave_changed(current: TerminalState, expected: TerminalState) -> bool:
@@ -232,10 +152,10 @@ class TerminalScheduler:
             return current, outcome
 
     def _particles(self, jobs, required: int | None = None) -> int:
-        if HomeBuilding.ELEMENTAL_KILN not in self.locations:
+        if not self.buildings.has_building(HomeBuilding.ELEMENTAL_KILN):
             return 0
         job = next(j for j in jobs if any(k == PARTICLES for k, _ in j.inputs))
-        worker = self._open(HomeBuilding.ELEMENTAL_KILN)
+        worker = self.buildings.open(HomeBuilding.ELEMENTAL_KILN)
         assert isinstance(worker, OrdinaryCrafter)
         return worker.particle_stock(job.recipe, job.quantity if required is None else required)
 
@@ -252,12 +172,13 @@ class TerminalScheduler:
         accepted, plan = plan_orders(orders, stock, kiln=kiln)
         if plan.jobs:
             buildings = {b for j in plan.jobs for b in j.recipe.buildings}
-            self._index_buildings(buildings)
+            self.buildings.index_buildings(buildings)
             if plan.used[PARTICLES] and PARTICLES not in stock:
                 stock[PARTICLES] = self._particles(plan.jobs, plan.used[PARTICLES])
-            if PARTICLES in stock or any(self.locations.keys().isdisjoint(j.recipe.buildings) for j in plan.jobs):
-                accepted, plan = plan_orders(orders, stock, kiln=kiln, buildings=self.locations.keys())
-            self._finish_visit()
+            available_buildings = self.buildings.available_buildings()
+            if PARTICLES in stock or any(available_buildings.isdisjoint(j.recipe.buildings) for j in plan.jobs):
+                accepted, plan = plan_orders(orders, stock, kiln=kiln, buildings=available_buildings)
+            self.buildings.finish_visit()
         with self.store.edit() as current:
             current.order(plan.targets + plan.kept, kiln=kiln, followup=accepted if followup else ())
             current.replenish(self.issued)
@@ -365,7 +286,7 @@ class TerminalScheduler:
 
         for _ in self.task.loop(3600, yield_frame=False):
             choices = [
-                (j, [b for b in j.buildings if b in self.locations and b not in full])
+                (j, [b for b in j.buildings if self.buildings.has_building(b) and b not in full])
                 for j in pending
                 if j.available(available) > 0
             ]
@@ -383,7 +304,7 @@ class TerminalScheduler:
             if job.batch_limit is not None:
                 quantity = min(quantity, job.batch_limit)
             dispatched_job = replace(job, quantity=quantity)
-            worker = self._open(building)
+            worker = self.buildings.open(building)
 
             uncertain_ids: list[str] = []
 
@@ -400,11 +321,9 @@ class TerminalScheduler:
             res = worker.enqueue(dispatched_job, before_start=before_start)
 
             if res.status is EnqueueStatus.QUEUE_FULL:
-                if building not in outcome.active and len(self.locations[building]) > 1:
-                    self._close()
-                    self.locations[building].pop(0)
-                else:
-                    full.add(building)
+                if building not in outcome.active and self.buildings.advance_instance(building):
+                    continue
+                full.add(building)
                 continue
 
             if res.status is EnqueueStatus.ENQUEUED:
@@ -515,16 +434,7 @@ class TerminalScheduler:
         }
         if not has_forge and (not running_items or not (running_items <= replan_targets)):
             return False
-        visible = self._index_buildings(set(required), exhaustive=True)
-        try:
-            if any(visible[b] < count for b, count in required.items()):
-                return False
-            for building, locations in self.locations.items():
-                if any(not self._open(building, location=location).idle() for location in locations):
-                    return False
-            return True
-        finally:
-            self._finish_visit()
+        return self.buildings.all_idle(required)
 
     def _finish_wave(
         self,
@@ -541,7 +451,7 @@ class TerminalScheduler:
             return cur.running if include_equipment else [b for b in cur.running if b.recipe_kind == "item"]
 
         if started:
-            self._finish_visit()
+            self.buildings.finish_visit()
             scoped = scoped_batches(state)
             if not scoped:
                 return Visit(progressed=True)
@@ -575,7 +485,7 @@ class TerminalScheduler:
                         return Visit(earliest, remaining=sum(r.remaining for r in state.pending))
                     self.task.sleep(min(10, delay))
                     continue
-                claim_home(self.task)
+                self.verifier.claim()
                 now = time.time()
                 with self.store.edit(account=state.account) as current:
                     if self._wave_changed(current, state):
@@ -791,7 +701,7 @@ class TerminalScheduler:
                     should_yield=should_yield,
                     include_equipment=include_equipment,
                 )
-            self._finish_visit()
+            self.buildings.finish_visit()
             if dispatched.replan_needed:
                 state = self.store.read()
                 continue

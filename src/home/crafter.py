@@ -1,10 +1,14 @@
-"""Unified building-crafter protocol separating queue submission from inventory and scheduling."""
+"""Unified building-crafter protocol and building-management session separating execution from scheduling."""
 
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
 
+from ok.feature.Box import Box
+
+from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import FORGING_RECIPES_BY_ID
 from src.home.buildings import BuildingNavigator
@@ -153,3 +157,92 @@ def crafter_for(nav: BuildingNavigator, building: HomeBuilding) -> BuildingCraft
     if building == HomeBuilding.FORGE:
         return ForgeCrafter(ForgePanel(nav))
     return OrdinaryCrafter(Workshop(ProductionPanel(nav, building)))
+
+
+class BuildingSession:
+    """Manage one building-management visit: indexing, opening/closing crafter panels, and leaving to home."""
+
+    def __init__(self, nav: BuildingNavigator):
+        self.nav = nav
+        self.locations: dict[HomeBuilding, list[tuple[int, Box]]] = {}
+        self.page = 0
+        self.current: BuildingCrafter | None = None
+
+    @classmethod
+    def for_task(cls, task: BaseGameTask) -> "BuildingSession":
+        return cls(BuildingNavigator(task))
+
+    def has_building(self, building: HomeBuilding) -> bool:
+        return bool(self.locations.get(building))
+
+    def available_buildings(self) -> set[HomeBuilding]:
+        return {b for b, locs in self.locations.items() if locs}
+
+    def index_buildings(
+        self,
+        buildings: Collection[HomeBuilding],
+        *,
+        exhaustive: bool = False,
+        ready: Callable[[Mapping[HomeBuilding, list[tuple[int, Box]]]], bool] | None = None,
+    ) -> Counter[HomeBuilding]:
+        self.locations.clear()
+        self.page = 0
+        if not buildings:
+            return Counter()
+        index = self.nav.index_buildings(buildings, exhaustive=exhaustive, ready=ready)
+        self.locations = {b: list(locs) for b, locs in index.locations.items() if locs}
+        self.page = index.page
+        return index.visible
+
+    def close(self) -> None:
+        if self.current is not None:
+            self.nav.close()
+            self.current = None
+
+    def open(
+        self,
+        building: HomeBuilding,
+        *,
+        location: tuple[int, Box] | None = None,
+    ) -> BuildingCrafter:
+        if location is None and self.current is not None and self.current.building == building:
+            return self.current
+        self.close()
+        page, target = location if location is not None else self.locations[building][0]
+        self.nav.seek(self.page, page)
+        self.page = page
+        self.nav.open(building, target)
+        self.current = crafter_for(self.nav, building)
+        return self.current
+
+    def advance_instance(self, building: HomeBuilding) -> bool:
+        """Close the active panel and move to the next indexed copy of the same building if available."""
+        locs = self.locations.get(building)
+        if not locs or len(locs) <= 1:
+            return False
+        self.close()
+        locs.pop(0)
+        return True
+
+    def all_idle(self, required: Mapping[HomeBuilding, int]) -> bool:
+        """Exhaustively index required buildings and return True iff counts hold and every instance is idle."""
+        if not required:
+            return True
+        visible = self.index_buildings(set(required), exhaustive=True)
+        try:
+            if any(visible[b] < count for b, count in required.items()):
+                return False
+            for building, locs in self.locations.items():
+                if any(not self.open(building, location=loc).idle() for loc in locs):
+                    return False
+            return True
+        finally:
+            self.finish_visit()
+
+    def finish_visit(self) -> None:
+        try:
+            self.close()
+            self.nav.leave_to_home()
+        finally:
+            self.locations.clear()
+            self.page = 0

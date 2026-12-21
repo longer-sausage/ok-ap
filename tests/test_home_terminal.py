@@ -57,7 +57,8 @@ from src.gui.home_item_grid import (
     matches_item,
 )
 from src.gui.home_terminal_tab import HomeTerminalTab
-from src.home.crafter import EnqueueResult, EnqueueStatus, OrdinaryCrafter
+from src.home.buildings import BuildingNavigator
+from src.home.crafter import BuildingSession, EnqueueResult, EnqueueStatus, OrdinaryCrafter
 from src.home.forge import ForgeTargetingOccupiedError
 from src.home.orders.board import BoardScan
 from src.home.planner import (
@@ -1596,7 +1597,6 @@ class RunnerTests(unittest.TestCase):
         self.task.active_time.return_value = 1.0
         self.runner = TerminalScheduler(self.task, self.store)
         self.claim = self.enterContext(patch("src.home.verifier.claim_home"))
-        self.direct_claim = self.enterContext(patch("src.home.scheduler.claim_home"))
         inv_cls = self.enterContext(patch("src.home.verifier.HomeInventory"))
         self.scan = inv_cls.return_value.scan
         self.scan.return_value = Counter()
@@ -1613,10 +1613,16 @@ class RunnerTests(unittest.TestCase):
         self.worker = Mock(spec=OrdinaryCrafter)
         self.worker.idle.return_value = True
         self.worker.enqueue.side_effect = self._enqueue
-        self.runner._open = Mock(return_value=self.worker)
-        self.nav = Mock(MAX_SCROLLS=1)
-        self.nav.cards.return_value = {(1, 0): Mock()}
-        self.runner.nav = self.nav
+        self.nav = BuildingNavigator(self.task)
+        self.enterContext(patch.object(self.nav, "MAX_SCROLLS", 1))
+        self.nav.ensure_list = Mock()
+        self.nav.scroll = Mock(return_value=False)
+        self.nav.list_frame = Mock()
+        self.nav.cards = Mock(return_value={(1, 0): Mock()})
+        self.nav.close = Mock()
+        self.nav.leave_list = Mock()
+        self.runner.buildings = BuildingSession(self.nav)
+        self.runner.buildings.open = Mock(return_value=self.worker)
         self.started = []
 
     def _enqueue(self, job, *, before_start=None):
@@ -1675,7 +1681,7 @@ class RunnerTests(unittest.TestCase):
     def test_missing_recipe_limit_still_respects_available_materials(self):
         job = _item_job(BOARD, 5, inputs=((WOOD, 3),))
         available = Counter({WOOD: 7})
-        self.runner.locations[HomeBuilding.WORKSHOP] = [(0, Mock())]
+        self.runner.buildings.locations[HomeBuilding.WORKSHOP] = [(0, Mock())]
         with patch.dict(TERMINAL_RECIPES, {BOARD: replace(ITEM_RECIPES[BOARD], batch_limit=None)}):
             job = replace(job, batch_limit=None)
             self.runner._dispatch(ExecutionPlan(jobs=[job]), available, Counter({HomeBuilding.WORKSHOP: 1}))
@@ -2888,7 +2894,7 @@ class RunnerTests(unittest.TestCase):
             # Advance past cooldown: claim_home runs without scanning backpack, then wave 2 finishes with zero orphans.
             now_box[0] = after1.running[0].eta_at + 1.0
             self.assertTrue(self.runner.run())
-        self.direct_claim.assert_called_once()
+        self.claim.assert_called_once()
         self.scan_tabs.assert_not_called()
         final = self.store.read()
         self.assertEqual(final.equip_requests, [])
@@ -3048,7 +3054,7 @@ class RunnerTests(unittest.TestCase):
             w.idle.return_value = building == HomeBuilding.FORGE
             return w
 
-        self.runner._open = Mock(side_effect=open_by_building)
+        self.runner.buildings.open = Mock(side_effect=open_by_building)
         visit2 = self.runner.advance(should_yield=lambda: False)
         self.assertFalse(visit2.progressed)
         self.assertEqual({b.recipe_kind for b in self.store.read().running}, {"item", "forge"})

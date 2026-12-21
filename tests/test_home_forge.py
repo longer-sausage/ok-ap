@@ -39,7 +39,7 @@ from src.data.home_orders import BACKPACK_ITEMS
 from src.data.home_recipes import FORGING_RECIPES_BY_ID, RECIPES_BY_BUILDING, ForgingRecipe
 from src.data.lang import get_lang_accessor
 from src.home.buildings import BuildingNavigator
-from src.home.crafter import EnqueueStatus, ForgeCrafter
+from src.home.crafter import BuildingSession, EnqueueStatus, ForgeCrafter
 from src.home.forge import (
     FORGE_MAX_POS,
     FORGE_PLUS_POS,
@@ -782,12 +782,13 @@ class ForgeAutomationTests(unittest.TestCase):
         dummy = np.zeros((10, 10, 3), np.uint8)
         target_box = Box(400, 300, 120, 120, name="forge")
         sched = TerminalScheduler(self.task)
-        sched.nav.ensure_list = Mock()
-        sched.nav.list_frame = Mock(return_value=dummy)
-        sched.nav.cards = Mock(side_effect=[{}, {(1, 0): target_box}])
-        sched.nav.scroll = Mock(return_value=False)
-        sched.nav.seek = Mock()
-        sched.nav.open = Mock()
+        nav = sched.buildings.nav
+        nav.ensure_list = Mock()
+        nav.list_frame = Mock(return_value=dummy)
+        nav.cards = Mock(side_effect=[{}, {(1, 0): target_box}])
+        nav.scroll = Mock(return_value=False)
+        nav.seek = Mock()
+        nav.open = Mock()
 
         recipe = FORGING_RECIPES["azure_thunder_guard_1"]
         job = PlannedJob(
@@ -805,13 +806,67 @@ class ForgeAutomationTests(unittest.TestCase):
             seconds_per_unit=recipe.seconds,
             batch_limit=4,
         )
-        with patch.object(sched.nav, "MAX_SCROLLS", 3):
+        with patch.object(nav, "MAX_SCROLLS", 3):
             visible = sched._index([job])
         self.assertEqual(visible[HomeBuilding.FORGE], 1)
-        sched.nav.scroll.assert_called_once_with(down=True)
-        crafter = sched._open(HomeBuilding.FORGE)
+        nav.scroll.assert_called_once_with(down=True)
+        crafter = sched.buildings.open(HomeBuilding.FORGE)
         self.assertIsInstance(crafter, ForgeCrafter)
-        sched.nav.open.assert_called_once_with(HomeBuilding.FORGE, target_box)
+        nav.open.assert_called_once_with(HomeBuilding.FORGE, target_box)
+
+    def test_building_session_switches_instances_checks_idle_and_returns_home(self) -> None:
+        dummy = np.zeros((10, 10, 3), np.uint8)
+        box_a = Box(100, 200, 120, 120, name="forge_a")
+        box_b = Box(400, 200, 120, 120, name="forge_b")
+        nav = BuildingNavigator(self.task)
+        nav.ensure_list = Mock()
+        nav.list_frame = Mock(return_value=dummy)
+        nav.cards = Mock(return_value={(0, 0): box_a, (1, 0): box_b})
+        nav.scroll = Mock(return_value=False)
+        nav.seek = Mock()
+        nav.open = Mock()
+        nav.close = Mock()
+        nav.leave_list = Mock()
+        session = BuildingSession(nav)
+
+        with patch.object(nav, "MAX_SCROLLS", 1):
+            visible = session.index_buildings({HomeBuilding.FORGE}, exhaustive=True)
+        self.assertEqual(visible[HomeBuilding.FORGE], 2)
+        first = session.open(HomeBuilding.FORGE)
+        self.assertIs(session.open(HomeBuilding.FORGE), first)
+        nav.open.assert_called_once_with(HomeBuilding.FORGE, box_a)
+
+        self.assertTrue(session.advance_instance(HomeBuilding.FORGE))
+        nav.close.assert_called_once_with()
+        self.assertFalse(session.advance_instance(HomeBuilding.FORGE))
+        second = session.open(HomeBuilding.FORGE)
+        self.assertIsNot(second, first)
+        self.assertEqual(nav.open.call_args_list[-1], call(HomeBuilding.FORGE, box_b))
+
+        with patch.object(self.task, "ui_ensure", return_value=True) as ui_ensure:
+            session.finish_visit()
+            self.assertEqual(session.locations, {})
+            self.assertEqual(session.page, 0)
+            nav.leave_list.assert_called_once_with()
+            ui_ensure.assert_called_once()
+
+            worker_idle = Mock()
+            worker_idle.idle.return_value = True
+            worker_busy = Mock()
+            worker_busy.idle.return_value = False
+            with (
+                patch.object(nav, "MAX_SCROLLS", 1),
+                patch.object(session, "open", side_effect=[worker_idle, worker_busy]),
+            ):
+                self.assertFalse(session.all_idle({HomeBuilding.FORGE: 2}))
+            self.assertEqual(nav.leave_list.call_count, 2)
+            self.assertEqual(session.locations, {})
+
+        with (
+            patch.object(self.task, "ui_ensure", return_value=False),
+            self.assertRaises(HomeReadError),
+        ):
+            session.finish_visit()
 
     def test_ensure_materials_substitutes_alternative_and_closes_picker_when_all_depleted(self) -> None:
         recipe = FORGING_RECIPES["blazing_flame_guard_4"]
@@ -1155,15 +1210,15 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
             patch("src.home.verifier.claim_home") as claim,
             patch.object(HomeInventory, "scan_tabs") as scan_tabs,
             patch.object(
-                sched,
-                "_index",
-                side_effect=lambda jobs, **_: (
-                    sched.locations[HomeBuilding.FORGE].append((0, dummy_box)),
+                sched.buildings,
+                "index_buildings",
+                side_effect=lambda buildings, **_: (
+                    sched.buildings.locations.__setitem__(HomeBuilding.FORGE, [(0, dummy_box)]),
                     Counter({HomeBuilding.FORGE: 1}),
                 )[1],
             ),
-            patch.object(sched, "_open") as open_b,
-            patch.object(sched, "_finish_visit"),
+            patch.object(sched.buildings, "open") as open_b,
+            patch.object(sched.buildings, "finish_visit"),
         ):
             crafter = Mock()
             crafter.building = HomeBuilding.FORGE
@@ -1227,15 +1282,15 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
                 side_effect=[(Counter(stock), {purple: 2}), (Counter(stock), {purple: 3})],
             ) as scan_tabs,
             patch.object(
-                sched,
-                "_index",
-                side_effect=lambda jobs, **_: (
-                    sched.locations[HomeBuilding.FORGE].append((0, dummy_box)),
+                sched.buildings,
+                "index_buildings",
+                side_effect=lambda buildings, **_: (
+                    sched.buildings.locations.__setitem__(HomeBuilding.FORGE, [(0, dummy_box)]),
                     Counter({HomeBuilding.FORGE: 1}),
                 )[1],
             ),
-            patch.object(sched, "_open") as open_b,
-            patch.object(sched, "_finish_visit"),
+            patch.object(sched.buildings, "open") as open_b,
+            patch.object(sched.buildings, "finish_visit"),
         ):
             crafter = Mock()
             crafter.building = HomeBuilding.FORGE
@@ -1270,7 +1325,7 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
         with (
             patch("src.home.verifier.claim_home") as claim,
             patch.object(HomeInventory, "scan_tabs", return_value=(Counter(), {bracelet: 17})) as scan_tabs,
-            patch.object(sched, "_index") as idx,
+            patch.object(sched.buildings, "index_buildings") as idx,
         ):
             self.assertTrue(sched.run())
 
