@@ -5,9 +5,9 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from threading import RLock
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
-from src.data.home_tabs import Order
+from src.data.home_tabs import CraftKind, Order
 from src.home.planner import ExecutionPlan, Plan
 from src.home.planning import (
     available_state_stock,
@@ -144,7 +144,7 @@ class HomeTerminal:
         quantity: int,
         *,
         snapshot: StateSnapshot | None = None,
-        kind: Literal["item", "equip"] = "item",
+        kind: CraftKind = "item",
         verify_output: bool = True,
         kiln: bool = False,
         exclude_request_id: str | None = None,
@@ -182,7 +182,7 @@ class HomeTerminal:
         target: int,
         *,
         snapshot: StateSnapshot | None = None,
-        kind: Literal["item", "equip"] = "item",
+        kind: CraftKind = "item",
         verify_output: bool = True,
         kiln: bool = False,
         exclude_request_id: str | None = None,
@@ -220,7 +220,7 @@ class HomeTerminal:
         source: str = "manual",
         *,
         account: str | None = None,
-        kind: Literal["item", "equip"] | None = None,
+        kind: CraftKind | None = None,
         verify_output: bool = True,
         kiln: bool = False,
         owner: str = "",

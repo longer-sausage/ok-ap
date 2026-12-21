@@ -19,6 +19,7 @@ from src.data.home_recipes import FORGING_RECIPES_BY_ID, ForgingRecipe, HomeReci
 # The nine elemental particles are interchangeable in the kiln picker.
 PARTICLES = -1
 
+CraftKind = Literal["item", "equip"]
 TabKey = tuple[Literal["bag", "equip"], int]
 
 REGULAR_TABS: frozenset[TabKey] = frozenset(

@@ -37,7 +37,7 @@ class HomeOrderTask(BaseGameTask):
         terminal = ctx.host.home_terminal if ctx else home_terminal
         ledger = terminal.read()
         check_terminal_account(self, ledger)
-        if ledger.uncertain and not any(b.recipe_kind == "item" for b in ledger.running):
+        if ledger.uncertain and not any(b.kind == "item" for b in ledger.running):
             raise ReviewRequired(self.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
         return _process_orders(self, terminal, ledger)
 
@@ -63,11 +63,11 @@ def _process_orders(task, terminal, ledger):
     # Only a newly scanned board can share fulfil_orders' inventory check.
     if auto and ledger.deliver_after:
         return complete_plan(0, refresh=True)
-    if any(b.recipe_kind == "item" for b in ledger.running):
+    if any(b.kind == "item" for b in ledger.running):
         current = terminal.refresh(task, issued=issued, replenish=False)
         if current.uncertain:
             raise ReviewRequired(task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        if any(b.recipe_kind == "item" for b in current.running):
+        if any(b.kind == "item" for b in current.running):
             return not auto
     else:
         claim_home(task)

@@ -170,7 +170,7 @@ class TerminalScheduler:
     def fulfil_orders(self, orders, *, kiln: bool, followup: bool = False) -> int:
         """Share the board's harvest and baseline scan to reserve complete deliverable cards."""
         state = self.refresh(collected=True, replenish=False)
-        if any(b.recipe_kind == "item" for b in state.running):
+        if any(b.kind == "item" for b in state.running):
             return 0
         if state.uncertain:
             raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
@@ -206,7 +206,7 @@ class TerminalScheduler:
         """Dispatch parallel batches across buildings (both ordinary workshops and forge)."""
         outcome = _DispatchOutcome()
         skipped = set() if skipped_recipes is None else skipped_recipes
-        pending = [j for j in select_wave_jobs(plan.jobs) if (j.recipe_kind, j.recipe_id, j.recipe_key) not in skipped]
+        pending = [j for j in select_wave_jobs(plan.jobs) if (j.kind, j.recipe_id, j.recipe_key) not in skipped]
         full: set[HomeBuilding] = set(cooling_buildings) if cooling_buildings else set()
         saw_short = False
         refreshed = set() if refreshed_short_rids is None else refreshed_short_rids
@@ -282,11 +282,9 @@ class TerminalScheduler:
                                 if available[pid] > pool:
                                     available[pid] = pool
                 pending.remove(job)
-                if job.recipe_kind == "item" and job.quantity > count:
+                if job.kind == "item" and job.quantity > count:
                     pending.append(replace(job, quantity=job.quantity - count))
-                elif job.recipe_kind == "forge" and (
-                    res.slot + count >= QUEUE_CAPACITY or count < dispatched_job.quantity
-                ):
+                elif job.kind == "equip" and (res.slot + count >= QUEUE_CAPACITY or count < dispatched_job.quantity):
                     full.add(building)
                 continue
 
@@ -295,16 +293,20 @@ class TerminalScheduler:
                     st.mark_recipe_locked(job.request_ids, job.recipe_key)
                 self.task.log_warning(f"{building.value}: {res.detail or STATUS_RECIPE_LOCKED}")
                 pending.remove(job)
-                if job.recipe_kind == "forge":
+                if job.kind == "equip":
                     outcome.replan_needed = True
                 continue
 
             if res.status is EnqueueStatus.RECIPE_NOT_FOUND:
+                skipped_key = (job.kind, job.recipe_id, job.recipe_key)
+                skipped.add(skipped_key)
+                affected_rids = {
+                    rid for j in pending if (j.kind, j.recipe_id, j.recipe_key) == skipped_key for rid in j.request_ids
+                }
                 with self.store.edit() as st:
-                    st.mark_requests_status(job.request_ids, STATUS_RECIPE_NOT_FOUND)
+                    st.mark_requests_status(affected_rids, STATUS_RECIPE_NOT_FOUND)
                 self.task.log_warning(f"{building.value}: {res.detail or STATUS_RECIPE_NOT_FOUND}")
-                skipped.add((job.recipe_kind, job.recipe_id, job.recipe_key))
-                pending.remove(job)
+                pending = [j for j in pending if (j.kind, j.recipe_id, j.recipe_key) != skipped_key]
                 continue
 
             if res.status is EnqueueStatus.INSUFFICIENT_MATERIALS:
@@ -340,7 +342,7 @@ class TerminalScheduler:
     @staticmethod
     def _pending_remaining(state: TerminalState, scoped: Sequence[RunningBatch]) -> int:
         active_rids = {rid for b in scoped for rid in b.request_ids}
-        active_targets = {("equip" if b.recipe_kind == "forge" else "item", b.target) for b in scoped}
+        active_targets = {(b.kind, b.target) for b in scoped}
         return sum(
             r.remaining for r in state.pending if r.id in active_rids or (r.kind, r.target) in active_targets
         ) or sum(b.quantity for b in scoped)
@@ -350,9 +352,9 @@ class TerminalScheduler:
         required = state.running_buildings_required(include_equipment=include_equipment)
         if not required:
             return True
-        scoped = state.running if include_equipment else [b for b in state.running if b.recipe_kind == "item"]
-        has_forge = include_equipment and any(b.recipe_kind == "forge" and b.verify_output for b in scoped)
-        running_items = {b.target for b in scoped if b.recipe_kind == "item" and b.verify_output}
+        scoped = state.running if include_equipment else [b for b in state.running if b.kind == "item"]
+        has_forge = include_equipment and any(b.kind == "equip" and b.verify_output for b in scoped)
+        running_items = {b.target for b in scoped if b.kind == "item" and b.verify_output}
         replan_targets = {
             j.target
             for j in plan_state_execution(state, include_equipment=include_equipment, check_freshness=False).jobs
@@ -373,7 +375,7 @@ class TerminalScheduler:
         """Wait/yield for active batches, then verify only the wave's ingredient and output tabs."""
 
         def scoped_batches(cur: TerminalState):
-            return cur.running if include_equipment else [b for b in cur.running if b.recipe_kind == "item"]
+            return cur.running if include_equipment else [b for b in cur.running if b.kind == "item"]
 
         if started:
             self.buildings.finish_visit()
@@ -427,7 +429,7 @@ class TerminalScheduler:
             req_by_id = {r.id: r for r in state.pending}
             for batch in verified_batches:
                 tabs.update(batch.verify_tabs)
-                if batch.recipe_kind == "forge":
+                if batch.kind == "equip":
                     equip_ids.add(batch.target)
                 for rid in batch.request_ids:
                     if (parent := req_by_id.get(rid)) is not None and parent.kind == "item":
@@ -497,7 +499,7 @@ class TerminalScheduler:
     ) -> Visit:
         """Advance at most one production wave (items and/or equipment)."""
         state = self.store.read()
-        active_running = state.running if include_equipment else [b for b in state.running if b.recipe_kind == "item"]
+        active_running = state.running if include_equipment else [b for b in state.running if b.kind == "item"]
         cooling_buildings: set[HomeBuilding] = set()
         if active_running:
             if refresh:
@@ -555,7 +557,7 @@ class TerminalScheduler:
                 j
                 for j in plan.jobs
                 if not set(j.buildings) <= cooling_buildings
-                and (j.recipe_kind, j.recipe_id, j.recipe_key) not in skipped_recipes
+                and (j.kind, j.recipe_id, j.recipe_key) not in skipped_recipes
             ]
             if not runnable_jobs:
                 if cooling_buildings:

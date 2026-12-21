@@ -86,8 +86,10 @@ from src.home.scheduler import TerminalScheduler
 from src.home.session import HomeGameSession
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
+    STATUS_CRAFTING,
     STATUS_INSUFFICIENT_MATERIALS,
     STATUS_RECIPE_LOCKED,
+    STATUS_RECIPE_NOT_FOUND,
     Rule,
     RunningBatch,
     TerminalState,
@@ -117,7 +119,7 @@ SWORD, CLOUD_RING, GOLD_BLADE = 50016, 50045, 50144
 def _item_job(item: int, qty: int, *, verify_output: bool = True, inputs=()) -> PlannedJob:
     recipe = TERMINAL_RECIPES[item]
     return PlannedJob(
-        recipe_kind="item",
+        kind="item",
         target=item,
         recipe_id=recipe.recipe_id,
         recipe_key="",
@@ -147,7 +149,7 @@ def _running_item(
     recipe = TERMINAL_RECIPES[item]
     b = building or recipe.buildings[0].value
     return RunningBatch(
-        recipe_kind="item",
+        kind="item",
         target=item,
         recipe_id=recipe.recipe_id,
         building=b,
@@ -166,7 +168,7 @@ def _uncertain_item(item: int, qty: int, *, building: str = "", verify_output: b
     recipe = TERMINAL_RECIPES[item]
     b = building or recipe.buildings[0].value
     return UncertainBatch(
-        recipe_kind="item",
+        kind="item",
         target=item,
         recipe_id=recipe.recipe_id,
         building=b,
@@ -719,7 +721,7 @@ class TerminalPlanningTests(unittest.TestCase):
         state.equip_updated[gale_equip] = state.updated
 
         plan = plan_state_execution(state)
-        forge_jobs = [j for j in plan.jobs if j.recipe_kind == "forge"]
+        forge_jobs = [j for j in plan.jobs if j.kind == "equip"]
         self.assertEqual(len(forge_jobs), 2)
         self.assertEqual(
             [(j.quantity, dict(j.inputs).get(353005), dict(j.inputs).get(353002)) for j in forge_jobs],
@@ -1076,7 +1078,7 @@ class StoreTests(unittest.TestCase):
             {
                 "running": [
                     {
-                        "recipe_kind": "item",
+                        "kind": "item",
                         "target": BOARD,
                         "recipe_id": 1,
                         "building": "workbench",
@@ -1303,7 +1305,7 @@ class StoreTests(unittest.TestCase):
         state.equip_stock[CLOUD_RING] = 9
         cand = EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0]
         job = PlannedJob(
-            recipe_kind="forge",
+            kind="equip",
             target=CLOUD_RING,
             recipe_id=cand.recipe.recipe_id,
             recipe_key=cand.recipe_key,
@@ -1345,7 +1347,7 @@ class StoreTests(unittest.TestCase):
         r1 = state.request(CLOUD_RING, 1)
         r2 = state.request(50050, 1)
         shared_batch = RunningBatch(
-            recipe_kind="item",
+            kind="item",
             target=313011,
             recipe_id=TERMINAL_RECIPES[313011].recipe_id,
             building=TERMINAL_RECIPES[313011].buildings[0].value,
@@ -1357,7 +1359,7 @@ class StoreTests(unittest.TestCase):
             verify_tabs=[("bag", 33)],
         )
         exclusive_unc = UncertainBatch(
-            recipe_kind="forge",
+            kind="equip",
             target=CLOUD_RING,
             recipe_id=EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0].recipe.recipe_id,
             building=HomeBuilding.FORGE.value,
@@ -1491,7 +1493,7 @@ class StoreTests(unittest.TestCase):
         r_item = s_merge.request(313011, 3)
         r_eq2 = s_merge.request(50050, 1)
         merged = plan_state_execution(s_merge, include_equipment=True, check_freshness=False)
-        cloth_jobs = [j for j in merged.jobs if j.recipe_kind == "item" and j.target == 313011]
+        cloth_jobs = [j for j in merged.jobs if j.kind == "item" and j.target == 313011]
         self.assertEqual(len(cloth_jobs), 1)
         self.assertEqual(cloth_jobs[0].quantity, 13)
         self.assertEqual(cloth_jobs[0].request_ids, (r_eq1.id, r_item.id, r_eq2.id))
@@ -1507,7 +1509,7 @@ class StoreTests(unittest.TestCase):
         req.baseline = 0
         req.awaiting_baseline = False
         batch = RunningBatch(
-            recipe_kind="item",
+            kind="item",
             target=313013,
             recipe_id=TERMINAL_RECIPES[313013].recipe_id,
             building=TERMINAL_RECIPES[313013].buildings[0].value,
@@ -1538,7 +1540,7 @@ class StoreTests(unittest.TestCase):
         req2.awaiting_baseline = False
         state2.running.append(
             RunningBatch(
-                recipe_kind="item",
+                kind="item",
                 target=353002,
                 recipe_id=TERMINAL_RECIPES[353002].recipe_id,
                 building=HomeBuilding.FURNACE.value,
@@ -1573,7 +1575,7 @@ class StoreTests(unittest.TestCase):
 
         valid_running = {
             "id": "b1",
-            "recipe_kind": "item",
+            "kind": "item",
             "target": BOARD,
             "recipe_id": TERMINAL_RECIPES[BOARD].recipe_id,
             "building": HomeBuilding.WORKBENCH.value,
@@ -1585,7 +1587,7 @@ class StoreTests(unittest.TestCase):
         }
         valid_uncertain = {
             "id": "u1",
-            "recipe_kind": "item",
+            "kind": "item",
             "target": BOARD,
             "recipe_id": TERMINAL_RECIPES[BOARD].recipe_id,
             "building": HomeBuilding.WORKBENCH.value,
@@ -1651,7 +1653,7 @@ class RunnerTests(unittest.TestCase):
         self.started = []
 
     def _enqueue(self, job, *, before_start=None):
-        qty = min(3, job.quantity) if job.recipe_kind == "item" else job.quantity
+        qty = min(3, job.quantity) if job.kind == "item" else job.quantity
         if before_start is not None:
             before_start(qty)
         self.started.append((job.target, qty))
@@ -1961,7 +1963,7 @@ class RunnerTests(unittest.TestCase):
             req.status = "批次待核对"
             state.uncertain.append(
                 UncertainBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=CLOUD_RING,
                     recipe_id=EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0].recipe.recipe_id,
                     building=HomeBuilding.FORGE.value,
@@ -2823,7 +2825,7 @@ class RunnerTests(unittest.TestCase):
             state.equip_updated[CLOUD_RING] = state.updated
 
         def enqueue_locked_cand0(job, *, before_start=None):
-            if job.recipe_kind == "forge" and job.recipe_key == cand0.recipe_key:
+            if job.kind == "equip" and job.recipe_key == cand0.recipe_key:
                 return EnqueueResult(EnqueueStatus.RECIPE_LOCKED, detail="locked")
             return self._enqueue(job, before_start=before_start)
 
@@ -2917,21 +2919,29 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(final.next_check, 0.0)
 
     def test_recipe_not_found_does_not_persist_locked_recipes_and_skips_within_visit(self):
-        # 50130 has only one candidate (searing_guard_4). A transient RECIPE_NOT_FOUND must NOT lock it across visits.
+        # 50130 has only one candidate (searing_guard_4). A transient RECIPE_NOT_FOUND must NOT lock it across visits,
+        # and duplicate same-recipe requests in one wave must not re-attempt the skipped recipe in the same dispatch.
         with self.store.edit() as state:
+            state.request_equipment(50130, 1, verify_output=False)
             state.request_equipment(50130, 1, verify_output=False)
 
         self.worker.enqueue.side_effect = None
         self.worker.enqueue.return_value = EnqueueResult(EnqueueStatus.RECIPE_NOT_FOUND, detail="transient miss")
         with self.assertRaises(HomeReadError):
             self.runner.advance(threshold=0)
+        self.assertEqual(self.worker.enqueue.call_count, 1)
         after = self.store.read()
-        self.assertEqual(len(after.equip_requests), 1)
-        self.assertEqual(after.equip_requests[0].locked_recipes, [])
-        self.assertEqual(after.equip_requests[0].status, "未找到配方")
+        self.assertEqual(len(after.equip_requests), 2)
+        self.assertTrue(
+            all(r.locked_recipes == [] and r.status == STATUS_RECIPE_NOT_FOUND for r in after.equip_requests)
+        )
         replan = plan_state_execution(after)
         self.assertEqual(replan.locked_request_ids, set())
-        self.assertEqual(len(replan.jobs), 1)
+        self.assertEqual(len(replan.jobs), 2)
+
+        # Collapse back to one 50130 request for the mixed replan and next-visit recovery check.
+        with self.store.edit() as state:
+            state.requests = state.requests[:1]
 
         # Within a single visit where another job triggers a replan, 50130 is skipped rather than re-searched.
         with self.store.edit() as state:
@@ -3062,7 +3072,7 @@ class RunnerTests(unittest.TestCase):
             state.equip_stock[CLOUD_RING] = 0
             state.equip_updated[CLOUD_RING] = state.updated
         self.runner.advance(threshold=0)
-        self.assertEqual({b.recipe_kind for b in self.store.read().running}, {"item", "forge"})
+        self.assertEqual({b.kind for b in self.store.read().running}, {"item", "equip"})
 
         def open_by_building(building, *, location=None):
             w = Mock(spec=OrdinaryCrafter)
@@ -3072,7 +3082,7 @@ class RunnerTests(unittest.TestCase):
         self.runner.buildings.open = Mock(side_effect=open_by_building)
         visit2 = self.runner.advance(should_yield=lambda: False)
         self.assertFalse(visit2.progressed)
-        self.assertEqual({b.recipe_kind for b in self.store.read().running}, {"item", "forge"})
+        self.assertEqual({b.kind for b in self.store.read().running}, {"item", "equip"})
 
     def test_active_forge_running_batch_does_not_block_home_order_task(self):
         self.task.config = {"自动开始制作并提交": False}
@@ -3084,7 +3094,7 @@ class RunnerTests(unittest.TestCase):
             state.equip_stock[CLOUD_RING] = 0
             state.equip_updated[CLOUD_RING] = state.updated
         self.runner.advance(threshold=0)
-        self.assertEqual([b.recipe_kind for b in self.store.read().running], ["forge"])
+        self.assertEqual([b.kind for b in self.store.read().running], ["equip"])
 
         self.scan.return_value = Counter({STONE: 3})
         with (
@@ -3096,7 +3106,7 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue(HomeOrderTask.run(self.task))
         after = self.store.read()
         self.assertEqual(after.delivery, {BRICK: 1})
-        self.assertEqual([b.recipe_kind for b in after.running], ["forge"])
+        self.assertEqual([b.kind for b in after.running], ["equip"])
 
         # Default auto=True also crafts and delivers the board order while preserving the active forge batch.
         self.task.config = {"自动开始制作并提交": True}
@@ -3122,7 +3132,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(submitted_cards, [Order(BRICK, 1)])
         final = self.store.read()
         self.assertEqual(final.delivery, Counter())
-        self.assertEqual([b.recipe_kind for b in final.running], ["forge"])
+        self.assertEqual([b.kind for b in final.running], ["equip"])
 
     def test_order_restart_with_active_item_batch_rechecks_non_running_delivery_tab(self):
         # Delivery reserves tab-31 item (1000001) + tab-33 item (BRICK). BRICK is running; 1000001 was spent offline.
@@ -3218,7 +3228,7 @@ class RunnerTests(unittest.TestCase):
 
         forge_recipe = FORGING_RECIPES["blazing_flame_guard_3"]
         v_forge = PlannedJob(
-            recipe_kind="forge",
+            kind="equip",
             target=CLOUD_RING,
             recipe_id=forge_recipe.recipe_id,
             recipe_key="blazing_flame_guard_3",
@@ -3886,7 +3896,7 @@ class TerminalGuiTests(unittest.TestCase):
             state.equip_stock[CLOUD_RING] = 7
             state.uncertain.append(
                 UncertainBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=CLOUD_RING,
                     recipe_id=EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0].recipe.recipe_id,
                     building=HomeBuilding.FORGE.value,
@@ -3973,7 +3983,7 @@ class TerminalGuiTests(unittest.TestCase):
             req.status = "制作中"
             state.running.append(
                 RunningBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=CLOUD_RING,
                     recipe_id=cand0.recipe.recipe_id,
                     building=HomeBuilding.FORGE.value,
@@ -4149,7 +4159,7 @@ class TerminalGuiTests(unittest.TestCase):
             cand0 = EQUIPMENT_TARGETS_BY_ID[CLOUD_RING].candidates[0]
             state.running.append(
                 RunningBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=CLOUD_RING,
                     recipe_id=cand0.recipe.recipe_id,
                     building=HomeBuilding.FORGE.value,
@@ -4316,7 +4326,7 @@ class TerminalGuiTests(unittest.TestCase):
             ),
             (
                 UncertainBatch(
-                    "forge",
+                    "equip",
                     CLOUD_RING,
                     FORGING_RECIPES["blazing_flame_guard_3"].recipe_id,
                     HomeBuilding.FORGE.value,
@@ -4355,7 +4365,7 @@ class TerminalGuiTests(unittest.TestCase):
             req_item.queued = 100
             state.running.append(
                 RunningBatch(
-                    recipe_kind="item",
+                    kind="item",
                     target=BOARD,
                     recipe_id=TERMINAL_RECIPES[BOARD].recipe_id,
                     building=HomeBuilding.WORKBENCH.value,
@@ -4371,7 +4381,7 @@ class TerminalGuiTests(unittest.TestCase):
             req_eq.queued = 4
             state.running.append(
                 RunningBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=CLOUD_RING,
                     recipe_id=FORGING_RECIPES["blazing_flame_guard_3"].recipe_id,
                     building=HomeBuilding.FORGE.value,
@@ -4927,7 +4937,7 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
             r2 = state.request(CARVING, 1)
             state.running.append(
                 RunningBatch(
-                    recipe_kind="item",
+                    kind="item",
                     target=BOARD,
                     recipe_id=TERMINAL_RECIPES[BOARD].recipe_id,
                     building=HomeBuilding.WORKBENCH.value,
@@ -4993,7 +5003,7 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
         req = state.request(CARVING, 1)
         state.running.append(
             RunningBatch(
-                recipe_kind="item",
+                kind="item",
                 target=BOARD,
                 recipe_id=TERMINAL_RECIPES[BOARD].recipe_id,
                 building=HomeBuilding.WORKBENCH.value,
@@ -5101,10 +5111,10 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
         plain.mark_requests_status({req_item.id}, STATUS_INSUFFICIENT_MATERIALS)
         self.assertEqual(req_item.status, STATUS_INSUFFICIENT_MATERIALS)
 
-        item_batch = _running_item(BOARD, 2, verify_output=False)
+        item_batch = _running_item(BOARD, 2, verify_output=False, request_ids=[req_item.id])
         item_batch.eta_at = 50.0
         forge_batch = RunningBatch(
-            recipe_kind="forge",
+            kind="equip",
             target=CLOUD_RING,
             recipe_id=FORGING_RECIPES["blazing_flame_guard_3"].recipe_id,
             building=HomeBuilding.FORGE.value,
@@ -5113,8 +5123,11 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
             started_at=1.0,
             eta_at=120.0,
             visible_buildings=1,
+            request_ids=[req_equip.id],
             verify_output=True,
         )
+        req_item.status = STATUS_CRAFTING
+        req_equip.status = STATUS_CRAFTING
         plain.running = [item_batch, forge_batch]
         plain.wave_stock = Counter({WOOD: 9})
         self.assertEqual(plain.running_buildings_required(include_equipment=False), {HomeBuilding.WORKBENCH: 1})
@@ -5124,8 +5137,54 @@ class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
         )
         plain.clear_expired_unverified(now=60.0)
         self.assertEqual(plain.running, [forge_batch])
+        self.assertEqual(req_item.status, "")
+        self.assertEqual(req_equip.status, STATUS_CRAFTING)
         self.assertEqual(plain.next_check, 120.0)
         plain.clear_running_wave(now=60.0)
         self.assertEqual(plain.running, [])
+        self.assertEqual(req_equip.status, "")
         self.assertIsNone(plain.wave_stock)
         self.assertEqual(plain.next_check, 0.0)
+
+    def test_unverified_partial_delivery_overlap_reserves_non_overlapping_stock_for_items_and_equipment(self):
+        # Equipment: CLOUD_RING uses 313011x5, 353002x5, 702x200, 353007x16 (with 353012 as alt option).
+        # Delivery overlaps only 353002; extra MAX must also reserve non-overlapping 313011, 702, 353007.
+        with self.store.edit() as state:
+            state.snapshot({313011: 5, 353002: 15, 702: 200, 353007: 16, 353012: 8})
+            state.delivery = Counter({353002: 5})
+            state.request_equipment(CLOUD_RING, 1, verify_output=False)
+        self.assertEqual(self.terminal.max_craftable(CLOUD_RING, kind="equip", verify_output=False), 0)
+        self.assertTrue(self.terminal.preview(CLOUD_RING, 1, kind="equip", verify_output=False).missing)
+
+        # Dispatch must still require freshness ONLY on the delivery-overlapping tab (353002's tab).
+        overlap_only = TerminalState(
+            stock=Counter({353002: 15}),
+            tab_updated={("bag", 33): 100.0},
+            delivery=Counter({353002: 5}),
+        )
+        overlap_only.request_equipment(CLOUD_RING, 1, verify_output=False)
+        eq_plan = self.terminal.plan_execution(snapshot=overlap_only, check_freshness=True)
+        self.assertEqual(eq_plan.needed_fresh_tabs, set())
+        self.assertEqual(len(eq_plan.jobs), 1)
+        self.assertEqual(eq_plan.jobs[0].inputs, ((353002, 5),))
+
+        # Ordinary multi-slot item: 1800006 uses 350000x10 and 353016x10; delivery overlaps only 350000.
+        item_state = TerminalState()
+        item_state.snapshot({350000: 30, 353016: 10})
+        item_state.delivery = Counter({350000: 10})
+        item_state.request(1800006, 1, verify_output=False)
+        self.assertEqual(self.terminal.max_craftable(1800006, snapshot=item_state, verify_output=False), 0)
+        self.assertEqual(
+            self.terminal.preview(1800006, 1, snapshot=item_state, verify_output=False).missing,
+            Counter({353016: 10}),
+        )
+        item_overlap_only = TerminalState(
+            stock=Counter({350000: 20}),
+            tab_updated={("bag", 33): 100.0},
+            delivery=Counter({350000: 10}),
+        )
+        item_overlap_only.request(1800006, 1, verify_output=False)
+        item_plan = self.terminal.plan_execution(snapshot=item_overlap_only, check_freshness=True)
+        self.assertEqual(item_plan.needed_fresh_tabs, set())
+        self.assertEqual(len(item_plan.jobs), 1)
+        self.assertEqual(item_plan.jobs[0].inputs, ((350000, 10),))

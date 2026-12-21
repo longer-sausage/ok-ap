@@ -476,7 +476,7 @@ class HomeTerminalTab(CustomTab):
             self.refresh.setEnabled(False)
             return
         if was_production and was_stopped and state.uncertain:
-            if all(u.recipe_kind == "forge" for u in state.uncertain):
+            if all(u.kind == "equip" for u in state.uncertain):
                 self.message.setText(self.tr("请先在游戏中核对锻造队列，再点击「制作」确认。"))
             else:
                 self.message.setText(self.tr("请先在游戏中核对生产槽，再点击「制作」确认。"))
@@ -490,7 +490,7 @@ class HomeTerminalTab(CustomTab):
         if self._updating:
             task = self._updating
             if task.running and not task.paused:
-                forge_running = any(b.recipe_kind == "forge" for b in state.running)
+                forge_running = any(b.kind == "equip" for b in state.running)
                 equip_only = (
                     self._production_started
                     and bool(state.equip_requests)
@@ -650,8 +650,8 @@ class HomeTerminalTab(CustomTab):
                 forge_wave_limit=None,
             )
             production = full_plan.item_production
-            uncertain_items = [u.target for u in state.uncertain if u.recipe_kind == "item"]
-            running_items = [b.target for b in state.running if b.recipe_kind == "item"]
+            uncertain_items = [u.target for u in state.uncertain if u.kind == "item"]
+            running_items = [b.target for b in state.running if b.kind == "item"]
             item_reqs_by_target: defaultdict[int, list[CraftRequest]] = defaultdict(list)
             for req in state.item_requests:
                 item_reqs_by_target[req.target].append(req)
@@ -711,8 +711,8 @@ class HomeTerminalTab(CustomTab):
                 equip_reqs_by_target.setdefault(req.target, []).append(req)
             equip_keys = dict.fromkeys(
                 [
-                    *(u.target for u in state.uncertain if u.recipe_kind == "forge"),
-                    *(b.target for b in state.running if b.recipe_kind == "forge"),
+                    *(u.target for u in state.uncertain if u.kind == "equip"),
+                    *(b.target for b in state.running if b.kind == "equip"),
                     *equip_reqs_by_target,
                 ]
             )
@@ -1279,9 +1279,9 @@ class HomeTerminalTab(CustomTab):
         pending = list(self.terminal.read().uncertain)
         if not pending:
             return True
-        names = [self.equip_names[u.target] if u.recipe_kind == "forge" else self._item_name(u.target) for u in pending]
+        names = [self.equip_names[u.target] if u.kind == "equip" else self._item_name(u.target) for u in pending]
         has_unverified = any(not u.verify_output for u in pending)
-        all_forge = all(u.recipe_kind == "forge" for u in pending)
+        all_forge = all(u.kind == "equip" for u in pending)
         if has_unverified:
             prompt = self.tr(
                 "上次开工未能确认入队。未勾选「核对产物」的请求确认后会直接继续下单，若游戏内已入队请先取消待办。"

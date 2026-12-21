@@ -184,7 +184,7 @@ class SuperQueueTask(BaseRouteTask):
         if ledger.account != state.plan.account:
             raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
         self.blocked.clear()
-        has_item_running = any(b.recipe_kind == "item" for b in ledger.running)
+        has_item_running = any(b.kind == "item" for b in ledger.running)
         for key, task in self._tasks.items():
             m = self.queue.members[key]
             # Without a production member, only a task that reconciles inventory

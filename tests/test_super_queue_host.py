@@ -239,7 +239,7 @@ class FocusRecoveryCase(QueueFixture):
                 req = state.request(ITEM, 2)
                 state.uncertain.append(
                     UncertainBatch(
-                        recipe_kind="item",
+                        kind="item",
                         target=ITEM,
                         recipe_id=ITEM_RECIPES[ITEM].recipe_id,
                         building=next(iter(ITEM_RECIPES[ITEM].buildings)).value,
@@ -1427,7 +1427,7 @@ class HostCase(QueueFixture):
         building = next(iter(recipe.buildings))
         now = time.time() if started is None else started
         return RunningBatch(
-            recipe_kind="item",
+            kind="item",
             target=req.target,
             recipe_id=recipe.recipe_id,
             building=building.value,
@@ -1625,7 +1625,7 @@ class HostCase(QueueFixture):
             ledger.snapshot({})
             ledger.uncertain.append(
                 UncertainBatch(
-                    recipe_kind="item",
+                    kind="item",
                     target=ITEM,
                     recipe_id=ITEM_RECIPES[ITEM].recipe_id,
                     building=next(iter(ITEM_RECIPES[ITEM].buildings)).value,
@@ -1989,7 +1989,7 @@ class HostCase(QueueFixture):
             req = ledger.request_equipment(50045, 1, verify_output=True)
             ledger.running.append(
                 RunningBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=50045,
                     recipe_id=7,
                     building="forge",
@@ -2014,7 +2014,7 @@ class HostCase(QueueFixture):
             req.awaiting_baseline = False
             ledger.running.append(
                 RunningBatch(
-                    recipe_kind="forge",
+                    kind="equip",
                     target=50045,
                     recipe_id=7,
                     building="forge",

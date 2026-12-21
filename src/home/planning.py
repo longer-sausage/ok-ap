@@ -1,11 +1,10 @@
 """Pure planning queries over read-only TerminalState snapshots (zero game automation imports)."""
 
 from collections import Counter
-from typing import Literal
 
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID, FORGING_RECIPES
 from src.data.home_orders import PARTICLE_IDS
-from src.data.home_tabs import PARTICLES, Order
+from src.data.home_tabs import PARTICLES, CraftKind, Order
 from src.home.planner import (
     ExecutionPlan,
     Plan,
@@ -91,7 +90,7 @@ def still_needed_verified(state: TerminalState) -> tuple[set[int], set[int]]:
     # Keep active intermediate batches linked to still-pending equipment requests until their stock is ready,
     # even when fallback candidates or spent raw ore would make plan_forging prefer another slot option.
     for active_batch in (*state.running, *state.uncertain):
-        if not active_batch.verify_output or active_batch.recipe_kind != "item":
+        if not active_batch.verify_output or active_batch.kind != "item":
             continue
         item_id = active_batch.target
         if item_id in needed_items:
@@ -177,7 +176,7 @@ def preview_state(
     target: int,
     quantity: int,
     *,
-    kind: Literal["item", "equip"] = "item",
+    kind: CraftKind = "item",
     verify_output: bool = True,
     kiln: bool = False,
     exclude_request_id: str | None = None,
@@ -201,7 +200,7 @@ def max_state_craftable(
     state: TerminalState,
     target: int,
     *,
-    kind: Literal["item", "equip"] = "item",
+    kind: CraftKind = "item",
     verify_output: bool = True,
     kiln: bool = False,
     exclude_request_id: str | None = None,

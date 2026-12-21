@@ -25,6 +25,9 @@ from src.data.home_tabs import (
     REGULAR_TABS as REGULAR_TABS,
 )
 from src.data.home_tabs import (
+    CraftKind as CraftKind,
+)
+from src.data.home_tabs import (
     Order as Order,
 )
 from src.data.home_tabs import (
@@ -665,7 +668,7 @@ def max_equipment_quantity(item: int, stock, *, limit: int = 999, skip_recipes: 
     return max_forging_quantity(cand.recipe, stock, limit=limit)
 
 
-def plan_item_direct(item: int, quantity: int, stock) -> Plan:
+def plan_item_direct(item: int, quantity: int, stock, *, skip_slots: Collection[int] = ()) -> Plan:
     """Plan direct single-layer ingredients for ``item`` without expanding craftable intermediates."""
     if quantity <= 0:
         raise ValueError("Quantity must be positive")
@@ -676,6 +679,7 @@ def plan_item_direct(item: int, quantity: int, stock) -> Plan:
         plan.missing[item] = quantity
         return plan
 
+    skipped = set(skip_slots)
     available = Counter(stock)
     if PARTICLES not in available:
         available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS)
@@ -685,8 +689,10 @@ def plan_item_direct(item: int, quantity: int, stock) -> Plan:
         for row, runs in _food_batches(item, quantity, available, ()):
             selected = iter(row)
             inputs = []
-            for slot in recipe.ingredients:
+            for slot_index, slot in enumerate(recipe.ingredients):
                 option = next(selected) if slot.affects_quality else slot.options[0]
+                if slot_index in skipped:
+                    continue
                 key = option.item.item_id
                 need = option.count * runs
                 used = min(available[key], need)
@@ -700,7 +706,10 @@ def plan_item_direct(item: int, quantity: int, stock) -> Plan:
         return plan
 
     fixed_inputs: list[tuple[int, int] | None] = []
-    for slot in recipe.ingredients:
+    for slot_index, slot in enumerate(recipe.ingredients):
+        if slot_index in skipped:
+            fixed_inputs.append(None)
+            continue
         first = slot.options[0]
         if first.item.item_type == 10:
             key, cost = PARTICLES, first.count
@@ -731,7 +740,7 @@ def plan_item_direct(item: int, quantity: int, stock) -> Plan:
         costs: Counter[int] = Counter()
         missing: Counter[int] = Counter()
         for index, slot in enumerate(recipe.ingredients):
-            if fixed_inputs[index] is not None:
+            if index in skipped or fixed_inputs[index] is not None:
                 continue
             option = next(
                 (o for o in slot.options if available[o.item.item_id] - costs[o.item.item_id] >= o.count), None
@@ -765,13 +774,22 @@ def max_ready_item_quantity(item: int, stock, *, limit: int = 99999) -> int:
     return _binary_max(lambda n: not plan_item_direct(item, n, available).missing, limit)
 
 
-def plan_forging_direct(recipe: ForgingRecipe, quantity: int, stock) -> Plan:
+def plan_forging_direct(
+    recipe: ForgingRecipe,
+    quantity: int,
+    stock,
+    *,
+    skip_slots: Collection[int] = (),
+) -> Plan:
     """Plan direct single-layer consumption for ``quantity`` crafts of ``recipe`` without sub-crafting."""
     if quantity <= 0:
         raise ValueError("Quantity must be positive")
+    skipped = set(skip_slots)
     remaining = Counter(stock)
     plan = Plan()
-    for slot in recipe.ingredients:
+    for slot_index, slot in enumerate(recipe.ingredients):
+        if slot_index in skipped:
+            continue
         need = quantity
         for opt in slot.options:
             item_id = opt.item.item_id
@@ -839,7 +857,7 @@ class RequestSpec:
     """Immutable view of one pending request passed from ledger into the pure planner."""
 
     id: str
-    kind: Literal["item", "equip"]
+    kind: CraftKind
     target: int
     remaining: int
     verify_output: bool = True
@@ -854,7 +872,7 @@ class RequestSpec:
 class PlannedJob:
     """One dispatchable crafting or forging batch produced by the planner."""
 
-    recipe_kind: Literal["item", "forge"]
+    kind: CraftKind
     target: int
     recipe_id: int
     recipe_key: str
@@ -873,7 +891,7 @@ class PlannedJob:
 
     @property
     def recipe(self) -> HomeRecipe | ForgingRecipe:
-        if self.recipe_kind == "forge":
+        if self.kind == "equip":
             return FORGING_RECIPES_BY_ID[self.recipe_id]
         return TERMINAL_RECIPES[self.target]
 
@@ -910,7 +928,7 @@ class ExecutionPlan:
     def item_production(self) -> Counter[int]:
         result: Counter[int] = Counter()
         for job in self.jobs:
-            if job.recipe_kind == "item":
+            if job.kind == "item":
                 result[job.target] += job.quantity
         return result
 
@@ -927,7 +945,7 @@ def _batch_to_planned_job(
 ) -> PlannedJob:
     recipe = TERMINAL_RECIPES[batch.item]
     return PlannedJob(
-        recipe_kind="item",
+        kind="item",
         target=batch.item,
         recipe_id=recipe.recipe_id,
         recipe_key=recipe_key,
@@ -1123,7 +1141,7 @@ def _merge_verified_item_jobs(jobs: list[PlannedJob]) -> list[PlannedJob]:
     merged: list[PlannedJob] = []
     index_by_key: dict[tuple[int, tuple[tuple[int, int], ...]], int] = {}
     for job in jobs:
-        if job.recipe_kind == "item" and job.verify_output and not job.direct_run and not job.constrained_by_delivery:
+        if job.kind == "item" and job.verify_output and not job.direct_run and not job.constrained_by_delivery:
             key = (job.target, job.inputs)
             if key in index_by_key:
                 idx = index_by_key[key]
@@ -1274,8 +1292,20 @@ def build_execution_plan(
                     plan.missing.update(part.missing)
                     plan.blocked_request_ids.add(req.id)
                     continue
+                pre_available = available.copy() if len(recipe.products) > 1 else None
                 plan.used.update(used)
                 particle_pool = _debit_stock(available, used, particle_pool)
+                if len(overlap_slots) < len(recipe.ingredients):
+                    if pre_available is not None:
+                        est = plan_item_direct(req.target, allowed, pre_available, skip_slots=overlap_slots)
+                        extra_used = Counter(
+                            {k: min(available[k], v) for k, v in est.used.items() if min(available[k], v) > 0}
+                        )
+                    else:
+                        extra_used = plan_item_direct(req.target, allowed, available, skip_slots=overlap_slots).used
+                    if extra_used:
+                        plan.used.update(extra_used)
+                        particle_pool = _debit_stock(available, extra_used, particle_pool)
                 capped = allowed < req.remaining
                 for qty, inputs in batches:
                     plan.jobs.append(
@@ -1327,7 +1357,7 @@ def build_execution_plan(
                     if any(o.item.item_id in delivery for o in slot.options)
                 }
                 batches, used = _plan_forging_batches(cand.recipe, scoped, limit=wave_cap, active_slots=overlap_slots)
-                allowed_total, _ = _plan_forging_batches(
+                allowed_total, used_total = _plan_forging_batches(
                     cand.recipe, scoped, limit=req.remaining, active_slots=overlap_slots
                 )
                 total_possible = sum(qty for qty, _ in allowed_total)
@@ -1336,14 +1366,26 @@ def build_execution_plan(
                     plan.missing.update(part.missing)
                     plan.blocked_request_ids.add(req.id)
                     continue
-                plan.used.update(used)
-                particle_pool = _debit_stock(available, used, particle_pool)
                 planned_this_wave = sum(qty for qty, _ in batches)
+                reserve_qty = total_possible if reserve_full_equipment else planned_this_wave
+                reserved_overlap = used_total if reserve_full_equipment else used
+                plan.used.update(reserved_overlap)
+                particle_pool = _debit_stock(available, reserved_overlap, particle_pool)
+                if len(overlap_slots) < len(cand.recipe.ingredients) and reserve_qty > 0:
+                    scoped_after = available.copy()
+                    for pid in PARTICLE_IDS:
+                        scoped_after[pid] = min(scoped_after[pid], particle_pool)
+                    extra_used = plan_forging_direct(
+                        cand.recipe, reserve_qty, scoped_after, skip_slots=overlap_slots
+                    ).used
+                    if extra_used:
+                        plan.used.update(extra_used)
+                        particle_pool = _debit_stock(available, extra_used, particle_pool)
                 capped = total_possible <= planned_this_wave and total_possible < req.remaining
                 for qty, inputs in batches:
                     plan.jobs.append(
                         PlannedJob(
-                            recipe_kind="forge",
+                            kind="equip",
                             target=req.target,
                             recipe_id=cand.recipe.recipe_id,
                             recipe_key=cand.recipe_key,
@@ -1369,7 +1411,7 @@ def build_execution_plan(
                     particle_pool = _debit_stock(available, est.used, particle_pool)
                 plan.jobs.append(
                     PlannedJob(
-                        recipe_kind="forge",
+                        kind="equip",
                         target=req.target,
                         recipe_id=cand.recipe.recipe_id,
                         recipe_key=cand.recipe_key,
@@ -1413,7 +1455,7 @@ def build_execution_plan(
             for qty, inputs in batches:
                 plan.jobs.append(
                     PlannedJob(
-                        recipe_kind="forge",
+                        kind="equip",
                         target=req.target,
                         recipe_id=cand.recipe.recipe_id,
                         recipe_key=cand.recipe_key,
@@ -1466,9 +1508,7 @@ def build_execution_plan(
 
 def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
     """Select a conflict-free parallel wave: never produce and consume the same verified item."""
-    verified_items = [
-        j for j in jobs if j.recipe_kind == "item" and j.verify_output and j.target not in FOOD_PRIORITIES
-    ]
+    verified_items = [j for j in jobs if j.kind == "item" and j.verify_output and j.target not in FOOD_PRIORITIES]
     verified_products = {j.target for j in verified_items}
 
     wave: list[PlannedJob] = []
@@ -1480,7 +1520,7 @@ def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
     occupied = verified_products | {key for job in verified_items for key, _ in job.inputs}
 
     for job in jobs:
-        if job.recipe_kind == "item" and job.verify_output and job.target in FOOD_PRIORITIES:
+        if job.kind == "item" and job.verify_output and job.target in FOOD_PRIORITIES:
             affected = set(output_ids(job.target))
             affected.update(o.item.item_id for s in job.recipe.ingredients if s.affects_quality for o in s.options)
             if occupied.isdisjoint(affected):
@@ -1489,7 +1529,7 @@ def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
             occupied.update(affected)
 
     for job in jobs:
-        if job.recipe_kind == "forge" and job.verify_output:
+        if job.kind == "equip" and job.verify_output:
             all_forge_non_particles = {
                 opt.item.item_id for slot in job.recipe.ingredients for opt in slot.options if opt.item.item_type != 10
             }
@@ -1506,7 +1546,7 @@ def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
                     occupied.add(PARTICLES)
 
     for job in jobs:
-        if job.recipe_kind == "item" and not job.verify_output:
+        if job.kind == "item" and not job.verify_output:
             direct_inputs = {
                 PARTICLES if opt.item.item_type == 10 else opt.item.item_id
                 for slot in job.recipe.ingredients
@@ -1520,7 +1560,7 @@ def select_wave_jobs(jobs: Sequence[PlannedJob]) -> list[PlannedJob]:
                 and direct_outputs.isdisjoint(occupied)
             ):
                 wave.append(job)
-        elif job.recipe_kind == "forge" and not job.verify_output:
+        elif job.kind == "equip" and not job.verify_output:
             all_forge_non_particles = {
                 opt.item.item_id for slot in job.recipe.ingredients for opt in slot.options if opt.item.item_type != 10
             }

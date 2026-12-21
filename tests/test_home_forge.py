@@ -790,7 +790,7 @@ class ForgeAutomationTests(unittest.TestCase):
 
         recipe = FORGING_RECIPES["azure_thunder_guard_1"]
         job = PlannedJob(
-            recipe_kind="forge",
+            kind="equip",
             target=50016,
             recipe_id=recipe.recipe_id,
             recipe_key="azure_thunder_guard_1",
@@ -1015,7 +1015,7 @@ class ForgeAutomationTests(unittest.TestCase):
         recipe = FORGING_RECIPES["azure_thunder_guard_1"]
         dummy = np.zeros((10, 10, 3), np.uint8)
         job = PlannedJob(
-            recipe_kind="forge",
+            kind="equip",
             target=50016,
             recipe_id=recipe.recipe_id,
             recipe_key="azure_thunder_guard_1",
