@@ -339,6 +339,34 @@ class TestTryEnterHut(unittest.TestCase):
         key_down.assert_called_once_with("alt")
         key_up.assert_called_once_with("alt")
 
+    def test_all_empty_frames_no_input(self):
+        """审查回归(P2)：全程空帧时不按 P、不按 Alt、不点击坐标。"""
+        with (
+            mock.patch.object(self.task, "loop", return_value=[None, None]),
+            mock.patch.object(self.task, "send_key") as send_key,
+            mock.patch.object(self.task, "send_key_down") as key_down,
+            mock.patch.object(self.task, "click_relative") as click,
+        ):
+            self.assertFalse(self.task._try_enter_hut())
+        send_key.assert_not_called()
+        key_down.assert_not_called()
+        click.assert_not_called()
+
+    def test_alt_press_rejected_skips_icon_click(self):
+        """审查回归(P2)：Alt 按下被拒绝时不点击图标，且已松键。"""
+        with (
+            mock.patch.object(self.task, "loop", return_value=[self.frame]),
+            mock.patch.object(self.task, "_is_in_hut", return_value=False),
+            mock.patch.object(self.task, "send_key"),
+            mock.patch.object(self.task, "send_key_down", return_value=False) as key_down,
+            mock.patch.object(self.task, "send_key_up") as key_up,
+            mock.patch.object(self.task, "click_relative") as click,
+        ):
+            self.assertFalse(self.task._try_enter_hut())
+        key_down.assert_called_once_with("alt")
+        click.assert_not_called()
+        key_up.assert_not_called()  # 未按下成功，无需松键
+
     def test_is_in_hut_false_on_loading(self):
         with mock.patch.object(self.task, "is_loading_screen", return_value=True):
             self.assertFalse(self.task._is_in_hut(self.frame))
@@ -807,6 +835,52 @@ class TestNameLocking(unittest.TestCase):
                 never_unlock_targets=parse_name_targets("手动锁定"),
             )
         set_locked.assert_not_called()
+
+    def test_write_frame_name_target_blocks_unlock_real_set_locked(self):
+        """审查回归(P1)：判定帧是普通甲、写入帧切成名字上锁目标时绝不解锁。
+
+        不 mock _set_locked：写入前 _unlock_guard 取到的新帧是「已锁、六维未达标、
+        名字=阿玛尔蒂亚」的目标，名字命中 name_targets，必须拒绝解锁，锁图标点击
+        不应发生。周本/珍迹预设同样并入 name_targets，走同一条路径。
+        """
+        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        write_frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        grades = dict.fromkeys(STAT_KEYS, "C")  # 未达标（要求 S）
+        with (
+            mock.patch.object(task, "next_frame", return_value=write_frame),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "_card_selected", return_value=True),
+            mock.patch.object(task, "_is_rare", return_value=False),
+            mock.patch.object(task, "_read_grade_info", return_value=(grades, {})),
+            mock.patch.object(task, "_read_name", return_value="阿玛尔蒂亚"),
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._unlock_guard(
+                100, 100, dict.fromkeys(STAT_KEYS, "S"), parse_name_targets("阿玛尔蒂亚"), [], 0.35
+            )
+        self.assertFalse(allowed)
+
+    def test_write_frame_name_read_failure_recomputes_all_on_new_frame(self):
+        """审查回归(P1)：名字读失败换帧时，其它判据也必须在新的同一帧重算。"""
+        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        good_frame = np.zeros((12, 12, 3), dtype=np.uint8)
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        # 第一帧名字读失败；第二帧名字成功且命中名单。
+        names = iter(["", "阿玛尔蒂亚"])
+        with (
+            mock.patch.object(task, "next_frame", return_value=good_frame),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "_card_selected", return_value=True),
+            mock.patch.object(task, "_is_rare", return_value=False),
+            mock.patch.object(task, "_read_grade_info", return_value=(grades, {})),
+            mock.patch.object(task, "_read_name", side_effect=lambda _f: next(names)),
+            mock.patch.object(task, "sleep"),
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._unlock_guard(
+                100, 100, dict.fromkeys(STAT_KEYS, "S"), parse_name_targets("阿玛尔蒂亚"), [], 0.35
+            )
+        self.assertFalse(allowed)
 
     def test_run_passes_never_unlock_list_to_scan(self):
         """永不解锁名单从配置解析后传给每格扫描。"""

@@ -541,7 +541,56 @@ class TestScanCleanScreen(unittest.TestCase):
         task._set_locked = mock.Mock(return_value=True)
         changed = task._scan_clean_screen(0.35, None, None, protected_names=["浮蝶"])
         self.assertEqual(changed, 1)
-        task._set_locked.assert_called_once_with(mock.ANY, False)
+        # 审查回归(P1)：解锁必须带写入帧守卫，避免详情延迟刷新后误解锁。
+        self.assertEqual(task._set_locked.call_count, 1)
+        args, kwargs = task._set_locked.call_args
+        self.assertIs(args[1], False)
+        self.assertTrue(callable(kwargs.get("guard")))
+
+    def test_clean_guard_rejects_when_write_frame_is_flash(self):
+        """审查回归(P1)：详情延迟——判定帧是单独异色甲，写入帧切成闪光乙，拒解锁。
+
+        写入帧的闪光判定为 True，守卫必须拒绝；且带名字保护名单时名字也要在同一帧核对。
+        """
+        task = self._task()
+        frame = _synthetic_badge_frame([(67, 90)])
+        with (
+            mock.patch.object(task, "next_frame", return_value=frame),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "_filter_active", return_value=True),
+            mock.patch.object(task, "_card_selected", return_value=True),
+            mock.patch.object(task, "_is_flash", return_value=True),  # 写入帧是闪光
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._clean_unlock_guard(67, 70, 90, ["甲"], 0.35)
+        self.assertFalse(allowed)
+
+    def test_clean_guard_rejects_when_no_valid_frame(self):
+        """审查回归(P1)：写入时取不到有效新帧（空帧）时放弃，绝不沿用旧帧解锁。"""
+        task = self._task()
+        with (
+            mock.patch.object(task, "next_frame", return_value=None),
+            mock.patch.object(task, "sleep"),
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._clean_unlock_guard(67, 70, 90, [], 0.35)
+        self.assertFalse(allowed)
+
+    def test_clean_guard_rejects_protected_name_on_write_frame(self):
+        """审查回归(P1)：写入帧名字命中保护名单时拒绝解锁（同帧核对）。"""
+        task = self._task()
+        frame = _synthetic_badge_frame([(67, 90)])
+        with (
+            mock.patch.object(task, "next_frame", return_value=frame),
+            mock.patch.object(task, "is_loading_screen", return_value=False),
+            mock.patch.object(task, "_filter_active", return_value=True),
+            mock.patch.object(task, "_card_selected", return_value=True),
+            mock.patch.object(task, "_is_flash", return_value=False),
+            mock.patch.object(task, "_read_detail_name", return_value="甲"),
+            mock.patch.object(task, "log_info"),
+        ):
+            allowed = task._clean_unlock_guard(67, 70, 90, ["甲"], 0.35)
+        self.assertFalse(allowed)
 
 
 # 避免与下方 _task() 命名冲突
@@ -607,10 +656,12 @@ class TestWorkModeConfig(unittest.TestCase):
         self.assertIn("上锁闪光", self.task.config_description[FILTER_UNLOCK_KEY])
 
     def test_filter_confirm_description(self):
-        # 二次确认文案须说明这是解锁星彩/闪光专用，且需两个开关同时开启。
+        # 审查回归(P2)：文案须明确解锁对象是「单独异色或星彩」，闪光是上锁对象，
+        # 不能再说成"解锁星彩/闪光"（与上一条"自动上锁闪光"自相矛盾）。
         desc = self.task.config_description[FILTER_CONFIRM_KEY]
-        self.assertIn("解锁星彩/闪光奇波", desc)
-        self.assertIn("需同时开启才可正常使用", desc)
+        self.assertIn("解锁单独异色或星彩奇波", desc)
+        self.assertIn("为闪光和保护名单内的奇波上锁", desc)
+        self.assertNotIn("解锁星彩/闪光", desc)
 
     def test_descriptions_are_short(self):
         i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
@@ -810,6 +861,38 @@ class TestFilterTypeSelected(unittest.TestCase):
         task.ocr = mock.Mock(side_effect=fake_ocr)
         self.assertFalse(task._filter_scope_ok("异色"))
 
+    def test_ocr_miss_of_other_type_does_not_pass(self):
+        """审查回归(P1)：星彩高亮但 OCR 只返回异色框 -> 漏检不能当成未选中。
+
+        合成帧里异色、星彩都是深色（同时高亮），但 OCR 对星彩返回空列表。
+        旧实现 others_ok 保持 True 会放行；修复后缺证据必须拒绝。
+        """
+        task = _task()
+        frame = self._frame_with_dark_box([(60, 100, 40, 20), (200, 100, 40, 20)])
+        task.next_frame = mock.Mock(return_value=frame)
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.sleep = mock.Mock()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+
+        def fake_ocr(box=None, frame=None, match=None, **kw):
+            name = getattr(match, "pattern", str(match))
+            if "异色" in name:
+                return [self._box_at(60, 100)]  # 只有目标有框
+            return []  # 星彩/闪光 OCR 漏检，但画面里星彩其实高亮
+
+        task.ocr = mock.Mock(side_effect=fake_ocr)
+        self.assertFalse(task._filter_scope_ok("异色"))
+
+    def test_ocr_click_rejects_failed_click(self):
+        """审查回归(P1)：click() 返回 False（输入被拒）时 _ocr_click 不得报成功。"""
+        task = _task()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.ocr = mock.Mock(return_value=[self._box_at(60, 100)])
+        task.click = mock.Mock(return_value=False)
+        self.assertFalse(task._ocr_click("异色", np.zeros((450, 800, 3), dtype=np.uint8)))
+        task.click = mock.Mock(return_value=True)
+        self.assertTrue(task._ocr_click("异色", np.zeros((450, 800, 3), dtype=np.uint8)))
+
     def test_scope_check_runs_before_confirm(self):
         """类型核对必须在点「确认」前、面板仍打开时执行。"""
         task = _task()
@@ -931,6 +1014,40 @@ class TestOpenFilterScrollsUp(unittest.TestCase):
         task.scroll_relative = mock.Mock()
         self.assertTrue(task._open_filter())
         task.scroll_relative.assert_not_called()
+
+
+class TestOcrMultilingual(unittest.TestCase):
+    """审查回归(P2)：画面 OCR 文本按 assets/lang 五语言匹配，不再硬编码简中。"""
+
+    def test_lang_data_has_all_locales(self):
+        lang_path = Path(__file__).resolve().parents[1] / "assets" / "lang" / "kibo_hut.json"
+        self.assertTrue(lang_path.exists(), "assets/lang/kibo_hut.json 必须存在")
+        data = json.loads(lang_path.read_text(encoding="utf-8"))
+        for key in ("shiny", "star_color", "flash", "confirm", "evolve_title", "click_continue", "click_end"):
+            self.assertIn(key, data)
+            for locale in ("zh_CN", "zh_TW", "en_US", "ja_JP", "ko_KR"):
+                self.assertIn(locale, data[key], f"{key} 缺少 {locale}")
+
+    def test_ocr_match_uses_all_locales(self):
+        from src.data.lang import LangAccessor
+
+        task = _task()
+        task.lang = LangAccessor("en_US")
+        matches = task._ocr_match("异色")
+        self.assertTrue(matches)
+        rendered = " ".join(str(m) for m in matches)
+        # 简中与英文都应在匹配规则里（跨区服识别）。
+        self.assertIn("异色", rendered)
+        self.assertIn("Shiny", rendered)
+
+    def test_evolve_title_texts_all_locales(self):
+        from src.data.lang import LangAccessor
+
+        task = _task()
+        task.lang = LangAccessor("en_US")
+        texts = task._ocr_lang_texts("evolve_title")
+        self.assertIn("奇波成长", texts)
+        self.assertIn("Kibo Growth", texts)
 
 
 if __name__ == "__main__":
