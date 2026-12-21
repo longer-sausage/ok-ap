@@ -581,7 +581,7 @@ class TestRunEvolve(unittest.TestCase):
         task.info_set = mock.Mock()
         # 审查回归：tr 用原文映射，让断言能按具体键校验，避免 mock.ANY
         # 让「已进化次数」与「结果未知次数」两条断言被同一次调用满足。
-        task.tr = lambda text: text
+        task.tr = lambda message: message
         task._try_enter_hut = mock.Mock(return_value=True)
         task._wait_grid_settled = mock.Mock()
         task.next_frame = mock.Mock(return_value=np.full((450, 800, 3), (180, 200, 190), dtype=np.uint8))

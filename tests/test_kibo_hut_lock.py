@@ -380,7 +380,7 @@ class TestAttributeCounter(unittest.TestCase):
         task.config_float = mock.Mock(return_value=0.1)
         task.info_set = mock.Mock()
         task.log_info = mock.Mock()
-        task.tr = lambda text: text
+        task.tr = lambda message: message
         # 用不同的上锁/解锁计数（2 上锁、1 解锁），确保两个键分别上报：
         # 若都写到同一键，按具体键的断言必然失败。
         actions = iter([SLOT_LOCKED, SLOT_LOCKED, SLOT_UNLOCKED, SLOT_UNCHANGED])
