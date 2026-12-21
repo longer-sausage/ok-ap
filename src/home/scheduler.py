@@ -350,11 +350,16 @@ class TerminalScheduler:
         visible: Counter[HomeBuilding],
         *,
         refreshed_short_rids: set[str] | None = None,
+        skipped_recipes: set[tuple[str, int, str]] | None = None,
+        cooling_buildings: set[HomeBuilding] | None = None,
     ) -> _DispatchOutcome:
         """Dispatch parallel batches across buildings (both ordinary workshops and forge)."""
         outcome = _DispatchOutcome()
-        pending = self._select_wave_jobs(plan.jobs)
-        full: set[HomeBuilding] = set()
+        skipped = set() if skipped_recipes is None else skipped_recipes
+        pending = [
+            j for j in self._select_wave_jobs(plan.jobs) if (j.recipe_kind, j.recipe_id, j.recipe_key) not in skipped
+        ]
+        full: set[HomeBuilding] = set(cooling_buildings) if cooling_buildings else set()
         saw_short = False
         refreshed = set() if refreshed_short_rids is None else refreshed_short_rids
 
@@ -439,18 +444,27 @@ class TerminalScheduler:
                     full.add(building)
                 continue
 
-            if res.status in (EnqueueStatus.RECIPE_LOCKED, EnqueueStatus.RECIPE_NOT_FOUND):
-                status_text = "该套装或难度尚未解锁" if res.status is EnqueueStatus.RECIPE_LOCKED else "未找到配方"
+            if res.status is EnqueueStatus.RECIPE_LOCKED:
                 with self.store.edit() as st:
                     for req in st.requests:
                         if req.id in job.request_ids:
                             if job.recipe_key and job.recipe_key not in req.locked_recipes:
                                 req.locked_recipes.append(job.recipe_key)
-                            req.status = status_text
-                self.task.log_warning(f"{building.value}: {res.detail or status_text}")
+                            req.status = "该套装或难度尚未解锁"
+                self.task.log_warning(f"{building.value}: {res.detail or '该套装或难度尚未解锁'}")
                 pending.remove(job)
                 if job.recipe_kind == "forge":
                     outcome.replan_needed = True
+                continue
+
+            if res.status is EnqueueStatus.RECIPE_NOT_FOUND:
+                with self.store.edit() as st:
+                    for req in st.requests:
+                        if req.id in job.request_ids:
+                            req.status = "未找到配方"
+                self.task.log_warning(f"{building.value}: {res.detail or '未找到配方'}")
+                skipped.add((job.recipe_kind, job.recipe_id, job.recipe_key))
+                pending.remove(job)
                 continue
 
             if res.status is EnqueueStatus.INSUFFICIENT_MATERIALS:
@@ -562,15 +576,16 @@ class TerminalScheduler:
                     self.task.sleep(min(10, delay))
                     continue
                 claim_home(self.task)
+                now = time.time()
                 with self.store.edit(account=state.account) as current:
                     if self._wave_changed(current, state):
                         raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
                     current.running = [
                         b
                         for b in current.running
-                        if b.verify_output or (not include_equipment and b.recipe_kind == "forge")
+                        if b.verify_output or (not include_equipment and b.recipe_kind == "forge") or b.eta_at > now
                     ]
-                    current.next_check = current._compute_next_check(time.time())
+                    current.next_check = current._compute_next_check(now)
                     if not current.running and not current.uncertain:
                         current.wave_stock = None
                     still_uncertain = bool(current.uncertain)
@@ -675,28 +690,43 @@ class TerminalScheduler:
         """Advance at most one production wave (items and/or equipment)."""
         state = self.store.read()
         active_running = state.running if include_equipment else [b for b in state.running if b.recipe_kind == "item"]
+        cooling_buildings: set[HomeBuilding] = set()
         if active_running:
             if refresh:
                 with self.store.edit(account=state.account) as current:
                     if current.running:
                         current.mark_stale()
                 state = self.store.read()
-            return self._finish_wave(
-                state,
-                threshold=threshold,
-                should_yield=should_yield,
-                include_equipment=include_equipment,
-            )
+            now = time.time()
+            if all(not b.verify_output and b.eta_at > now for b in active_running):
+                cooling = {HomeBuilding(b.building) for b in active_running}
+                probe = state.plan_execution(include_equipment=include_equipment, check_freshness=False)
+                if any(not set(j.buildings) <= cooling for j in probe.jobs):
+                    cooling_buildings = cooling
+            if not cooling_buildings:
+                return self._finish_wave(
+                    state,
+                    threshold=threshold,
+                    should_yield=should_yield,
+                    include_equipment=include_equipment,
+                )
 
         self.issued.update(state.issued)
-        if refresh:
+        if refresh and not active_running:
             state = self.refresh()
-        elif state.deliver_after and not state.ready_to_deliver and not state.pending and not state.uncertain:
+        elif (
+            not active_running
+            and state.deliver_after
+            and not state.ready_to_deliver
+            and not state.pending
+            and not state.uncertain
+        ):
             state = self.refresh(replenish=False)
         if state.uncertain:
             raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
 
         refreshed_short_rids: set[str] = set()
+        skipped_recipes: set[tuple[str, int, str]] = set()
         for _ in range(32):
             plan = state.plan_execution(include_equipment=include_equipment)
             if plan.needed_fresh_tabs:
@@ -713,7 +743,20 @@ class TerminalScheduler:
                     raise HomeReadError(self.task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
                 continue
 
-            if not plan.jobs:
+            runnable_jobs = [
+                j
+                for j in plan.jobs
+                if not set(j.buildings) <= cooling_buildings
+                and (j.recipe_kind, j.recipe_id, j.recipe_key) not in skipped_recipes
+            ]
+            if not runnable_jobs:
+                if cooling_buildings:
+                    return self._finish_wave(
+                        self.store.read(),
+                        threshold=threshold,
+                        should_yield=should_yield,
+                        include_equipment=include_equipment,
+                    )
                 if plan.blocked_request_ids:
                     with self.store.edit(account=state.account) as current:
                         for req in current.requests:
@@ -721,16 +764,25 @@ class TerminalScheduler:
                                 req.status = "该套装或难度尚未解锁"
                             elif req.id in plan.blocked_request_ids:
                                 req.status = "原材料不足"
+                if skipped_recipes:
+                    raise HomeReadError(self.task.tr("没有可用的建筑、空位或原料，已保留请求。"))
                 relevant_pending = state.pending if include_equipment else state.item_requests
                 if relevant_pending:
                     self.task.log_warning(self.task.tr("原料不足，已保留请求。"))
                 return Visit(blocked=bool(relevant_pending))
 
-            visible = self._index(plan.jobs)
+            visible = self._index(runnable_jobs)
             available = state.stock - state.delivery
             available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS)
 
-            dispatched = self._dispatch(plan, available, visible, refreshed_short_rids=refreshed_short_rids)
+            dispatched = self._dispatch(
+                replace(plan, jobs=runnable_jobs),
+                available,
+                visible,
+                refreshed_short_rids=refreshed_short_rids,
+                skipped_recipes=skipped_recipes,
+                cooling_buildings=cooling_buildings,
+            )
             if dispatched.active:
                 return self._finish_wave(
                     self.store.read(),
@@ -743,6 +795,13 @@ class TerminalScheduler:
             if dispatched.replan_needed:
                 state = self.store.read()
                 continue
+            if cooling_buildings:
+                return self._finish_wave(
+                    self.store.read(),
+                    threshold=threshold,
+                    should_yield=should_yield,
+                    include_equipment=include_equipment,
+                )
             if dispatched.short_only:
                 self.task.log_warning(self.task.tr("原料不足，已保留请求。"))
                 return Visit(blocked=True)

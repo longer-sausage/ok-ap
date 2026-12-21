@@ -2895,6 +2895,125 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(final.running, [])
         self.assertEqual(final.next_check, 0.0)
 
+    def test_recipe_not_found_does_not_persist_locked_recipes_and_skips_within_visit(self):
+        # 50130 has only one candidate (searing_guard_4). A transient RECIPE_NOT_FOUND must NOT lock it across visits.
+        with self.store.edit() as state:
+            state.request_equipment(50130, 1, verify_output=False)
+
+        self.worker.enqueue.side_effect = None
+        self.worker.enqueue.return_value = EnqueueResult(EnqueueStatus.RECIPE_NOT_FOUND, detail="transient miss")
+        with self.assertRaises(HomeReadError):
+            self.runner.advance(threshold=0)
+        after = self.store.read()
+        self.assertEqual(len(after.equip_requests), 1)
+        self.assertEqual(after.equip_requests[0].locked_recipes, [])
+        self.assertEqual(after.equip_requests[0].status, "未找到配方")
+        replan = after.plan_execution()
+        self.assertEqual(replan.locked_request_ids, set())
+        self.assertEqual(len(replan.jobs), 1)
+
+        # Within a single visit where another job triggers a replan, 50130 is skipped rather than re-searched.
+        with self.store.edit() as state:
+            state.apply_full_scan({WOOD: 3})
+            state.request(BOARD, 1, verify_output=True)
+        forge_attempts = 0
+        board_short_once = False
+
+        def mixed_enqueue(job, *, before_start=None):
+            nonlocal forge_attempts, board_short_once
+            if job.target == 50130:
+                forge_attempts += 1
+                return EnqueueResult(EnqueueStatus.RECIPE_NOT_FOUND, detail="transient miss")
+            if job.target == BOARD and not board_short_once:
+                board_short_once = True
+                return EnqueueResult(EnqueueStatus.INSUFFICIENT_MATERIALS, detail="stale wood")
+            return self._enqueue(job, before_start=before_start)
+
+        self.worker.enqueue.side_effect = mixed_enqueue
+        self.scan.return_value = {WOOD: 3}
+        visit = self.runner.advance(threshold=0)
+        self.assertTrue(visit.progressed or visit.check_at)
+        self.assertEqual(forge_attempts, 1)
+        self.assertEqual(self.store.read().equip_requests[0].locked_recipes, [])
+
+        # Next visit succeeds once recognition recovers.
+        self.worker.enqueue.side_effect = self._enqueue
+        with self.store.edit() as state:
+            state.running.clear()
+            state.requests = [r for r in state.requests if r.target == 50130]
+        self.assertTrue(self.runner.run())
+        self.assertEqual(self.store.read().equip_requests, [])
+
+    def test_unverified_multi_building_cooldown_preserves_unexpired_batches_and_refills_due_building(self):
+        # 1200020 (Workshop, limit 100, 40s/unit -> 4000s/slot) + 1400101 (Mill, limit 500, 3s/unit -> 1500s/slot).
+        with self.store.edit() as state:
+            state.request(1200020, 401, verify_output=False)
+            state.request(1400101, 2001, verify_output=False)
+
+        now_box = [1000.0]
+        slots_used: Counter[HomeBuilding] = Counter()
+        opened_buildings: list[HomeBuilding] = []
+
+        def enqueue_limited(job, *, before_start=None):
+            b = job.buildings[0]
+            opened_buildings.append(b)
+            if slots_used[b] >= QUEUE_CAPACITY:
+                return EnqueueResult(EnqueueStatus.QUEUE_FULL)
+            now_box[0] += 2.0
+            qty = min(job.quantity, job.batch_limit or job.quantity)
+            assert before_start is not None
+            before_start(qty)
+            slot = slots_used[b]
+            slots_used[b] += 1
+            self.started.append((job.target, qty))
+            return EnqueueResult(
+                EnqueueStatus.ENQUEUED,
+                quantity=qty,
+                slot=slot,
+                eta_seconds=job.seconds_per_unit * qty,
+            )
+
+        self.worker.enqueue.side_effect = enqueue_limited
+        with (
+            patch("src.home.terminal.time.time", side_effect=lambda: now_box[0]),
+            patch("src.home.scheduler.time.time", side_effect=lambda: now_box[0]),
+        ):
+            # Wave 1 fills 4 Workshop slots + 4 Mill slots; 1 remaining each.
+            visit1 = self.runner.advance(threshold=0)
+            after1 = self.store.read()
+            self.assertEqual(len(after1.running), 8)
+            mill_etas = [b.eta_at for b in after1.running if b.building == HomeBuilding.MILL.value]
+            ws_etas = [b.eta_at for b in after1.running if b.building == HomeBuilding.WORKSHOP.value]
+            self.assertEqual(visit1.check_at, min(mill_etas))
+
+            # Advance until all Mill slots are due, while Workshop slots are still ~2500s away.
+            now_box[0] = max(mill_etas) + 1.0
+            slots_used[HomeBuilding.MILL] = 0
+            visit2 = self.runner.advance(threshold=0)
+            self.assertTrue(visit2.progressed)
+            after2 = self.store.read()
+            # Workshop's 4 unexpired cooldown batches remain intact; only Mill's expired batches were pruned.
+            self.assertEqual(len(after2.running), 4)
+            self.assertTrue(all(b.building == HomeBuilding.WORKSHOP.value for b in after2.running))
+            self.assertEqual(after2.next_check, min(ws_etas))
+
+            # Immediate next advance dispatches ONLY Mill's final 1 unit without revisiting cooling Workshop.
+            opened_buildings.clear()
+            visit3 = self.runner.advance(threshold=0)
+            self.assertEqual(opened_buildings, [HomeBuilding.MILL])
+            self.assertEqual(visit3.check_at, min(ws_etas))
+            after3 = self.store.read()
+            self.assertEqual([(r.target, r.queued, r.remaining) for r in after3.pending], [(1200020, 400, 1)])
+
+            # Advance past Workshop expiry: clears Workshop batches and finishes 1200020's final 1 unit.
+            now_box[0] = max(ws_etas) + 1.0
+            slots_used[HomeBuilding.WORKSHOP] = 0
+            self.assertTrue(self.runner.run())
+        final = self.store.read()
+        self.assertEqual(final.pending, [])
+        self.assertEqual(final.running, [])
+        self.assertEqual(final.next_check, 0.0)
+
     def test_mixed_wave_idle_forge_not_stalled_by_unreplannable_item(self):
         # Subcase 1: BOARD (WOOD=0) + CLOUD_RING, both Workbench and Forge idle -> clears both and replans forge.
         with self.store.edit() as state:
