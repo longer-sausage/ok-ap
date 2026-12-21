@@ -181,7 +181,7 @@ Promise 是本次运行中的回访请求。`Run` 在内存中保存成员、下
 
 | 成员 | 交接行为 |
 | --- | --- |
-| 默认巡游 | [PatrolScheduler](../../src/patrol/scheduler.py) 逐点更新实时进度，手动跳过在点位完成后生效。只在子路线之间让位，用 `next_subroute` 指明下一条子路线。巡游报告独立保存，启动时不读取报告 |
+| 默认巡游 | [PatrolScheduler](../../src/patrol/scheduler.py) 逐点更新实时进度，手动跳过在点位完成后生效。只在子路线之间让位，用 `next_subroute` 指明下一条子路线。巡游报告独立保存，调度不读取报告续跑 |
 | 默认路线 | [DefaultScheduler](../../src/route/default_scheduler.py) 完成子路线后可让位。只有一条子路线时等待整项结束 |
 | 刷闪、收集 | 战斗、长按、传送和拾取确认期间不切换成员。发现闪光沿用 `RoutePause` 停止执行 |
 | 自定义路线或巡游 | 每次执行重新加载目标的 `meta.py`。接管 `run()` 的脚本自行决定是否调用 `queue_context` 让位 |
