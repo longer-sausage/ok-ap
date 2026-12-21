@@ -7,14 +7,21 @@ from dataclasses import dataclass, replace
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
-from src.data.home_orders import FOOD_PRIORITIES, output_ids
+from src.data.home_orders import FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids
 from src.data.page import page_home
 from src.home import market, planning, waves
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgeRunner, ForgeRunResult, ForgeStatus
 from src.home.harvest import claim_home
 from src.home.inventory import HomeInventory
-from src.home.planner import PARTICLES, Batch, plan_orders
+from src.home.planner import (
+    PARTICLES,
+    Batch,
+    forging_direct_intermediates,
+    max_forging_quantity,
+    max_ready_forging_quantity,
+    plan_orders,
+)
 from src.home.production import ProductionPanel
 from src.home.reading import HomeReadError
 from src.home.terminal import MAX_QUANTITY, EquipRequest, Slot, terminal_store
@@ -264,14 +271,16 @@ class TerminalRunner:
                         b,
                     ),
                 )
-            worker = self._open(building)
-            quantity = min(MAX_QUANTITY, job.recipe.batch_limit or MAX_QUANTITY, job.available(available))
+            quantity = min(MAX_QUANTITY, job.available(available))
+            if (limit := job.recipe.batch_limit) is not None:
+                quantity = min(quantity, limit)
             if job.price:
                 seconds = job.expires - max(time.time(), free_at[building])
                 quantity = min(quantity, int(seconds / max(1, job.recipe.seconds)))
                 if quantity < 1:
                     pending.remove(job)
                     continue
+            worker = self._open(building)
             try:
                 running = worker.enqueue(
                     replace(job, quantity=quantity),
@@ -391,11 +400,17 @@ class TerminalRunner:
         self.task.log_info(self.task.tr("已停止。下次运行时会继续处理已开工的批次。"))
         return Visit(remaining=state.running.total())
 
-    def advance(self, *, threshold=math.inf, should_yield=None, refresh=False, policy=None):
+    def advance(self, *, threshold=math.inf, should_yield=None, refresh=False, allow_equip_prep=False, policy=None):
         """Visit at most one production wave. A later visit rebuilds all UI coordinates."""
         state = self.store.read()
         if state.running:
-            return self._finish_wave(state, threshold=threshold, should_yield=should_yield)
+            visit = self._finish_wave(state, threshold=threshold, should_yield=should_yield)
+            if not allow_equip_prep:
+                self._clear_equip_prep()
+            return visit
+        if not allow_equip_prep:
+            self._clear_equip_prep()
+            state = self.store.read()
         self.issued.update(state.issued)
         if any(r.expires and r.expires <= time.time() for r in state.pending):
             with self.store.edit() as state:
@@ -486,32 +501,157 @@ class TerminalRunner:
                             entry.status = ""
                             break
 
-    def _run_equipment(self) -> None:
+    @staticmethod
+    def _has_craftable_equipment_intermediates(entry: EquipRequest, skip_recipes: set[str]) -> bool:
+        target = EQUIPMENT_TARGETS_BY_ID[entry.item]
+        for cand in target.candidates:
+            if cand.recipe_key in skip_recipes:
+                continue
+            for slot in cand.recipe.ingredients:
+                for option in slot.options:
+                    if option.item.item_id in TERMINAL_RECIPES:
+                        return True
+        return False
+
+    def _clear_equip_prep(self, owner: str | None = None) -> None:
+        """Drop idle temporary equipment-prep requests without disturbing active waves."""
+        if not any(r.source == "equip" and (owner is None or r.owner == owner) for r in self.store.read().requests):
+            return
+        with self.store.edit() as current:
+            if current.running or current.uncertain:
+                return
+            kept = []
+            for r in current.requests:
+                if r.source == "equip" and (owner is None or r.owner == owner):
+                    if r.item in current.request_base:
+                        current.request_base[r.item] += r.done
+                    continue
+                kept.append(r)
+            if len(kept) != len(current.requests):
+                current.requests = kept
+                retained = {k for r in kept for k in output_ids(r.item)}
+                current.request_base = Counter({k: v for k, v in current.request_base.items() if k in retained})
+
+    def _prepare_equipment_materials(
+        self,
+        req: EquipRequest,
+        *,
+        skip_recipes: set[str],
+        allow_refresh: bool,
+    ) -> tuple[bool, bool]:
+        """Craft missing intermediate backpack inputs for ``req`` before or between forge waves."""
+        owner = f"equip:{req.item}"
+        self._clear_equip_prep(owner)
+        state = self.store.read()
+        if state.uncertain or state.running:
+            return False, False
+        if not state.updated or state.stale:
+            if not allow_refresh or not self._has_craftable_equipment_intermediates(req, skip_recipes):
+                return False, False
+            state = self.refresh(replenish=False)
+        if state.uncertain or state.running:
+            return False, False
+        entry = next((r for r in state.equip_requests if r.item == req.item), None)
+        if entry is None or entry.remaining <= 0:
+            return False, False
+
+        available = state._available_stock(for_equipment=True, include_equip=False)
+        target = EQUIPMENT_TARGETS_BY_ID[entry.item]
+        chosen_needs: Counter[int] = Counter()
+        for cand in target.candidates:
+            if cand.recipe_key in skip_recipes:
+                continue
+            ready = max_ready_forging_quantity(cand.recipe, available, limit=entry.remaining)
+            if ready >= entry.remaining:
+                return False, False
+            craftable = max_forging_quantity(cand.recipe, available, limit=entry.remaining)
+            if craftable <= ready:
+                continue
+            needs = forging_direct_intermediates(cand.recipe, craftable, available)
+            if needs:
+                chosen_needs = needs
+                break
+        if not chosen_needs:
+            return False, False
+
+        with self.store.edit() as current:
+            if current.uncertain or current.running:
+                return False, False
+            if any(r.source == "equip" and r.owner == owner for r in current.pending):
+                return False, False
+            for item_id, qty in chosen_needs.items():
+                current.request(item_id, qty, source="equip", kiln=False)
+                current.requests[-1].owner = owner
+
+        progressed = False
+        try:
+            for _ in self.task.loop(float("inf"), yield_frame=False):
+                self.task.executor.check_enabled()
+                visit = self.advance(allow_equip_prep=True)
+                if visit.remaining:
+                    return progressed, True
+                if visit.progressed:
+                    progressed = True
+                    continue
+                break
+        finally:
+            self._clear_equip_prep(owner)
+        return progressed, False
+
+    def _run_equipment(self) -> bool:
         for req in self.store.read().equip_requests:
             self.task.executor.check_enabled()
-            state = self.store.read()
-            if req not in state.equip_requests:
-                continue
-            if any(r.needs_review for r in state.equip_requests):
-                raise HomeReadError(self.task.tr("批次待核对"))
-            result = self._forge_one(req, state.delivery)
-            if result.status is ForgeStatus.COMPLETED:
-                continue
-            if result.status in (
-                ForgeStatus.OUT_OF_MATERIALS,
-                ForgeStatus.RECIPE_LOCKED,
-                ForgeStatus.RECIPE_NOT_FOUND,
-            ):
-                self.task.log_warning(f"{result.equipment.item.name}: {self.task.tr(result.status.value)}")
-                continue
-            raise HomeReadError(self.task.tr(result.status.value))
+            skip_recipes: set[str] = set()
+            prepared_skip: frozenset[str] | None = None
+            if req.baseline is None:
+                progressed, paused = self._prepare_equipment_materials(
+                    req, skip_recipes=skip_recipes, allow_refresh=False
+                )
+                if paused:
+                    return False
+                if progressed:
+                    prepared_skip = frozenset(skip_recipes)
+            for _ in self.task.loop(float("inf"), yield_frame=False):
+                self.task.executor.check_enabled()
+                state = self.store.read()
+                current = next((r for r in state.equip_requests if r.item == req.item), None)
+                if current is None:
+                    break
+                if any(r.needs_review for r in state.equip_requests):
+                    raise HomeReadError(self.task.tr("批次待核对"))
+                result = self._forge_one(current, state.delivery)
+                skip_recipes.update(result.locked_recipes)
+                if result.status is ForgeStatus.COMPLETED:
+                    break
+                if result.status is ForgeStatus.OUT_OF_MATERIALS:
+                    if result.started > 0:
+                        prepared_skip = None
+                    current_skip = frozenset(skip_recipes)
+                    if prepared_skip != current_skip:
+                        progressed, paused = self._prepare_equipment_materials(
+                            current, skip_recipes=skip_recipes, allow_refresh=True
+                        )
+                        if paused:
+                            return False
+                        if progressed:
+                            prepared_skip = current_skip
+                            continue
+                    self.task.log_warning(f"{result.equipment.item.name}: {self.task.tr(result.status.value)}")
+                    break
+                if result.status in (ForgeStatus.RECIPE_LOCKED, ForgeStatus.RECIPE_NOT_FOUND):
+                    self.task.log_warning(f"{result.equipment.item.name}: {self.task.tr(result.status.value)}")
+                    break
+                raise HomeReadError(self.task.tr(result.status.value))
+        return True
 
     def run(self, *, refresh=False, include_equipment=True) -> bool:
         """Return False when an unfinished confirmed wave needs another visit."""
+        self._clear_equip_prep()
         state = self.store.read()
         if include_equipment and any(r.needs_review for r in state.equip_requests):
             if state.running:
                 self._finish_wave(state)
+                self._clear_equip_prep()
             raise HomeReadError(self.task.tr("批次待核对"))
         if refresh or state.has_item_work or state.deliver_after:
             for _ in self.task.loop(float("inf"), yield_frame=False):
@@ -522,6 +662,4 @@ class TerminalRunner:
                     return False
                 if not visit.progressed:
                     break
-        if include_equipment:
-            self._run_equipment()
-        return True
+        return not include_equipment or self._run_equipment()

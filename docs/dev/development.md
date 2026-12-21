@@ -538,8 +538,13 @@ META = {"name": "悬停巡游", "scheduler": Survey}
 停止或异常退出后重新启动，管理页和超级队列都从第一条子路线起飞。
 每次通过 `local_package` 加载当前作品，覆盖 `run()` 的策略自行管理执行顺序。
 报告中的 `completed_segments` 记录已完成点，轨迹、发现和耗时按每次执行独立保存。
+`started`/`finished` 是带本地时区的 ISO 时间，`Progress` 的
+`started`/`finished` 和报告一致，管理页状态行据此显示开始和结束时间。
 GUI 读取任务发布的 `Progress` 快照。地图、报告和工坊预览共用世界坐标投影。
 运行结束后可通过 `task.progress.report` 取得报告目录。
+重启后巡游管理页用 `latest_report` 从匹配当前路线文档的最近报告中
+重建 `Progress` 显示，只用于查看，不参与调度。
+报告中的 `subroute` 是 1 起始的子路线号，旧报告缺失时按当前路段或最后完成点推断。
 
 ### 路线导航与类型扩展
 
@@ -1063,6 +1068,150 @@ META = {
 ```
 
 在「战斗方案」刷新并选择「星临者首发」。`SkillStarborn` 继承 `Starborn`，因此界面会检查星临者的头像绑定。至少有一张可读取的已绑定头像时显示已绑定。缺少模板时仍可保存选择，随后到「角色管理」补齐。
+
+### 战斗音效触发
+
+在设置的「声音检测」里开启「使用声音检测」后，调度器可以在 `run()` 中调用
+`combat.listen_audio(*templates)`，一次注册本场需要的全部样例。设置默认关闭，在下次入战时读取。
+关闭时接口返回 `None`，方案按自己的定时流程处理。
+监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
+子会话监听使用本场 Windows 授权，随监听结束撤销。
+子会话的游戏音频通过现有 Agent 连接传给宿主，信任范围是同一 Windows 账户。
+声音检测开关控制 OK-AP 的战斗调度。
+采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
+
+#### 制作音效模板
+
+多次触发目标动作，从游戏音频中截取最有辨识度的短声。可以先试 80 到 250 ms。
+`AudioTemplate.from_wav()` 接受 PCM16 单声道或双声道 WAV，
+采样率为 16 至 96 kHz，时长为 60 ms 至 1.5 秒。
+已有内存采样时，可用 `AudioTemplate.from_samples()` 传入范围为 `[-1, 1]` 的单声道浮点采样和采样率。
+
+用另外几次目标动作复核命中，再用普通攻击、背景音乐和人物语音检查误触发。
+如果目标声和对照声音的分数重叠，优先重新选取片段。`threshold` 控制最低匹配分数，`cooldown`
+控制同一模板两次触发之间的最短秒数。
+
+在仓库根目录用项目环境运行下面示例，将 `cue.wav` 换成裁好的音效，将 `my_plan` 换成战斗方案目录名。
+导出的 `.npz` 保存在方案的 `audio/` 子目录，可通过
+`AudioTemplate.from_fingerprint()` 加载。
+
+```python
+from pathlib import Path
+
+import numpy as np
+
+from src.audio.matching import SAMPLE_RATE, AudioTemplate, _BINS, _HOP, _WINDOW
+
+template = AudioTemplate.from_wav(
+    "example_cue", Path("cue.wav"), threshold=0.85, cooldown=0.25
+)
+plan_audio = Path("user_data/combat/my_plan/audio")
+plan_audio.mkdir(parents=True, exist_ok=True)
+output = plan_audio / f"{template.name}.npz"
+np.savez_compressed(
+    output,
+    version=1,
+    name=template.name,
+    spectrum=template.spectrum,
+    threshold=template.threshold,
+    cooldown=template.cooldown,
+    match_sample_rate=SAMPLE_RATE,
+    window_samples=_WINDOW,
+    hop_samples=_HOP,
+    bins=(_BINS.start, _BINS.stop),
+)
+AudioTemplate.from_fingerprint(output)
+```
+
+#### 千代示例
+
+按上节步骤从实机声音制作两份模板，放在战斗方案自己的 `audio/` 子目录。
+制作普攻末段模板时，将 `from_wav()` 的 `name` 设为 `chiyo_normal_finisher`。
+制作二段蓄力模板时，将 `name` 设为 `chiyo_charge_2`。
+导出脚本用该名称生成 `.npz` 文件名，同时写入文件内部供 `poll()` 查询。
+将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
+二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
+以下是实测用的文件名和参考参数。
+
+- `chiyo_normal_finisher.npz` 对应普攻最后一段，片段长 230 ms，阈值 0.827。
+- `chiyo_charge_2.npz` 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
+
+在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
+下面演示没有通过 E 或 R 获得加速时的普攻分支。
+进入尾刀识别后最多等待 7 秒、输入 14 次普攻，开场普攻单独计数。
+`normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
+
+```python
+from pathlib import Path
+from time import perf_counter, sleep
+
+from src.audio.matching import AudioTemplate
+from src.interaction.key import release_held_input
+
+FINISHER = "chiyo_normal_finisher"
+CHARGE_TWO = "chiyo_charge_2"
+PLAN_AUDIO = Path(__file__).with_name("audio")
+
+
+def listen_for_chiyo(combat):
+    if not combat.audio_enabled:
+        return None
+    try:
+        finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
+        charge_two = AudioTemplate.from_fingerprint(
+            PLAN_AUDIO / f"{CHARGE_TWO}.npz"
+        )
+        if (finisher.name, charge_two.name) != (FINISHER, CHARGE_TWO):
+            raise ValueError("请按文档设置两个模板的内部名称")
+    except (OSError, ValueError) as exc:
+        combat.task.log_info(f"无法加载千代音效模板，使用定时蓄力。{exc}")
+        return None
+    return combat.listen_audio(finisher, charge_two)
+
+
+def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
+    if audio is None:
+        return chiyo.hold_attack(normal_hold)
+
+    first_press = None
+    next_attack = 0.0
+    attacks_sent = 0
+    max_hold = normal_hold
+
+    for _ in chiyo.action_frames(7.0):
+        if (
+            first_press is not None
+            and audio.poll(FINISHER, since=first_press) is not None
+        ):
+            max_hold = fast_hold
+            break
+        if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
+            continue
+
+        with chiyo.combat.input_lock:
+            interaction = chiyo.task.executor.interaction
+            try:
+                if interaction.mouse_down(key="left") is False:
+                    continue
+                if first_press is None:
+                    first_press = perf_counter()
+                sleep(chiyo.ATTACK_DOWN_TIME)
+            finally:
+                release_held_input(interaction, "left", mouse=True)
+        attacks_sent += 1
+        next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
+
+    return chiyo.hold_attack(
+        max_hold,
+        release_when=lambda pressed_at: (
+            audio.poll(CHARGE_TWO, since=pressed_at) is not None
+        ),
+    )
+```
+
+`poll()` 只消费新鲜命中，可用 `since` 排除输入确认前开始的声音。
+`ready`、`peak` 和 `error` 可用于检查是否收到采样、最新分块的峰值音量、采集故障。
+子会话的静音状态和应用自身的游戏音效设置需要在实机上验证。
 
 ## 自动收集
 

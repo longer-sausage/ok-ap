@@ -1208,7 +1208,8 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
     def _forge_ui(self, counts: list[int]) -> None:
         """Replay the game boundaries while keeping the runner, progress writes and ledger real."""
         self.claim = self.enterContext(patch("src.home.forge.claim_home"))
-        self.scan = self.enterContext(patch.object(HomeInventory, "scan"))
+        self.scheduler_claim = self.enterContext(patch("src.home.scheduler.claim_home"))
+        self.scan = self.enterContext(patch.object(HomeInventory, "scan", return_value=Counter()))
         self.count = self.enterContext(patch.object(HomeInventory, "count_equipment", side_effect=counts))
         self.enter = self.enterContext(patch.object(ForgeRunner, "_enter_forge", return_value=True))
         self.leave = self.enterContext(patch.object(ForgeRunner, "_leave_forge"))
@@ -1225,24 +1226,19 @@ class TerminalEquipmentBackendTests(unittest.TestCase):
             state.order(Counter({bronze: 35}), kiln=False, followup=[Order(bronze, 35)])
             state.request_equipment(50016, 2)
         self._forge_ui([0, 1])
-        self.scan.side_effect = [Counter({bronze: 45}), Counter({bronze: 35})]
+        self.scan.side_effect = [Counter({bronze: 45}), Counter({bronze: 35}), Counter({bronze: 35})]
         self.claim.side_effect = lambda _task: self.assertTrue(self.store.read().stale)
         with patch.object(ForgePanel, "start_batch", return_value=1) as start:
             self.runner.run()
-        self.assertEqual(self.scan.call_args_list, [call({bronze}), call({bronze})])
+        self.assertEqual(self.scan.call_args_list, [call({bronze}), call({bronze}), call()])
         start.assert_called_once()
         self.assertEqual(start.call_args.args[1:], (FORGING_RECIPES["azure_thunder_guard_1"], 1, 4))
         state = self.store.read()
-        self.assertTrue(state.stale)
+        self.assertFalse(state.stale)
         self.assertEqual(state.delivery, {bronze: 35})
+        self.assertEqual(state.stock[bronze], 35)
         self.assertEqual(state.equip_requests[0].status, ForgeStatus.OUT_OF_MATERIALS.value)
         self.assertEqual(state.equip_requests[0].done, 1)
-        self.scan.side_effect = [Counter({bronze: 35})]
-        with patch("src.home.scheduler.claim_home"):
-            self.runner.advance()
-        self.scan.assert_called_with()
-        self.assertFalse(self.store.read().stale)
-        self.assertEqual(self.store.read().stock[bronze], 35)
 
     def test_interrupted_first_claim_invalidates_ordinary_inventory_without_scanning(self) -> None:
         with self.store.edit() as state:

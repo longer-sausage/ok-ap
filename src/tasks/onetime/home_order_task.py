@@ -1,9 +1,15 @@
+from ok import WaitFailedException
+from ok.task.exceptions import CaptureBusyException, CaptureException
+
 from src.core.base_game_task import BaseGameTask
+from src.data.page import PageNotFoundError
 from src.home.harvest import claim_home
 from src.home.orders.board import OrderBoard
+from src.home.reading import HomeReadError
 from src.home.scheduler import TerminalRunner
 from src.home.terminal import terminal_store
 from src.icons import Icons
+from src.interaction.mouse import InputFocusError
 from src.tasks.account_session import check_terminal_account
 from src.tasks.queue_members import ReviewRequired
 
@@ -91,16 +97,43 @@ def submit_reserved_orders(task, board, store, *, submitted=None):
         if not state.ready_to_deliver:
             raise ReviewRequired(task.tr("运行记录已变化，请重新核对。"))
         expected = state.deliver_after
+        kiln = state.delivery_kiln
         state.deliver_after = 0
         state.delivery_kiln = None
         state.stale = True
 
+    ctx = vars(task).get("queue_context")
+    if ctx:
+        ctx.pending_review = task.tr("订单未全部确认交付，请核对看板和终端预留。")
+
     def acknowledge(order):
         with store.edit() as current:
             current.confirm_delivery(order)
+        if ctx and not current.delivery:
+            ctx.pending_review = ""
         if submitted is not None:
             task.info_set(task.tr("已提交订单"), submitted + expected - len(current.delivery_orders))
 
-    scan = board.scan(planned=state.delivery_orders, on_delivery=acknowledge)
+    try:
+        scan = board.scan(planned=state.delivery_orders, on_delivery=acknowledge)
+    except (
+        InputFocusError,
+        CaptureBusyException,
+        CaptureException,
+        PageNotFoundError,
+        WaitFailedException,
+        HomeReadError,
+        TimeoutError,
+    ) as exc:
+        # 开看板、识别首行时中断，且从未尝试交单。只恢复完全相同的预留，下次先重新查包。
+        if ctx and board.submission_started is False:
+            with store.edit() as current:
+                if current != state:
+                    raise ReviewRequired(task.tr("运行记录已变化，请重新核对。")) from exc
+                current.deliver_after = expected
+                current.delivery_kiln = kiln
+            ctx.pending_review = ""
+            ctx.replay_checkpoint = ctx.checkpoint
+        raise
     if scan.submitted != expected or store.read().delivery:
         raise ReviewRequired(task.tr("订单未全部确认交付，请核对看板和终端预留。"))

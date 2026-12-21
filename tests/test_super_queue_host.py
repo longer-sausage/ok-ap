@@ -15,6 +15,7 @@ import numpy as np
 from ok import Box, TaskDisabledException, WaitFailedException, og
 from ok.core.start_controller import StartController
 from ok.feature.FeatureSet import FeatureSet
+from ok.task.exceptions import CaptureBusyException, CaptureException, FinishedException
 from ok.ui.qt.kit.theme import Theme, theme
 from ok.ui.qt.tasks.ScheduleTaskTab import CreateScheduleTaskDialog, ScheduleTaskTab
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -24,6 +25,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QListView
 from src.account import store as accounts
 from src.config import config
 from src.core.base_game_task import BaseGameTask
+from src.core.base_mixin.runtime_mixin import FocusRecoveryFailed
 from src.core.user_data import queue_selection_file
 from src.data.feature_list import FeatureList
 from src.data.home_orders import FOOD_PRIORITIES, ITEM_RECIPES
@@ -34,8 +36,19 @@ from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.orders.board import BoardScan
 from src.home.planner import Order
 from src.home.terminal import Rule, Slot, TerminalStore, terminal_store
+from src.interaction.game_interaction import GameInteraction
+from src.interaction.key import InputReleaseError
+from src.interaction.mouse import InputFocusError
+from src.route.collect_scheduler import CollectScheduler
 from src.route.default_scheduler import DefaultScheduler, PointResult
-from src.route.navigation import RouteInputReleaseError, RouteNavigationError, RoutePathBlocked
+from src.route.navigation import (
+    RouteFocusError,
+    RouteInputReleaseError,
+    RouteKeys,
+    RouteNavigationError,
+    RoutePathBlocked,
+)
+from src.route.task import RecordingControl
 from src.super_queue.model import PRODUCTION, Member, Plan, Schedule
 from src.super_queue.scheduler import Defer, Done, Entry, Yield
 from src.super_queue.store import TimingStore, legacy_plans, load_plan, save_plan
@@ -89,6 +102,575 @@ class QueueFixture(unittest.TestCase):
         self.member = Member("task", next(iter(registered(self.executor))), options={"count": 4})
 
 
+class FocusRecoveryCase(QueueFixture):
+    def setUp(self):
+        super().setUp()
+        self.now = 0.0
+        self.host.active_time = lambda: self.now
+        self.executor.sleep.side_effect = self.advance
+        self.window = self.executor.device_manager.hwnd_window = SimpleNamespace(hwnd=42)
+        self.executor.exit_event = Event()
+        self.device = self.executor.interaction = Mock(
+            spec=GameInteraction, hwnd_window=self.window, has_held_inputs=False
+        )
+        self.focus = self.enterContext(patch("src.core.base_mixin.runtime_mixin.ensure_foreground", return_value=True))
+        self.lost = InputFocusError("lost", hwnd=42)
+        self.loading = object()
+        self.host.is_loading_screen = lambda frame: frame is self.loading
+        self.host._known_screen = Mock(side_effect=lambda frame: frame == "hud")
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def start(self, member):
+        self.host._load(Plan((member,), production=False))
+        return self.host.queue.acquire(member.id, time.time())
+
+    def test_drag_releases_before_reactivation_and_reprojects_after_partial_movement(self):
+        events = []
+        self.host.move = Mock()
+        self.enterContext(patch("src.core.base_mixin.map_mixin.require_foreground"))
+        self.enterContext(
+            patch("src.core.base_mixin.map_mixin.click_down", side_effect=lambda *_: events.append("down"))
+        )
+        self.enterContext(patch("src.core.base_mixin.map_mixin.click_up", side_effect=lambda *_: events.append("up")))
+        drag = self.enterContext(patch("src.core.base_mixin.map_mixin.smooth_drag"))
+        self.focus.side_effect = lambda hwnd, activate: events.append("activate" if activate else "verify") or True
+        point = SimpleNamespace(pixel=(0, 0))
+
+        def screen(x, y):
+            return SimpleNamespace(shape=(1080, 1920, 3), map_to_screen=lambda *_: (x, y), scale=1)
+
+        unknown = object()
+        locate = self.enterContext(patch("src.core.base_mixin.map_mixin.locate_map_view"))
+        locate.side_effect = lambda frame, area: None if frame is unknown else frame
+        target = screen(1000, 540)
+        for current in (target, screen(970, 1080)):
+            with self.subTest(already_visible=current is target):
+                events.clear()
+                drag.reset_mock()
+                drag.side_effect = [self.lost, None]
+                self.executor.next_frame.side_effect = [
+                    screen(2200, 540),
+                    None,
+                    self.loading,
+                    unknown,
+                    current,
+                    unknown,
+                    current,
+                    target,
+                ]
+                self.assertEqual(self.host._reveal_waypoint(object(), point), (1000, 540))
+                self.assertEqual(events[:4], ["down", "up", "activate", "activate"])
+                self.assertEqual(events.count("verify"), 1)
+                if current is target:
+                    self.assertEqual(drag.call_count, 1)
+                else:
+                    self.assertEqual(events[-2:], ["down", "up"])
+                    first, second = drag.call_args_list
+                    self.assertNotEqual(first.args[2], second.args[2])
+                    _, (x, y), end = second.args
+                    self.assertEqual(end, (x - 10, y - 324))
+
+    def test_safe_member_rechecks_focus_after_capture_and_reenters_same_run_once(self):
+        run = self.start(self.member)
+        events = []
+        self.child.queue_replay_safe = True
+        self.device.release_inputs.side_effect = lambda: events.append("released")
+        self.focus.side_effect = [False, False, True, False, True, True]
+        self.executor.next_frame.side_effect = ["hud", "hud"]
+
+        def execute():
+            events.append(self.child.queue_context.run)
+            if len(events) == 1:
+                raise self.lost
+
+        self.child.run.side_effect = execute
+        self.host._run_member(run)
+        self.assertEqual(events, [run, "released", run])
+        self.assertEqual(self.child.ensure_main.call_count, 2)
+        self.assertEqual(self.host._known_screen.call_count, 2)
+        self.assertEqual(self.host.queue.state.history[self.member.id].result, "done")
+        self.assertEqual(run.attempts, 0)
+        self.assertIsNone(self.host.queue_context)
+
+    def test_route_resumes_at_interrupted_subroute_only_when_replay_is_allowed(self):
+        starts = []
+        host = self.host
+        self.executor.next_frame.return_value = "hud"
+
+        class Demo(DefaultScheduler):
+            def begin_subroute(self, subroute, lap=1):
+                starts.append(subroute)
+                if starts == [0, 1]:
+                    raise InputFocusError("lost", hwnd=42)
+
+            def go_to_point(self, index, **kwargs):
+                pass
+
+        host.run_route = lambda route: Demo(host, route).run()
+        with (
+            patch("src.tasks.onetime.super_queue_task.route_store") as store,
+            patch("src.route.default_scheduler._route_subroutes") as subs,
+        ):
+            store.load.return_value = SimpleNamespace(runnable=True)
+            subs.return_value = [SimpleNamespace(points=[0]), SimpleNamespace(points=[1])]
+            run = self.start(Member("route", "demo"))
+            host._run_member(run)
+            self.assertEqual(host.queue.state.history[run.member_id].result, "failed")
+            self.assertTrue(self.focus.called)
+            self.assertEqual(starts, [0, 1])
+            starts.clear()
+            Demo.retry_blocked = True
+            run = self.start(Member("route", "demo"))
+            host._run_member(run)
+            self.assertEqual(starts, [0, 1, 1])
+            self.assertEqual(host.queue.state.history[run.member_id].result, "done")
+
+    def test_ambiguous_start_keeps_reservation_without_replaying_production(self):
+        self.host._load(Plan())
+
+        def start_batch(**kwargs):
+            with self.home.edit() as state:
+                state.snapshot({})
+                state.reserve_start(ITEM, 2)
+            raise self.lost
+
+        with patch("src.tasks.onetime.super_queue_task.TerminalRunner") as runner:
+            runner.return_value.advance.side_effect = start_batch
+            with self.assertRaisesRegex(ReviewRequired, "开工结果不明"):
+                self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
+            runner.return_value.advance.assert_called_once()
+        self.focus.assert_not_called()
+        self.assertEqual(self.home.read().uncertain[ITEM], 2)
+
+    def test_exhausted_map_recovery_uses_fresh_screen_before_member_retry(self):
+        self.child.queue_replay_safe = True
+        self.child._pan_map = Mock(side_effect=[self.lost] * 3)
+        self.child.is_loading_screen = Mock(return_value=False)
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        self.executor.next_frame.side_effect = [frame] * 5 + ["hud", frame]
+        view = SimpleNamespace(map_to_screen=lambda *_: (2000, 540), scale=1)
+        visible = SimpleNamespace(map_to_screen=lambda *_: (850, 540), scale=1)
+        self.child.run.side_effect = lambda: self.child._reveal_waypoint(object(), SimpleNamespace(pixel=(0, 0)))
+        with patch("src.core.base_mixin.map_mixin.locate_map_view", side_effect=[view] * 5 + [visible]):
+            self.host._run_member(self.start(self.member))
+        self.assertEqual(self.child._pan_map.call_count, 3)
+        self.host._known_screen.assert_called_once_with("hud")
+        self.assertEqual(self.child.run.call_count, 2)
+        self.assertEqual(self.host.queue.state.history[self.member.id].result, "done")
+
+    def test_position_read_after_interrupted_drag_rechecks_two_fresh_observations(self):
+        frame = np.zeros((108, 192, 3), np.uint8)
+        self.executor.next_frame.return_value = frame
+        self.host._pan_map = Mock(side_effect=self.lost)
+        self.host._map_text = Mock(return_value=[object()])
+        position = SimpleNamespace(area_id=1, x=2, z=3, heading_deg=4)
+
+        def read(*args, **kwargs):
+            self.advance(4)
+            return None if not self.host._pan_map.called else position
+
+        with (
+            patch("src.core.base_mixin.map_mixin.locate_map_view", return_value=True),
+            patch("src.core.base_mixin.map_mixin.locate_player", side_effect=read) as locate,
+        ):
+            self.assertIs(self.host._read_map_position(), position)
+        self.host._pan_map.assert_called_once()
+        self.assertEqual([c.kwargs["recentered"] for c in locate.call_args_list], [True, False, False])
+
+    def test_pause_before_recovery_does_not_activate_and_cancellation_wins(self):
+        self.host._paused = True
+        self.executor.sleep.side_effect = TaskDisabledException()
+        with self.assertRaises(TaskDisabledException):
+            self.host.recover_input_focus(self.lost, self.host._known_screen)
+        self.focus.assert_not_called()
+
+    def test_unavailable_focus_or_unknown_screen_stops_queue_without_second_member(self):
+        self.child.ensure_main.side_effect = self.lost
+        for focused in (False, True):
+            with self.subTest(focused=focused):
+                self.focus.return_value = focused
+                self.executor.next_frame.return_value = "unknown"
+                self.host.trial = True
+                self.host.pending_plan = Plan((self.member, Member("task", self.member.target)), production=False)
+                start = self.now
+                with self.assertRaises(FocusRecoveryFailed):
+                    self.host.run()
+                self.assertAlmostEqual(self.now - start, self.host.start_ensure_main_timeout, delta=0.11)
+                self.assertFalse(self.host._recovering_focus)
+                self.assertIsNone(self.host.queue_context)
+                self.assertEqual(self.host.snapshot.history[self.member.id].result, "stopped")
+                self.child.run.assert_not_called()
+        self.assertEqual(self.child.ensure_main.call_count, 2)
+
+    def test_target_change_during_capture_cancels_recovery(self):
+        run = self.start(self.member)
+        self.child.ensure_main.side_effect = self.lost
+
+        def capture():
+            self.window.hwnd = 99
+            return "hud"
+
+        self.executor.next_frame.side_effect = capture
+        with self.assertRaises(FocusRecoveryFailed):
+            self.host._run_member(run)
+        self.focus.assert_called_once_with(42, activate=True)
+        self.child.run.assert_not_called()
+
+    def test_failed_activation_before_map_drag_never_presses_mouse_or_reuses_coordinates(self):
+        point = SimpleNamespace(pixel=(0, 0))
+        frame = SimpleNamespace(shape=(1080, 1920, 3))
+        outside = SimpleNamespace(map_to_screen=lambda *_: (2200, 540))
+        inside = SimpleNamespace(map_to_screen=lambda *_: (1150, 550))
+        self.executor.next_frame.return_value = frame
+        with (
+            patch("src.core.base_mixin.map_mixin.locate_map_view", side_effect=[outside, inside, inside]),
+            patch("src.core.base_mixin.map_mixin.require_foreground", side_effect=self.lost),
+            patch("src.core.base_mixin.map_mixin.click_down") as down,
+        ):
+            self.assertEqual(self.host._reveal_waypoint(object(), point), (1150, 550))
+        down.assert_not_called()
+        self.device.move.assert_not_called()
+
+    def test_repeated_loss_after_restart_uses_backoff_and_allows_another_member(self):
+        run = self.start(self.member)
+        self.executor.next_frame.return_value = "hud"
+        self.child.ensure_main.side_effect = self.lost
+        self.host._run_member(run)
+        self.assertEqual(self.child.ensure_main.call_count, 2)
+        self.assertEqual(self.device.release_inputs.call_count, 2)
+        self.assertEqual((run.phase, run.attempts), ("retry", 1))
+        self.assertEqual(self.host._known_screen.call_count, 2)
+        self.assertIsNone(self.host.queue.select(run.due - 1))
+        self.assertEqual(self.host.queue.select(run.due), self.member.id)
+
+    def test_missing_target_release_error_and_cancellation_never_restart(self):
+        for error in (InputFocusError(), InputReleaseError(), FinishedException(), TaskDisabledException()):
+            with self.subTest(error=error):
+                self.child.run.reset_mock()
+                self.child.run.side_effect = error
+                self.child.queue_replay_safe = True
+                with self.assertRaises(type(error)):
+                    self.host._run_member(self.start(self.member))
+                self.child.run.assert_called_once()
+                self.focus.assert_not_called()
+
+    def test_non_replayable_failure_does_not_stop_the_next_member(self):
+        second = Member("task", self.member.target)
+        self.child.run.side_effect = [self.lost, None]
+        self.executor.next_frame.side_effect = [None, self.loading, "unknown", "hud"]
+        self.host.trial = True
+        self.host.pending_plan = Plan((self.member, second), production=False)
+        self.host.run()
+        self.assertEqual(self.child.run.call_count, 2)
+        self.assertEqual(self.host.snapshot.history[self.member.id].result, "failed")
+        self.assertEqual(self.host.snapshot.history[second.id].result, "done")
+        self.assertEqual(self.executor.next_frame.call_count, 4)
+
+    def test_pointer_mismatch_only_passively_verifies_before_fresh_entry(self):
+        self.child.ensure_main.side_effect = [InputFocusError("pointer", hwnd=42, activate=False), None]
+        self.executor.next_frame.side_effect = ["unknown", "hud"]
+        self.host._run_member(self.start(self.member))
+        self.assertEqual(self.focus.call_count, 3)
+        self.assertTrue(all(not c.kwargs["activate"] for c in self.focus.call_args_list))
+        self.child.run.assert_called_once()
+
+    def test_stall_cannot_allow_handoff_while_the_game_is_unfocused(self):
+        self.host.trial = True
+        self.host.start_ensure_main_timeout = 6
+        self.host.pending_plan = Plan(
+            (replace(self.member, stall_timeout=1), Member("task", self.member.target)), production=False
+        )
+        self.child.ensure_main.side_effect = self.lost
+        self.focus.return_value = False
+        with self.assertRaises(FocusRecoveryFailed):
+            self.host.run()
+        self.assertEqual(self.now, 6)
+        self.child.ensure_main.assert_called_once()
+        self.assertEqual(self.host.snapshot.history[self.member.id].result, "stopped")
+        self.child.run.assert_not_called()
+
+    def test_stall_during_recovery_is_counted_after_focus_is_verified(self):
+        self.child.ensure_main.side_effect = self.lost
+        self.focus.side_effect = lambda hwnd, activate: self.now > 4
+        self.executor.next_frame.return_value = "hud"
+        run = self.start(replace(self.member, stall_timeout=1, retries=0))
+        self.host._run_member(run)
+        self.assertGreater(run.active, 4)
+        self.child.ensure_main.assert_called_once()
+        self.host._known_screen.assert_called_once_with("hud")
+        self.assertIn("没有进展", self.host.queue.state.history[self.member.id].detail)
+
+    def test_focus_lost_in_popup_cleanup_does_not_replay_failed_task(self):
+        self.child.run.side_effect = TimeoutError("original")
+        self.executor.next_frame.side_effect = ["popup", "hud", "other"]
+        self.host._handle_bond_level_up = Mock(side_effect=[self.lost, False])
+        self.host._run_member(self.start(self.member))
+        self.assertEqual([c.args[0] for c in self.host._handle_bond_level_up.call_args_list], ["popup", "other"])
+        self.host._known_screen.assert_called_once_with("hud")
+        self.child.run.assert_called_once()
+        self.assertEqual(self.host.queue.state.history[self.member.id].detail, "original")
+
+    def test_trial_end_keeps_failure_detail_for_an_unfinished_retry(self):
+        second = Member("task", self.member.target)
+        self.child.ensure_main.side_effect = [PageNotFoundError("original"), None]
+        self.executor.next_frame.side_effect = ["popup", "hud", "hud"]
+        self.host._handle_bond_level_up = Mock(side_effect=[self.lost, False])
+        self.host.trial = True
+        self.host.pending_plan = Plan((self.member, second), production=False)
+        self.host.run()
+        history = self.host.snapshot.history
+        self.assertEqual((history[self.member.id].result, history[self.member.id].detail), ("failed", "original"))
+        self.assertEqual(history[second.id].result, "done")
+        self.child.run.assert_called_once()
+        self.assertFalse(self.host.snapshot.runs)
+
+    def test_route_refusal_uses_same_recovery_even_if_capture_stalls(self):
+        self.child.ensure_main.side_effect = [RouteFocusError("refused"), None]
+        self.executor.next_frame.side_effect = [CaptureBusyException(), TimeoutError(), CaptureException(), "hud"]
+        self.host._run_member(self.start(self.member))
+        self.assertEqual(self.executor.next_frame.call_count, 4)
+        self.child.run.assert_called_once()
+
+    def test_local_map_timeout_can_escalate_to_a_different_page(self):
+        self.child.queue_replay_safe = True
+        self.child.is_loading_screen = self.host.is_loading_screen
+        self.executor.next_frame.return_value = "hud"
+
+        def work():
+            if self.child.run.call_count == 1:
+                self.child.recover_input_focus(self.lost, lambda frame: False)
+
+        self.child.run.side_effect = work
+        self.host._run_member(self.start(self.member))
+        self.assertGreaterEqual(self.now, self.child.FOCUS_RECOVERY_TIMEOUT)
+        self.host._known_screen.assert_called_once_with("hud")
+        self.assertEqual(self.child.run.call_count, 2)
+        self.assertFalse(self.child._recovering_focus)
+
+    def test_recognizer_failure_does_not_bypass_verification(self):
+        self.child.queue_replay_safe = True
+        self.child.is_loading_screen = self.host.is_loading_screen
+        self.executor.next_frame.return_value = "hud"
+        self.host._known_screen.side_effect = [ValueError("resize"), False, True]
+
+        def work():
+            if self.child.run.call_count == 1:
+                self.child.recover_input_focus(self.lost, Mock(side_effect=ValueError("registration")))
+
+        self.child.run.side_effect = work
+        self.host._run_member(self.start(self.member))
+        self.assertEqual(self.host._known_screen.call_count, 3)
+        self.assertEqual(self.child.run.call_count, 2)
+
+    def test_unconfirmed_submission_prevents_every_handoff_including_skip(self):
+        for error in (self.lost, TimeoutError("missing receipt"), None):
+            with self.subTest(error=error):
+
+                def submit(error=error):
+                    ctx = self.child.queue_context
+                    ctx.pending_review = "missing receipt"
+                    self.host.skip_id = ctx.run.id
+                    if error:
+                        raise error
+
+                self.child.run.side_effect = submit
+                self.host.trial = True
+                self.host.pending_plan = Plan((self.member, Member("task", self.member.target)), production=False)
+                with self.assertRaisesRegex(ReviewRequired, "missing receipt"):
+                    self.host.run()
+                self.assertEqual(self.host.snapshot.history[self.member.id].detail, "missing receipt")
+                self.child.run.assert_called_once()
+                self.child.run.reset_mock()
+        self.focus.assert_not_called()
+        self.executor.next_frame.assert_not_called()
+
+    def test_partial_delivery_cannot_be_replayed_on_focus_loss(self):
+        card = Order(ITEM, 1)
+        with self.home.edit() as state:
+            state.snapshot({ITEM: 2})
+            state.order({ITEM: 2}, kiln=False, followup=[card, card])
+        self.host._load(Plan())
+
+        def submit(*, planned, on_delivery):
+            on_delivery(card)
+            raise self.lost
+
+        with patch("src.tasks.onetime.super_queue_task.OrderBoard") as board:
+            board.return_value.scan.side_effect = submit
+            with self.assertRaisesRegex(ReviewRequired, "确认交付"):
+                self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
+            board.return_value.scan.assert_called_once()
+        self.focus.assert_not_called()
+        self.assertEqual(self.home.read().delivery_orders, [card])
+        self.assertEqual(self.home.read().deliver_after, 0)
+
+    def test_focus_loss_opening_board_before_any_submission_rechecks_inventory(self):
+        card = Order(ITEM, 1)
+        with self.home.edit() as state:
+            state.snapshot({ITEM: 1})
+            state.order({ITEM: 1}, kiln=False, followup=[card])
+        self.host._load(Plan())
+        self.host.ui_ensure = Mock(side_effect=self.lost)
+        self.executor.next_frame.return_value = "hud"
+        with (
+            patch("src.home.scheduler.claim_home"),
+            patch("src.home.scheduler.HomeInventory.scan", return_value={ITEM: 1}) as inventory,
+            patch("src.home.orders.board.OrderBoard._submit") as submit,
+        ):
+            self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
+        self.host.ui_ensure.assert_called_once()
+        inventory.assert_called_once()
+        submit.assert_not_called()
+        self.assertTrue(self.home.read().ready_to_deliver)
+        self.assertEqual(self.home.read().delivery_orders, [card])
+        self.assertEqual(self.host.queue.state.history[PRODUCTION.id].result, "done")
+
+    def test_map_release_failure_wins_over_focus_and_keeps_the_queue_stopped(self):
+        self.host.move = Mock()
+        self.child.run.side_effect = lambda: self.host._pan_map(1920, 1080, 500, 0)
+        with (
+            patch("src.core.base_mixin.map_mixin.require_foreground"),
+            patch("src.core.base_mixin.map_mixin.click_down"),
+            patch("src.core.base_mixin.map_mixin.smooth_drag", side_effect=self.lost),
+            patch("src.core.base_mixin.map_mixin.click_up", side_effect=OSError("release failed")),
+            self.assertRaises(InputReleaseError),
+        ):
+            self.host._run_member(self.start(self.member))
+        self.focus.assert_not_called()
+        self.executor.next_frame.assert_not_called()
+
+    def test_cleanup_failure_stops_before_any_focus_or_screen_check(self):
+        self.child.run.side_effect = self.lost
+        self.device.release_inputs.side_effect = InputReleaseError("stuck w")
+        with self.assertRaises(InputReleaseError):
+            self.host._run_member(self.start(self.member))
+        self.focus.assert_not_called()
+        self.executor.next_frame.assert_not_called()
+        self.assertIsNone(self.host.queue_context)
+
+    def test_explicit_pause_on_failure_and_skip_survive_focus_recovery(self):
+        self.host.pause = Mock()
+        self.executor.next_frame.return_value = "hud"
+        self.child.run.side_effect = self.lost
+        self.host._run_member(self.start(replace(self.member, pause_on_failure=True)))
+        self.host.pause.assert_called_once()
+        self.child.queue_replay_safe = True
+        run = self.start(self.member)
+        self.host.skip_id = run.id
+        self.host._run_member(run)
+        self.assertEqual(self.child.run.call_count, 2)
+        self.assertEqual(self.host.queue.state.history[self.member.id].result, "skipped")
+        self.assertEqual(self.host._known_screen.call_count, 2)
+
+    def test_cancellation_propagates_during_recovery(self):
+        self.focus.return_value = False
+        self.executor.sleep.side_effect = TaskDisabledException()
+        self.child.ensure_main.side_effect = self.lost
+        with self.assertRaises(TaskDisabledException):
+            self.host._run_member(self.start(self.member))
+        self.assertFalse(self.host._recovering_focus)
+        self.child.run.assert_not_called()
+
+    def test_local_recovery_never_activates_editor_child_or_cloud_window(self):
+        for target, attr, value in (
+            (self.executor, "current_job", object()),
+            (self.window, "is_child_session", True),
+            (self.executor, "interaction", Mock()),
+        ):
+            with patch.object(target, attr, value, create=True), self.assertRaises(InputFocusError):
+                self.host.recover_input_focus(self.lost, self.host._known_screen)
+        self.focus.assert_not_called()
+
+    def test_pausing_route_waits_without_focus_error_and_resumes_when_refocused(self):
+        fg = [42]
+        self.device.hold_route_key = None
+        self.device.send_key_down.return_value = True
+        self.device.send_key_up.return_value = None
+        self.host.active_and_send_mouse_delta = Mock(return_value=True)
+        with (
+            patch("src.route.navigation.win32gui.GetForegroundWindow", side_effect=lambda: fg[0]),
+            patch("src.interaction.mouse.win32gui.GetForegroundWindow", side_effect=lambda: fg[0]),
+            RouteKeys(self.device, self.host._can_drive, on_blocked=self.host._handle_drive_blocked) as keys,
+        ):
+            keys.set("w")
+            self.assertEqual(keys.held, {"w"})
+            # 模拟点击队列 GUI 暂停按钮：应用窗口抢占前台且任务进入暂停。
+            fg[0] = 99
+            self.host._paused = True
+            keys.set("w")
+            self.assertFalse(keys.held)
+            self.assertFalse(self.host._route_turn(80, 0))
+            self.executor.sleep.assert_called_with(0.1)
+
+            def resume(_seconds):
+                fg[0] = 42
+                self.host._paused = False
+
+            self.executor.sleep.side_effect = resume
+            CollectScheduler(self.host, None)._require_focus()
+            self.assertTrue(self.host._can_drive())
+            keys.set("w")
+            self.assertEqual(keys.held, {"w"})
+        self.host.active_and_send_mouse_delta.assert_not_called()
+
+    def test_cancelling_route_preview_or_stopping_task_raises_disabled_instead_of_focus_error(self):
+        self.device.hold_route_key = None
+        self.device.send_key_down.return_value = True
+        self.device.send_key_up.return_value = None
+        self.host.active_and_send_mouse_delta = Mock(return_value=True)
+        with (
+            patch("src.route.navigation.win32gui.GetForegroundWindow", return_value=99),
+            patch("src.interaction.mouse.win32gui.GetForegroundWindow", return_value=99),
+        ):
+            control = RecordingControl()
+            control.cancel.set()
+            self.host._control = control
+            self.executor.current_job = SimpleNamespace(cancel_requested=True, ignore_pause=True, owner=None)
+            with (
+                RouteKeys(self.device, self.host._can_drive, on_blocked=self.host._handle_drive_blocked) as keys,
+                self.assertRaises(TaskDisabledException),
+            ):
+                keys.set("w")
+            with self.assertRaises(TaskDisabledException):
+                self.host._route_turn(80, 0)
+
+            self.host._control = None
+            self.executor.current_job = None
+            self.executor.current_task = self.host
+            self.host._enabled = False
+            with (
+                RouteKeys(self.device, self.host._can_drive, on_blocked=self.host._handle_drive_blocked) as keys,
+                self.assertRaises(TaskDisabledException),
+            ):
+                keys.set("w")
+            with self.assertRaises(TaskDisabledException):
+                self.host._route_turn(80, 0)
+
+    def test_route_drive_reports_focus_error_including_missing_hwnd(self):
+        self.device.hold_route_key = None
+        self.host.active_and_send_mouse_delta = Mock(return_value=True)
+        with (
+            patch("src.route.navigation.win32gui.GetForegroundWindow", return_value=99),
+            patch("src.interaction.mouse.win32gui.GetForegroundWindow", return_value=99),
+        ):
+            with (
+                RouteKeys(self.device, self.host._can_drive, on_blocked=self.host._handle_drive_blocked) as keys,
+                self.assertRaises(InputFocusError) as caught,
+            ):
+                keys.set("w")
+            self.assertEqual(caught.exception.hwnd, 42)
+            with self.assertRaises(InputFocusError) as caught:
+                self.host._route_turn(80, 0)
+            self.assertEqual(caught.exception.hwnd, 42)
+
+            self.executor.device_manager.hwnd_window = None
+            with self.assertRaises(InputFocusError) as caught:
+                self.host._route_turn(80, 0)
+            self.assertIsNone(caught.exception.hwnd)
+
+
 class QueueRecoveryCase(QueueFixture):
     """用真实页面图和模板回放队列成员交接，不向游戏发送输入。"""
 
@@ -135,6 +717,32 @@ class QueueRecoveryCase(QueueFixture):
 
         self.executor.next_frame.side_effect = capture
         task.click = task.send_key = record
+
+    def test_focus_recovery_detects_real_hud_and_does_not_repeat_previous_back_action(self):
+        window = self.executor.device_manager.hwnd_window = SimpleNamespace(hwnd=42)
+        self.executor.interaction = Mock(spec=GameInteraction, hwnd_window=window, has_held_inputs=False)
+        self.host.map_panel_visible = Mock(return_value=False)
+        self.host.ocr = Mock(return_value=[])
+        self.host._load(Plan((self.member,), production=False))
+        self.replay(
+            self.child,
+            [
+                (0, self.detail),
+                (0.1, None),
+                (0.3, self.blank),
+                (0.6, self.main),
+                (0.7, self.main),
+                (1.8, self.main),
+                (2.3, self.main),
+            ],
+        )
+        self.child.send_key = Mock(side_effect=InputFocusError("lost", hwnd=42))
+        with patch("src.core.base_mixin.runtime_mixin.ensure_foreground", return_value=True):
+            self.host._run_member(self.host.queue.acquire(self.member.id, time.time()))
+        self.child.send_key.assert_called_once()
+        self.child.run.assert_called_once()
+        self.assertEqual(self.now, 2.3)
+        self.assertEqual(self.host.queue.state.history[self.member.id].result, "done")
 
     def test_production_retry_leaves_each_layer_and_waits_for_stable_hud(self):
         host = self.host
@@ -660,6 +1268,7 @@ class HostCase(QueueFixture):
 
         def patrol(folder):
             try:
+                host.queue_context.replay_checkpoint = {"next_subroute": 1}
                 raise RouteNavigationError("lost position")
             finally:
                 events.append("released")
@@ -673,6 +1282,7 @@ class HostCase(QueueFixture):
         self.assertEqual(events, ["released", host.safe_box])
         self.assertEqual(host.next_frame.call_count, 2)
         self.assertEqual((run.phase, run.attempts), ("retry", 1))
+        self.assertEqual(run.checkpoint, {"next_subroute": 1})
         host.ensure_main.assert_called_once()
 
     def test_recovery_does_not_replay_a_task_or_disturb_protected_exits(self):
@@ -858,7 +1468,6 @@ class HostCase(QueueFixture):
             ledger.request(ITEM, 9)
         now = 0
         self.host.active_time = lambda: now
-        self.host._recover_bond_level_up = Mock()
         self.host._load(Plan())
         q = self.host.queue
         due = time.time()
@@ -1032,6 +1641,44 @@ class HostCase(QueueFixture):
         self.assertFalse(self.host.queue.state.runs)
         self.assertIsNone(self.host.queue.select(now + 300))
         self.assertEqual(self.host.queue.select(now + 86400), timed.id)
+
+    def test_transient_write_failure_retries_only_the_timing_write(self):
+        from src.super_queue.store import atomic_write
+
+        member = replace(self.member, cooldown=3600)
+        plan = Plan((member,), production=False)
+        writes = []
+
+        def save(path, payload):
+            writes.append(payload)
+            if len(writes) in (1, 3):
+                raise PermissionError("locked")
+            atomic_write(path, payload)
+
+        def work():
+            self.assertEqual(TimingStore(plan).load()[member.id].start, self.host.queue.state.history[member.id].start)
+
+        self.host._load(plan)
+        run = self.host.queue.acquire(member.id, time.time())
+        self.child.run.side_effect = work
+        with patch("src.super_queue.store.atomic_write", side_effect=save):
+            self.host._run_member(run)
+        self.assertEqual(len(writes), 4)
+        self.assertEqual(writes[::2], writes[1::2])
+        self.assertIsNotNone(TimingStore(plan).load()[member.id].end)
+        self.child.run.assert_called_once()
+        self.assertEqual(self.host.queue.state.history[member.id].result, "done")
+
+    def test_permanent_timing_failure_prevents_dispatch_and_still_clears_host(self):
+        member = replace(self.member, cooldown=300)
+        self.host.pending_plan = Plan((member,), production=False)
+        with patch("src.super_queue.store.atomic_write", side_effect=OSError("locked")), self.assertRaises(OSError):
+            self.host.run()
+        self.child.run.assert_not_called()
+        self.assertFalse(self.host.snapshot.runs)
+        self.assertIsNone(self.host._queue)
+        self.assertIsNone(self.host._timing)
+        self.assertIn("locked", self.host.snapshot.history[member.id].detail)
 
     def test_trial_ignores_and_preserves_formal_cooldown(self):
         member = replace(self.member, cooldown=3600)
