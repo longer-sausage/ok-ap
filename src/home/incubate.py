@@ -217,8 +217,8 @@ class HatchIncubator(HatchCollector):
 
     def _remember_icon(self, frame, band: Box, feature: FeatureList) -> Box | None:
         best = self.task.find_one(feature, box=band, frame=frame, threshold=0.55)
-        # 720p 时图标只有约 12 像素。相邻像素取均值可补偿缩放产生的半像素偏移。
-        if frame.shape[0] < 1080:
+        # 1080p 的勾选图标也只有约 18 像素。相邻像素取均值可补偿半像素偏移和高频噪声。
+        if frame.shape[0] <= 1080:
             for kernel in ((2, 1), (1, 2), (2, 2)):
                 match = self.task.find_one(
                     feature, box=band, frame=frame, threshold=0.55, frame_processor=partial(cv2.blur, ksize=kernel)
