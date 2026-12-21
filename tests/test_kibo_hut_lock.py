@@ -94,7 +94,7 @@ class TestGradeFromPixels(unittest.TestCase):
         pixels[:, :width] = (40, 80, 120)
         # 花体内部填充，按指定色相
         for h in hues:
-            bgr = cv2.cvtColor(np.uint8([[[h, 200, 200]]]), cv2.COLOR_HSV2BGR)[0, 0]
+            bgr = cv2.cvtColor(np.array([[[h, 200, 200]]], dtype=np.uint8), cv2.COLOR_HSV2BGR)[0, 0]
             pixels[3:17, :width] = bgr
         # 数值：纯金色，无深棕描边
         if digits:
@@ -361,7 +361,7 @@ class TestRareIcon(unittest.TestCase):
         """回归：异色淡紫兔子头饱和度低（实测均值约77），不能被漏检。"""
         pixels = self._blank()
         # 淡紫蓝 BGR，饱和度约 80（H≈120）
-        hsv = np.uint8([[[120, 80, 200]]])
+        hsv = np.array([[[120, 80, 200]]], dtype=np.uint8)
         bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]
         pixels[5:35, 5:35] = bgr
         self.assertTrue(is_rare_from_pixels(pixels))
@@ -375,7 +375,7 @@ class TestRareIcon(unittest.TestCase):
         """防呆需覆盖组合：闪光星+异色兔头同时出现仍判奇特（闪光异色）。"""
         pixels = self._blank()
         pixels[5:35, 5:18] = (40, 180, 240)  # 金色闪光星
-        hsv = np.uint8([[[120, 80, 200]]])
+        hsv = np.array([[[120, 80, 200]]], dtype=np.uint8)
         pixels[5:35, 20:35] = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]  # 淡紫异色
         self.assertTrue(is_rare_from_pixels(pixels))
 
@@ -573,6 +573,8 @@ class TestScanSlot(unittest.TestCase):
         ):
             grades, details = self.task._read_grade_info(self.frame)
         self.assertEqual(ocr.call_count, len(STAT_KEYS))
+        self.assertIsNotNone(grades)
+        assert grades is not None
         self.assertEqual(len(grades), len(STAT_KEYS))
         self.assertEqual(len(details), len(STAT_KEYS))
 
@@ -864,7 +866,7 @@ class TestTaskConfig(unittest.TestCase):
         import json
         from pathlib import Path
 
-        self.task.tr = lambda text: text
+        self.task.tr = lambda message: message
         self.task.name = self.task.tr("奇波管理")
         self.assertEqual(self.task.name, "奇波管理")
 

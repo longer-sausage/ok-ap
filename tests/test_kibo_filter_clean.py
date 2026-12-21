@@ -238,7 +238,7 @@ class TestBottomRowCenters(unittest.TestCase):
 
     def test_phase_jitter_does_not_split_row(self):
         """相位抖动（同 y 相邻 1-2px）不应把一行拆成两组而漏扫。"""
-        centers = [(67, 90), (137, 91), (208, 90), (67, 158), (137, 159)]
+        centers = [(67.0, 90.0), (137.0, 91.0), (208.0, 90.0), (67.0, 158.0), (137.0, 159.0)]
         out = bottom_row_centers(centers, 1)
         self.assertEqual(len(out), 2)  # 只取 y~158 那一行
 

@@ -271,7 +271,8 @@ class TestEvolveDetail(unittest.TestCase):
 
     def setUp(self):
         self.task = _task()
-        self.task.click_relative = mock.Mock()
+        self.click = mock.Mock()
+        self.task.click_relative = self.click
         self.task.sleep = mock.Mock()
 
     def test_no_evolve_icon_returns_zero(self):
@@ -280,7 +281,7 @@ class TestEvolveDetail(unittest.TestCase):
         self.task.is_loading_screen = mock.Mock(return_value=False)
         count = self.task._evolve_detail(0.35)
         self.assertEqual(count, 0)
-        self.task.click_relative.assert_not_called()
+        self.click.assert_not_called()
 
     def test_single_evolution(self):
         # 循环开头取帧判定：第1次可进化->进化->第2次复查不可进化->结束。

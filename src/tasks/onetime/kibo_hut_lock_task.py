@@ -394,15 +394,15 @@ def name_matches(ocr_name: str, targets: list[str]) -> bool:
     return bool(normalized) and any(target in normalized for target in targets)
 
 
-def locked_from_pixels(pixels: np.ndarray) -> bool:
+def locked_from_pixels(pixels: np.ndarray | None) -> bool:
     """锁定图标区域的金色像素数量超过阈值时判定为已锁定。"""
-    if pixels.ndim != 3 or pixels.shape[2] < 3:
+    if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3:
         return False
     gold = (pixels[:, :, 2] > 190) & (pixels[:, :, 1] > 120) & (pixels[:, :, 0] < 120)
     return int(np.count_nonzero(gold)) > 30
 
 
-def is_rare_from_pixels(pixels: np.ndarray) -> bool:
+def is_rare_from_pixels(pixels: np.ndarray | None) -> bool:
     """奇特图标行出现彩色像素即判定为奇特奇波（异色/闪光/星彩任一）。
 
     三种图标（金色闪光星、淡紫兔子异色、蓝紫渐变星彩）都会在该区域产生
@@ -418,7 +418,7 @@ def is_rare_from_pixels(pixels: np.ndarray) -> bool:
     return int(np.count_nonzero(colorful)) > _RARE_ICON_MIN
 
 
-def flash_from_pixels(pixels: np.ndarray) -> bool:
+def flash_from_pixels(pixels: np.ndarray | None) -> bool:
     """筛选清理：图标首位是否为金色闪光星（即闪光异色/闪光星彩）。"""
     if pixels is None or pixels.ndim != 3 or pixels.shape[2] < 3:
         return False
@@ -440,7 +440,7 @@ def grid_changed(before: np.ndarray | None, after: np.ndarray | None) -> bool:
     return mean > _GRID_DIFF_MEAN and changed > _GRID_DIFF_COUNT
 
 
-def slot_has_kibo(pixels: np.ndarray) -> bool:
+def slot_has_kibo(pixels: np.ndarray | None) -> bool:
     """筛选清理：格子中心区域是否存在奇波立绘（深色描边像素占比）。
 
     实机满屏帧实测：空格子严格 0%，有奇波最低约 1.5%、多数 8-25%；
@@ -454,7 +454,7 @@ def slot_has_kibo(pixels: np.ndarray) -> bool:
     return dark_ratio > _SLOT_DARK_MIN
 
 
-def slot_has_number_badge(pixels: np.ndarray) -> bool:
+def slot_has_number_badge(pixels: np.ndarray | None) -> bool:
     """筛选清理：格子是否带「等级数字牌」（深色圆角条 + 白色数字）。
 
     每只奇波缩略图下方都有固定的数字牌（如「③ 6785」），空格子该处是纯浅色
@@ -476,11 +476,11 @@ def slot_has_number_badge(pixels: np.ndarray) -> bool:
     # 草地虽亮但高饱和且无深色底（dark≈0），不会走到这里。
     if dark_ratio > _SLOT_DARK_MIN:
         white = ((value > 190) & (sat < 70)).mean()
-        return white > 0.001
+        return bool(white > 0.001)
     return False
 
 
-def selected_card_from_pixels(pixels: np.ndarray) -> bool:
+def selected_card_from_pixels(pixels: np.ndarray | None) -> bool:
     """判断一张奇波卡片是否处于「选中」高亮态（实时画面，非截图模板）。
 
     实机点中卡片后背景变为淡青色矩形，未选中卡片仍是普通草地。用该状态确认
@@ -498,7 +498,7 @@ def selected_card_from_pixels(pixels: np.ndarray) -> bool:
     return float(cyan.mean()) >= _SELECT_CARD_CYAN_MIN and float(light.mean()) >= _SELECT_CARD_LIGHT_MIN
 
 
-def detect_badge_centers(frame: np.ndarray) -> list[tuple[float, float]]:
+def detect_badge_centers(frame: np.ndarray | None) -> list[tuple[float, float]]:
     """筛选清理：从实时帧检测每个奇波的「等级数字牌」中心（800x450 基准坐标）。
 
     返回按 (行, 列) 排序的 ``[(x, y), ...]``。这是点击目标的唯一来源：数字牌
@@ -584,7 +584,7 @@ def grid_settled(before: np.ndarray | None, after: np.ndarray | None) -> bool:
     return mean < _GRID_STABLE_MEAN and changed < _GRID_STABLE_COUNT
 
 
-def detect_evolve_dots(frame: np.ndarray) -> list[tuple[float, float]]:
+def detect_evolve_dots(frame: np.ndarray | None) -> list[tuple[float, float]]:
     """奇波进化：检测网格卡片右上角的红色「可进化」圆点，返回基准坐标。
 
     实机校准：红点是高饱和小红圆（帧直径 14-15px、面积 70-110，H<12 或
@@ -605,7 +605,7 @@ def detect_evolve_dots(frame: np.ndarray) -> list[tuple[float, float]]:
     red[ay2:, :] = 0
     red[:, :ax1] = 0
     red[:, ax2:] = 0
-    n, _, stats, cents = cv2.connectedComponentsWithStats(red, 8)
+    n, _, stats, cents = cv2.connectedComponentsWithStats(red, connectivity=8)
     dots: list[tuple[float, float]] = []
     for i in range(1, n):
         _x, _y, w, hgt, area = stats[i]
@@ -618,7 +618,7 @@ def detect_evolve_dots(frame: np.ndarray) -> list[tuple[float, float]]:
     return sorted(dots, key=lambda d: (round(d[1] / 20), d[0]))
 
 
-def evolve_icon_available(frame: np.ndarray) -> bool:
+def evolve_icon_available(frame: np.ndarray | None) -> bool:
     """详情面板进化图标是否可进化：棕圆+青/黄闪电 => True；白火焰 => False。
 
     实机实测：可进化时青色(H75-105)≈123-179、黄色(H18-40)≈18-215 像素；
@@ -642,7 +642,7 @@ def evolve_icon_available(frame: np.ndarray) -> bool:
     return cyan >= _EVO_ICON_CYAN_MIN and yellow >= _EVO_ICON_YELLOW_MIN
 
 
-def evolution_animation_active(frame: np.ndarray) -> bool:
+def evolution_animation_active(frame: np.ndarray | None) -> bool:
     """进化过场动画检测（颜色无关）。
 
     不同奇波的进化动画颜色各异（实见过满屏深绿、橙红等），不能用固定色相判断。
@@ -1148,7 +1148,9 @@ class KiboHutLockTask(BaseGameTask):
         y1, y2 = by - _SELECT_CARD_TOP, by - _SELECT_CARD_BOTTOM
         if x2 <= x1 or y2 <= y1 or frame is None:
             return False
-        pixels = self._box((x1, y1, x2, y2)).crop_frame(frame)
+        # _box 的基准坐标是整数像素；数字牌中心经 DFT 子像素拟合后带小数，
+        # 这里取整以免 ty 报 float/int 不匹配（对像素 ROI 无精度损失）。
+        pixels = self._box((int(x1), int(y1), int(x2), int(y2))).crop_frame(frame)
         return selected_card_from_pixels(pixels)
 
     def _click_slot_until_selected(
@@ -1157,7 +1159,7 @@ class KiboHutLockTask(BaseGameTask):
         row: float,
         settle: float,
         badge_y: float | None = None,
-    ) -> tuple[bool, object]:
+    ) -> tuple[bool, np.ndarray | None]:
         """点击一格并确认该卡片变为选中态；点空气则在格内上下偏移重试。
 
         返回 ``(是否选中成功, 选中后的帧)``。滚动后格子位置会整体偏移，固定行
