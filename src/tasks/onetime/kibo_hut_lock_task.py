@@ -182,7 +182,8 @@ _GRID_ROWS = (59, 133, 208, 282, 356)
 _CLEAN_GRID_COLUMNS = _GRID_COLUMNS  # 列位置稳定，仍用于按列聚类；行完全动态检测
 _CLEAN_GRID_ROWS = (46, 114, 182, 250, 314, 382)  # 保留仅作配置展示/兼容，点击不再使用
 # 数字牌检测 ROI（基准）：覆盖网格，避开右侧详情面板与底部工具栏。
-_BADGE_DETECT_ROI = (42, 40, 479, 415)
+# 底栏从 y=400 开始，“奇波筛选中”和页码本身也有高对比度笔画。
+_BADGE_DETECT_ROI = (42, 40, 479, 400)
 # 数字牌深色条像素：低饱和深灰（实机 S<80、V<150，空格/草地不满足）。
 _BADGE_DARK_V = 150
 _BADGE_DARK_S = 80
@@ -599,7 +600,7 @@ def detect_badge_centers(frame: np.ndarray | None, *, paged: bool = False) -> li
     # 筛选列表行距 68。普通小屋是五行固定网格，行距约 74.25，不能沿用筛选列表的相位。
     spacing = (_GRID_ROWS[-1] - _GRID_ROWS[0]) / (len(_GRID_ROWS) - 1) if paged else _BADGE_ROW_SPACING
     for phase in np.arange(0, spacing, 0.5):
-        rows = [round(y, 1) for y in np.arange(ry1 + phase, ry2, spacing)]
+        rows = [round(y, 1) for y in np.arange(ry1 + phase, ry2 - _BADGE_CELL_HALF_H, spacing)]
         scored = [(float(x), y, cell_score(x, y)) for y in rows for x in columns]
         cells = [(x, y) for x, y, score in scored if score > _BADGE_CELL_DARK_MIN]
         total = sum(score for _, _, score in scored)
@@ -851,10 +852,10 @@ class KiboHutLockTask(BaseGameTask):
     def _ocr_match(self, key: str):
         return self.lang.kibo_hut.matchers_for_all_locales(_OCR_LANG_KEYS[key])
 
-    def _matches(self, key: str, text: str) -> bool:
+    def _matches(self, key: str, text: str, *, full: bool = False) -> bool:
         text = text.strip()
         return any(
-            m.search(text) if isinstance(m, re.Pattern) else m == text
+            (m.fullmatch(text) if full else m.search(text)) if isinstance(m, re.Pattern) else m == text
             for m in self.lang.kibo_hut.matchers_for_all_locales(key)
         )
 
@@ -1025,7 +1026,8 @@ class KiboHutLockTask(BaseGameTask):
             if now < next_click:
                 continue
             dy = offsets[attempt % len(offsets)] if slot.badge_y is not None else 0
-            self.click_relative(slot.column / 800, (slot.row + dy) / 450)
+            y = max(_BADGE_DETECT_ROI[1], min(slot.row + dy, _BADGE_DETECT_ROI[3] - 1))
+            self.click_relative(slot.column / 800, y / 450)
             attempt += 1
             next_click = self.active_time() + max(settle, 0.45)
         return None
@@ -1162,12 +1164,13 @@ class KiboHutLockTask(BaseGameTask):
         """每帧只读一次面板。重复文字、同一个框命中多类均不能作为按钮。"""
         hits = {}
         for box in self.ocr(box=self._box(_PANEL_BOX), frame=frame, det=True):
+            # 右侧详情栏也落在面板区域，不能把“星彩水灵仔”中的前缀当作“星彩”按钮。
             keys = [
                 key
                 for key in ("所有小屋", *_FILTER_TYPE_BUTTONS, "确认")
-                if self._matches(_OCR_LANG_KEYS[key], box.name)
+                if self._matches(_OCR_LANG_KEYS[key], box.name, full=True)
             ]
-            if self._matches("filter_heading", box.name):
+            if self._matches("filter_heading", box.name, full=True):
                 hits["heading"] = box
             if len(keys) == 1:
                 key = keys[0]

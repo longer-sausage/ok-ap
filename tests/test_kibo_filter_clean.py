@@ -369,6 +369,14 @@ class TestBadgeDetection(unittest.TestCase):
         frame = _synthetic_badge_frame([])
         self.assertEqual(detect_badge_centers(frame), [])
 
+    def test_counter_and_filter_status_below_grid_do_not_create_cards(self):
+        for paged in (False, True):
+            with self.subTest(paged=paged):
+                frame = _synthetic_badge_frame([(67, 415), (137, 410)])
+                self.assertEqual(detect_badge_centers(frame, paged=paged), [])
+                frame = _synthetic_badge_frame([(67, 79), (67, 415), (137, 410)])
+                self.assertEqual(len(detect_badge_centers(frame, paged=paged)), 1)
+
     def test_short_kibo_badge_is_detected(self):
         """矮奇波立绘很小，但数字牌存在就能检测到（可点击）。"""
         # 只放一个位于底行附近、间距合法的数字牌。
@@ -482,6 +490,15 @@ class TestScanCleanScreen(unittest.TestCase):
         task._card_selected = mock.Mock(return_value=False)
         task._scan_clean_screen(0.35)
         self.assertEqual(task.click_relative.call_count, 8)
+
+    def test_retries_never_click_toolbar_for_partial_rows(self):
+        task = self._task()
+        task._card_selected = mock.Mock(return_value=False)
+        for y in (43, 393):
+            task.next_frame.return_value = _synthetic_badge_frame([(67, y)])
+            task._scan_clean_screen(0.35)
+        self.assertTrue(task.click_relative.called)
+        self.assertTrue(all(40 <= c.args[1] * 450 < 400 for c in task.click_relative.call_args_list))
 
     def test_scans_only_bottom_rows(self):
         """传 scan_rows=2 时只点最下两行，避免每屏从头重扫（但仍防漏）。"""
@@ -1030,6 +1047,14 @@ class TestFilterPanel(unittest.TestCase):
     def test_ocr_miss_of_other_type_does_not_pass(self):
         self.assertFalse(self.apply(self.home, self.panel("所有小屋", "异色", missing=("闪光",)), self.filtered))
         self.assertEqual(self.clicks(), [])
+
+    def test_star_color_name_in_detail_is_not_a_filter_panel(self):
+        self.views[id(self.home)] = [Box(533, 58, 84, 18, name="星彩水灵仔")]
+        self.views[id(self.filtered)] = [Box(533, 58, 84, 18, name="早彩水灵仔")]
+        panel = self.panel("所有小屋", "星彩")
+        self.task.loop = mock.Mock(return_value=iter([self.home, panel, self.filtered]))
+        self.assertTrue(self.task._apply_filter("星彩"))
+        self.assertEqual(self.clicks(), ["确认"])
 
     def test_duplicate_type_fails_closed(self):
         panel = self.panel("所有小屋", "异色")
