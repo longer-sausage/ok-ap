@@ -8,11 +8,12 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import cv2
 import numpy as np
+from ok import Box
 
 from src.config import config as app_config
 from src.tasks.onetime.kibo_hut_lock_task import (
-    _ALL_HUTS_RETRY,
     BOTH_TYPES,
     FILTER_CONFIRM_KEY,
     FILTER_NAME_KEY,
@@ -24,6 +25,7 @@ from src.tasks.onetime.kibo_hut_lock_task import (
     MODE_EVOLVE,
     WORK_MODE_KEY,
     WORK_MODES,
+    HutSlot,
     KiboHutLockTask,
     bottom_row_centers,
     detect_badge_centers,
@@ -70,6 +72,9 @@ def _purple_icon() -> np.ndarray:
 
 def _task() -> KiboHutLockTask:
     task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+    task.executor.method.width = 800
+    task.executor.method.height = 450
+    task.executor.device_manager.supported_ratio = 16 / 9
     # 默认让所有点击都命中选中态；需要测试偏移重试的用例自行覆盖。
     task._card_selected = mock.Mock(return_value=True)
     # 保护名单分支会先读当前锁态以区分「已锁」与「点击被拒」。
@@ -173,9 +178,8 @@ class TestNumberBadge(unittest.TestCase):
     def test_badge_with_number_is_occupied(self):
         self.assertTrue(slot_has_number_badge(self._badge(True)))
 
-    def test_dark_badge_is_occupied(self):
-        # 深色数字牌本身即占用信号（实机数字牌深色占比 15-23%）。
-        self.assertTrue(slot_has_number_badge(self._badge(False)))
+    def test_dark_bar_without_digits_is_not_occupied(self):
+        self.assertFalse(slot_has_number_badge(self._badge(False)))
 
     def test_plain_grass_is_not_occupied(self):
         grass = np.full((40, 60, 3), (40, 200, 180), dtype=np.uint8)
@@ -339,6 +343,14 @@ class TestBadgeDetection(unittest.TestCase):
                 f"未检测到数字牌 ({cx},{cy})，实际={detected}",
             )
 
+    def test_all_five_paged_rows(self):
+        centers = [(x, y) for y in (79, 153, 228, 302, 376) for x in (67, 137, 208, 278, 348, 419)]
+        detected = detect_badge_centers(_synthetic_badge_frame(centers), paged=True)
+        self.assertEqual(len(detected), 30)
+        for (cx, cy), (x, y) in zip(centers, detected, strict=True):
+            self.assertAlmostEqual(cx, x, delta=1)
+            self.assertAlmostEqual(cy, y, delta=1)
+
     def test_scroll_shift_moves_detected_positions(self):
         """网格整体平移任意距离后，检测结果同步移动（固定坐标会点错）。"""
         centers = [(67, 90), (137, 90), (208, 158), (278, 158)]
@@ -385,6 +397,7 @@ class TestBadgeDetection(unittest.TestCase):
         task.is_loading_screen = mock.Mock(return_value=False)
         task.click_relative = mock.Mock(return_value=True)
         task.log_info = mock.Mock()
+        task._stable_grid = mock.Mock(return_value=frame)
         with mock.patch.object(task, "_click_slot_until_selected") as click_slot:
             task._scan_clean_screen(0.35)
         click_slot.assert_not_called()
@@ -401,8 +414,23 @@ class TestScanCleanScreen(unittest.TestCase):
         task.log_info = mock.Mock()
         task._is_flash = mock.Mock(return_value=False)
         task._set_locked = mock.Mock(return_value=False)
-        task.click_relative = mock.Mock(return_value=True)
-        task.next_frame = mock.Mock()
+        click = mock.Mock(return_value=True)
+        task.click_relative = click
+        next_frame = mock.Mock()
+        task.next_frame = next_frame
+        task._stable_grid = mock.Mock(side_effect=lambda **kw: task.next_frame())
+        task._filter_type = "异色"
+        task._filter_active = mock.Mock(return_value=True)
+        # 逐格回放一次未选中和后续高亮，选择后仍需等待连续帧。
+        task._card_selected = mock.Mock(
+            side_effect=lambda *a: (
+                click.call_count > 0
+                and a[1] == round(click.call_args.args[0] * 800)
+                and abs(a[2] - click.call_args.args[1] * 450) < 1
+            )
+        )
+        task.active_time = mock.Mock(side_effect=iter(range(1000)))
+        task.loop = mock.Mock(side_effect=lambda *a, **kw: iter([next_frame.return_value] * 8))
         return task
 
     def test_empty_screen_is_not_clicked(self):
@@ -417,7 +445,7 @@ class TestScanCleanScreen(unittest.TestCase):
         """只点击检测到的数字牌对应的奇波。"""
         task = self._task()
         task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
-        task._read_detail_name = mock.Mock(side_effect=["上一只", "异色菇噜噜", "异色菇噜噜"])
+        task._read_detail_name = mock.Mock(return_value="异色菇噜噜")
         task._set_locked = mock.Mock(return_value=True)
         changed = task._scan_clean_screen(0.35)
         self.assertEqual(changed, 1)
@@ -427,7 +455,7 @@ class TestScanCleanScreen(unittest.TestCase):
         """首格：卡片选中态即使详情名字不变也只点一次，不反复偏移。"""
         task = self._task()
         task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
-        task._read_detail_name = mock.Mock(return_value="当前这只")  # 始终不变
+        task._read_detail_name = mock.Mock(return_value="异色当前这只")  # 始终不变
         task._set_locked = mock.Mock(return_value=True)
         changed = task._scan_clean_screen(0.35)
         # 选择判定完全来自卡片高亮，名字不变不再触发 8 次偏移重试。
@@ -492,7 +520,7 @@ class TestScanCleanScreen(unittest.TestCase):
         """stats 回填 detected/clicked，供主循环判断本屏是否找到奇波。"""
         task = self._task()
         task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
-        task._read_detail_name = mock.Mock(side_effect=["上一只", "异色菇噜噜", "异色菇噜噜"])
+        task._read_detail_name = mock.Mock(return_value="异色菇噜噜")
         stats = {}
         task._scan_clean_screen(0.35, None, stats)
         self.assertEqual(stats["detected"], 1)
@@ -508,7 +536,7 @@ class TestScanCleanScreen(unittest.TestCase):
         changed = task._scan_clean_screen(0.35, None, None, protected_names=["浮蝶"])
         self.assertEqual(changed, 1)
         # 命中保护名单 -> 强制上锁(target=True)，而不是解锁(False)或跳过。
-        task._set_locked.assert_called_once_with(mock.ANY, True)
+        task._set_locked.assert_called_once_with(True, mock.ANY)
 
     def test_protected_name_lock_noop_when_already_locked(self):
         """命中保护名单但已锁定时，_set_locked 返回 False，不计入 changed。"""
@@ -518,7 +546,7 @@ class TestScanCleanScreen(unittest.TestCase):
         task._set_locked = mock.Mock(return_value=False)  # 已锁定，无需改动
         changed = task._scan_clean_screen(0.35, None, None, protected_names=["小浮蝶"])
         self.assertEqual(changed, 0)
-        task._set_locked.assert_called_once_with(mock.ANY, True)
+        task._set_locked.assert_called_once_with(True, mock.ANY)
 
     def test_name_read_failure_skips_unlock_when_protected_list_set(self):
         """审查回归：配置保护名单后名字读不到，不得当成未命中而对单独异色解锁。"""
@@ -547,7 +575,7 @@ class TestScanCleanScreen(unittest.TestCase):
         self.assertEqual(changed, 1)
         # 闪光走 target=True 上锁，独立于名字可读与否。
         task._set_locked.assert_called_once()
-        self.assertIs(task._set_locked.call_args.args[1], True)
+        self.assertIs(task._set_locked.call_args.args[0], True)
 
     def test_unreadable_flash_icon_skips_unlock(self):
         """审查回归：闪光图标识别不确定不得当成「确认不闪光」而解锁。"""
@@ -576,99 +604,134 @@ class TestScanCleanScreen(unittest.TestCase):
         """不在保护名单的单独异色/星彩仍正常解锁。"""
         task = self._task()
         task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
-        task._read_detail_name = mock.Mock(side_effect=["上一只", "星彩炎豹", "星彩炎豹"])
+        task._filter_type = "星彩"
+        task._read_detail_name = mock.Mock(return_value="星彩炎豹")
         task._is_flash = mock.Mock(return_value=False)
         task._set_locked = mock.Mock(return_value=True)
         changed = task._scan_clean_screen(0.35, None, None, protected_names=["浮蝶"])
         self.assertEqual(changed, 1)
         # 审查回归(P1)：解锁必须带写入帧守卫，避免详情延迟刷新后误解锁。
         self.assertEqual(task._set_locked.call_count, 1)
-        args, kwargs = task._set_locked.call_args
-        self.assertIs(args[1], False)
-        self.assertTrue(callable(kwargs.get("guard")))
+        args = task._set_locked.call_args.args
+        self.assertIs(args[0], False)
+        self.assertTrue(callable(args[1]))
+
+    def test_filter_type_must_match_even_with_valid_status(self):
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(return_value="星彩炎豹")
+        task._filter_type = "异色"
+        task._scan_clean_screen(0.35)
+        task._set_locked.assert_not_called()
+
+    def test_disappearing_grid_drops_all_remaining_coordinates(self):
+        task = self._task()
+        screen = _synthetic_badge_frame([(67, 90), (137, 90)])
+        blank = np.full_like(screen, 72)
+        task._stable_grid = mock.Mock(return_value=screen)
+        task.loop = mock.Mock(side_effect=lambda *a, **kw: iter([screen, blank, blank]))
+        task._card_selected = mock.Mock(return_value=False)
+        task._scan_clean_screen(0.35)
+        task.click_relative.assert_called_once()
+
+    def test_disappearing_filter_discards_card(self):
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._filter_active.return_value = False
+        task._scan_clean_screen(0.35)
+        task.click_relative.assert_not_called()
+
+
+class TestCleanGuards(unittest.TestCase):
+    """实际的框裁剪、数字牌、高亮、闪光和锁态判断，模拟识别出的文字。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.task.executor.method.width = 1920
+        self.task.executor.method.height = 1080
+        self.task.executor.device_manager.supported_ratio = 16 / 9
+        self.task._filter_type = "异色"
+        self.click = mock.Mock(return_value=True)
+        self.task.click_relative = self.click
+        self.task.log_info = mock.Mock()
+        self.read_name = mock.Mock(return_value="异色甲")
+        self.task._read_detail_name = self.read_name
+        self.ocr = mock.Mock(return_value=[Box(84, 970, 180, 36, name="奇波筛选中")])
+        self.task.ocr = self.ocr
+        self.slot = HutSlot(67, 70, 90, None)
+        base = _synthetic_badge_frame([(67, 90)])
+        self.locked = cv2.resize(base, (1920, 1080), interpolation=cv2.INTER_NEAREST)
+        self.locked[108:182, 102:225] = (235, 235, 200)
+        self.locked[90:160, 1480:1540] = 125
+        self.locked[100:146, 1500:1524] = (200, 150, 90)
+        self.locked[140:190, 1541:1593] = 72
+        self.locked[148:170, 1555:1575] = (10, 190, 245)
+        self.unlocked = self.locked.copy()
+        self.unlocked[148:170, 1555:1575] = 180
+
+    def clean(self, frames, protected=None):
+        self.task.loop = mock.Mock(return_value=iter(frames))
+        return self.task._clean_card(self.slot, self.locked, protected or [])
+
+    def test_valid_unlock_verifies_same_target(self):
+        self.assertTrue(self.clean([self.locked, self.unlocked]))
+        self.click.assert_called_once()
 
     def test_clean_guard_rejects_when_write_frame_is_flash(self):
-        """审查回归(P1)：详情延迟——判定帧是单独异色甲，写入帧切成闪光乙，拒解锁。
+        flash = self.locked.copy()
+        flash[100:146, 1500:1524] = (40, 190, 220)
+        self.assertFalse(self.clean([flash]))
+        self.click.assert_not_called()
 
-        写入帧的闪光判定为 True，守卫必须拒绝；且带名字保护名单时名字也要在同一帧核对。
-        """
-        task = self._task()
-        frame = _synthetic_badge_frame([(67, 90)])
-        with (
-            mock.patch.object(task, "next_frame", return_value=frame),
-            mock.patch.object(task, "is_loading_screen", return_value=False),
-            mock.patch.object(task, "_filter_active", return_value=True),
-            mock.patch.object(task, "_card_selected", return_value=True),
-            mock.patch.object(task, "_is_flash", return_value=True),  # 写入帧是闪光
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._clean_unlock_guard(67, 70, 90, ["甲"], 0.35)
-        self.assertFalse(allowed)
+    def test_partial_gold_is_not_a_nonflash_icon(self):
+        for n in (11, 40, 50):
+            with self.subTest(n=n):
+                frame = self.locked.copy()
+                frame[90:160, 1480:1540] = 125
+                pixels = np.arange(n)
+                frame[110 + pixels // 10, 1500 + pixels % 10] = (40, 190, 220)
+                self.assertIsNone(self.task._is_flash(frame))
+                self.assertFalse(self.clean([frame]))
+        self.click.assert_not_called()
+
+    def test_unrelated_colour_cannot_unlock(self):
+        frame = self.locked.copy()
+        frame[100:146, 1500:1524] = (0, 220, 0)
+        self.assertIsNone(self.task._is_flash(frame))
+        self.assertFalse(self.clean([frame]))
+        self.click.assert_not_called()
 
     def test_clean_guard_filter_readback_uses_same_frame_as_details(self):
-        """审查回归(P1)：筛选回读换帧后不得用旧帧的选中/闪光/名字去解锁。
-
-        保留真实的 _filter_active 与 _set_locked：筛选标签在第 1 帧缺失、第 2 帧
-        才出现。旧实现 _filter_active() 内部换到第 2 帧读到筛选生效，后续判定却
-        用守卫第 1 帧的详情（单独异色甲），第 2 帧详情已切成闪光乙——导致误解锁。
-        修复后守卫把当前帧传给 _filter_active，筛选失效就换帧重算全部判据，
-        两张帧的详情始终一致，闪光乙不会被解锁。
-        """
-        task = self._task()
-        frame_a = _synthetic_badge_frame([(67, 90)])
-        frame_b = _synthetic_badge_frame([(67, 90)])
-        # 真实 _filter_active：第 1 帧无筛选文字，第 2 帧有。
-        ocr_calls = {"n": 0}
-
-        def fake_ocr(**kwargs):
-            ocr_calls["n"] += 1
-            return [mock.MagicMock()] if ocr_calls["n"] >= 2 else []
-
-        def flash_by_frame(f):
-            # 第 1 帧是单独异色(非闪光)，第 2 帧是闪光乙。
-            return f is not frame_a
-
-        frames = iter([frame_a, frame_b])
-        with (
-            mock.patch.object(task, "next_frame", side_effect=lambda: next(frames)),
-            mock.patch.object(task, "is_loading_screen", return_value=False),
-            mock.patch.object(task, "ocr", side_effect=fake_ocr),
-            mock.patch.object(task, "_card_selected", return_value=True),
-            mock.patch.object(task, "_is_flash", side_effect=flash_by_frame),
-            mock.patch.object(task, "_box", return_value=mock.MagicMock()),
-            mock.patch.object(task, "sleep"),
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._clean_unlock_guard(67, 70, 90, [], 0.35)
-        # 第 2 帧筛选生效但它是闪光乙，守卫必须拒绝；绝不能拿第 1 帧的"非闪光甲"放行。
-        self.assertFalse(allowed)
+        self.ocr.return_value = []
+        self.task.next_frame = mock.Mock(side_effect=AssertionError("不要在守卫里另取一帧"))
+        self.assertFalse(self.clean([self.locked]))
+        self.assertIs(self.ocr.call_args.kwargs["frame"], self.locked)
+        self.click.assert_not_called()
 
     def test_clean_guard_rejects_when_no_valid_frame(self):
-        """审查回归(P1)：写入时取不到有效新帧（空帧）时放弃，绝不沿用旧帧解锁。"""
-        task = self._task()
-        with (
-            mock.patch.object(task, "next_frame", return_value=None),
-            mock.patch.object(task, "sleep"),
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._clean_unlock_guard(67, 70, 90, [], 0.35)
-        self.assertFalse(allowed)
+        self.assertFalse(self.clean([None, None]))
+        self.click.assert_not_called()
 
     def test_clean_guard_rejects_protected_name_on_write_frame(self):
-        """审查回归(P1)：写入帧名字命中保护名单时拒绝解锁（同帧核对）。"""
-        task = self._task()
-        frame = _synthetic_badge_frame([(67, 90)])
-        with (
-            mock.patch.object(task, "next_frame", return_value=frame),
-            mock.patch.object(task, "is_loading_screen", return_value=False),
-            mock.patch.object(task, "_filter_active", return_value=True),
-            mock.patch.object(task, "_card_selected", return_value=True),
-            mock.patch.object(task, "_is_flash", return_value=False),
-            mock.patch.object(task, "_read_detail_name", return_value="甲"),
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._clean_unlock_guard(67, 70, 90, ["甲"], 0.35)
-        self.assertFalse(allowed)
+        self.read_name.side_effect = ["异色甲", "异色乙"]
+        self.assertFalse(self.clean([self.locked], ["乙"]))
+        self.click.assert_not_called()
+
+    def test_already_unlocked_is_not_toggled(self):
+        self.assertFalse(self.clean([self.unlocked]))
+        self.click.assert_not_called()
+
+    def test_blank_after_unlock_is_not_success(self):
+        self.assertFalse(self.clean([self.locked, np.full_like(self.locked, 72)]))
+        self.click.assert_called_once()
+
+    def test_flash_guard_rejects_lost_highlight(self):
+        self.unlocked[100:146, 1500:1524] = (40, 190, 220)
+        later = self.unlocked.copy()
+        later[108:182, 102:225] = 140
+        self.task.loop = mock.Mock(return_value=iter([later]))
+        self.assertFalse(self.task._clean_card(self.slot, self.unlocked, []))
+        self.click.assert_not_called()
 
 
 # 避免与下方 _task() 命名冲突
@@ -680,6 +743,15 @@ class TestWorkModeConfig(unittest.TestCase):
         # 构造时 tr 就返回原 key，config_description 里才会存中文文案本身。
         with mock.patch.object(KiboHutLockTask, "tr", lambda self, key: key):
             self.task = _task()
+
+    def test_config_labels_have_translations(self):
+        from src.core.i18n import I18N_SRC_DIR, load_catalogs
+
+        keys = {*_task().default_config, *WORK_MODES, *FILTER_TYPES}
+        for locale, catalog in load_catalogs(I18N_SRC_DIR).items():
+            if locale != "zh_CN":
+                with self.subTest(locale=locale):
+                    self.assertFalse(keys - catalog.keys(), keys - catalog.keys())
 
     def test_work_mode_is_first_config_key(self):
         keys = list(self.task.default_config.keys())
@@ -826,6 +898,7 @@ class TestCleanRunTypesAndExit(unittest.TestCase):
         task.log_info = mock.Mock()
         task._try_enter_hut = mock.Mock(return_value=True)
         task._clean_type = mock.Mock(return_value=1)
+        task._close_filter = mock.Mock(return_value=True)
         task.send_key = mock.Mock()
         task.sleep = mock.Mock()
         task.info_set = mock.Mock()
@@ -848,330 +921,196 @@ class TestCleanRunTypesAndExit(unittest.TestCase):
             ["星彩"],
         )
 
-    def test_esc_sent_after_cleanup(self):
+    def test_exit_each_filter_before_next(self):
         task = self._ready_task(BOTH_TYPES)
         task._run_clean()
-        task.send_key.assert_called_once_with("esc", down_time=0.09)
+        self.assertEqual(task._close_filter.call_count, 2)
+        task.send_key.assert_not_called()
 
-    def test_esc_sent_even_on_exception(self):
-        """中途异常时也要按 ESC 退出筛选，避免卡在筛选面板。"""
+    def test_no_next_filter_on_unconfirmed_exit(self):
         task = self._ready_task(BOTH_TYPES)
-        task._clean_type = mock.Mock(side_effect=RuntimeError("boom"))
+        task._close_filter.return_value = False
+        task._run_clean()
+        task._clean_type.assert_called_once()
+
+    def test_no_blind_esc_on_exception(self):
+        task = self._ready_task(BOTH_TYPES)
+        task._clean_type.side_effect = RuntimeError("boom")
         with self.assertRaises(RuntimeError):
             task._run_clean()
-        task.send_key.assert_called_once_with("esc", down_time=0.09)
+        task._close_filter.assert_not_called()
+        task.send_key.assert_not_called()
 
 
-class TestFilterTypeSelected(unittest.TestCase):
-    """审查回归：筛选类型核对改为面板内选中态，且不依赖状态区类型文字。"""
+class TestFilterPanel(unittest.TestCase):
+    """在当前帧读面板与按钮像素。界面切换后旧框不可再用于确认。"""
 
-    @staticmethod
-    def _box_at(x, y, w=40, h=20):
-        b = mock.Mock()
-        b.x, b.y, b.width, b.height = x, y, w, h
-        return b
+    def setUp(self):
+        self.task = _task()
+        self.task.executor.method.width = 800
+        self.task.executor.method.height = 450
+        self.task.executor.device_manager.supported_ratio = 16 / 9
+        self.home = np.full((450, 800, 3), 220, np.uint8)
+        self.filtered = self.home.copy()
+        self.views = {}
+        self.task.active_time = mock.Mock(side_effect=iter(range(0, 1000, 2)))
+        self.task._is_in_hut = mock.Mock(side_effect=lambda f: f is self.home)
+        self.task._filter_active = mock.Mock(side_effect=lambda f: f is self.filtered)
+        self.task.is_loading_screen = mock.Mock(return_value=False)
+        self.task.ocr = mock.Mock(side_effect=lambda *, frame, **kw: self.views.get(id(frame), []))
+        self.click_relative = mock.Mock(return_value=True)
+        self.task.click_relative = self.click_relative
+        self.scroll = mock.Mock(return_value=True)
+        self.task.scroll_relative = self.scroll
+        self.send_key = mock.Mock()
+        self.task.send_key = self.send_key
+        self.click = mock.Mock(return_value=True)
+        self.task.click = self.click
+        self.task.log_info = mock.Mock()
+        self.task.next_frame = mock.Mock(side_effect=AssertionError("必须使用同一帧的按钮"))
 
-    @staticmethod
-    def _frame_with_dark_box(dark_xy):
-        """浅色帧，在指定 (x,y,w,h) 处画深色块（模拟选中的深色按钮）。"""
-        frame = np.full((450, 800, 3), 235, dtype=np.uint8)
-        for x, y, w, h in dark_xy:
-            frame[y : y + h, x : x + w] = 30
+    def panel(self, *selected, missing=(), labels=("所有小屋", "异色", "星彩", "闪光", "确认")):
+        frame = self.home.copy()
+        boxes = []
+        for label, (x, y) in zip(labels, [(550, 60), (550, 240), (635, 240), (725, 240), (725, 380)], strict=True):
+            if label not in missing:
+                boxes.append(Box(x, y, 40, 20, name=label))
+                if label in selected:
+                    frame[y : y + 20, x : x + 40] = 30
+        self.views[id(frame)] = boxes
         return frame
+
+    def apply(self, *frames):
+        self.task.loop = mock.Mock(return_value=iter(frames))
+        return self.task._apply_filter("异色")
+
+    def clicks(self):
+        return [c.args[0].name for c in self.click.call_args_list]
 
     def test_pixels_selected_vs_unselected(self):
-        # 实机：选中按钮深色占比≈0.275，未选中≈0.000；阈值 0.10 可区分。
-        dark = np.full((40, 80, 3), 30, dtype=np.uint8)
-        white = np.full((40, 80, 3), 235, dtype=np.uint8)
-        self.assertTrue(filter_type_selected_from_pixels(dark))
-        self.assertFalse(filter_type_selected_from_pixels(white))
+        self.assertTrue(filter_type_selected_from_pixels(np.full((40, 80, 3), 30, np.uint8)))
+        self.assertFalse(filter_type_selected_from_pixels(np.full((40, 80, 3), 235, np.uint8)))
         self.assertFalse(filter_type_selected_from_pixels(None))
-        self.assertFalse(filter_type_selected_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+        self.assertFalse(filter_type_selected_from_pixels(np.zeros((10, 10), np.uint8)))
 
-    def test_target_selected_others_unselected_passes(self):
-        """目标按钮深色选中、其它类型白色 -> 核对通过。"""
-        task = _task()
-        frame = self._frame_with_dark_box([(60, 100, 40, 20)])  # 异色按钮深色
-        task.next_frame = mock.Mock(return_value=frame)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.sleep = mock.Mock()
-        task._box = mock.Mock(return_value=mock.MagicMock())
+    def test_input_loss_and_delayed_confirmation(self):
+        selected = self.panel("所有小屋", "异色")
+        self.assertTrue(
+            self.apply(
+                self.home,
+                self.home,
+                self.panel(),
+                self.panel(),
+                self.panel("所有小屋"),
+                selected,
+                selected,
+                self.filtered,
+            )
+        )
+        self.assertEqual(self.click_relative.call_count, 2)
+        self.assertEqual(self.clicks(), ["所有小屋", "所有小屋", "异色", "确认", "确认"])
+        self.scroll.assert_not_called()
 
-        # 异色框位置命中深色块；星彩/闪光框落在白底。
-        def fake_ocr(box=None, frame=None, match=None, **kw):
-            name = getattr(match, "pattern", str(match))
-            if "异色" in name:
-                return [self._box_at(60, 100)]
-            return [self._box_at(200, 100)]  # 其它类型：白底
+    def test_never_select_unverified_scope(self):
+        self.assertFalse(self.apply(self.home, self.panel(), self.panel(), self.filtered))
+        self.assertEqual(self.clicks(), ["所有小屋", "所有小屋"])
 
-        task.ocr = mock.Mock(side_effect=fake_ocr)
-        self.assertTrue(task._filter_scope_ok("异色"))
+    def test_scroll_until_scope_and_types_read_back(self):
+        scope = self.panel("所有小屋", missing=("异色", "星彩", "闪光"))
+        types = self.panel("异色", missing=("所有小屋",))
+        self.assertTrue(self.apply(self.home, types, scope, types, self.filtered))
+        self.assertEqual([c.args[2] for c in self.scroll.call_args_list], [3, -3])
+        self.assertEqual(self.clicks(), ["确认"])
 
-    def test_target_not_selected_fails(self):
-        """目标按钮仍是白底（未选中）-> 核对失败，不放行解锁。"""
-        task = _task()
-        frame = self._frame_with_dark_box([])  # 全白，无选中
-        task.next_frame = mock.Mock(return_value=frame)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.sleep = mock.Mock()
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task.ocr = mock.Mock(return_value=[self._box_at(60, 100)])
-        self.assertFalse(task._filter_scope_ok("异色"))
-
-    def test_other_type_selected_fails(self):
-        """其它类型按钮也深色（旧条件残留）-> 核对失败，避免范围外误解锁。"""
-        task = _task()
-        # 异色深色（目标选中），星彩也深色（残留）。
-        frame = self._frame_with_dark_box([(60, 100, 40, 20), (200, 100, 40, 20)])
-        task.next_frame = mock.Mock(return_value=frame)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.sleep = mock.Mock()
-        task._box = mock.Mock(return_value=mock.MagicMock())
-
-        def fake_ocr(box=None, frame=None, match=None, **kw):
-            name = getattr(match, "pattern", str(match))
-            if "异色" in name:
-                return [self._box_at(60, 100)]
-            if "星彩" in name or "早彩" in name:
-                return [self._box_at(200, 100)]
-            return []  # 闪光：找不到框
-
-        task.ocr = mock.Mock(side_effect=fake_ocr)
-        self.assertFalse(task._filter_scope_ok("异色"))
+    def test_clear_other_type_and_verify_exclusive_before_confirm(self):
+        both = self.panel("所有小屋", "异色", "星彩")
+        self.assertTrue(self.apply(self.home, both, self.panel("所有小屋", "异色"), self.filtered))
+        self.assertEqual(self.clicks(), ["星彩", "确认"])
 
     def test_ocr_miss_of_other_type_does_not_pass(self):
-        """审查回归(P1)：星彩高亮但 OCR 只返回异色框 -> 漏检不能当成未选中。
+        self.assertFalse(self.apply(self.home, self.panel("所有小屋", "异色", missing=("闪光",)), self.filtered))
+        self.assertEqual(self.clicks(), [])
 
-        合成帧里异色、星彩都是深色（同时高亮），但 OCR 对星彩返回空列表。
-        旧实现 others_ok 保持 True 会放行；修复后缺证据必须拒绝。
-        """
-        task = _task()
-        frame = self._frame_with_dark_box([(60, 100, 40, 20), (200, 100, 40, 20)])
-        task.next_frame = mock.Mock(return_value=frame)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.sleep = mock.Mock()
-        task._box = mock.Mock(return_value=mock.MagicMock())
+    def test_duplicate_type_fails_closed(self):
+        panel = self.panel("所有小屋", "异色")
+        self.views[id(panel)].append(Box(600, 100, 40, 20, name="异色"))
+        self.assertFalse(self.apply(self.home, panel, self.filtered))
+        self.assertEqual(self.clicks(), [])
 
-        def fake_ocr(box=None, frame=None, match=None, **kw):
-            name = getattr(match, "pattern", str(match))
-            if "异色" in name:
-                return [self._box_at(60, 100)]  # 只有目标有框
-            return []  # 星彩/闪光 OCR 漏检，但画面里星彩其实高亮
+    def test_cannot_confirm_with_previous_frame_type(self):
+        previous = self.panel("所有小屋", "异色", missing=("确认",))
+        changed = self.panel("所有小屋", "星彩")
+        self.assertFalse(self.apply(self.home, previous, changed, self.filtered))
+        self.assertEqual(self.clicks(), ["星彩"])
 
-        task.ocr = mock.Mock(side_effect=fake_ocr)
-        self.assertFalse(task._filter_scope_ok("异色"))
+    def test_changed_selection_after_submit_stops_retries(self):
+        self.assertFalse(
+            self.apply(self.home, self.panel("所有小屋", "异色"), self.panel("所有小屋", "星彩"), self.filtered)
+        )
+        self.assertEqual(self.clicks(), ["确认"])
 
-    def test_ocr_click_rejects_failed_click(self):
-        """审查回归(P1)：click() 返回 False（输入被拒）时 _ocr_click 不得报成功。"""
-        task = _task()
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task.ocr = mock.Mock(return_value=[self._box_at(60, 100)])
-        task.click = mock.Mock(return_value=False)
-        self.assertFalse(task._ocr_click("异色", np.zeros((450, 800, 3), dtype=np.uint8)))
-        task.click = mock.Mock(return_value=True)
-        self.assertTrue(task._ocr_click("异色", np.zeros((450, 800, 3), dtype=np.uint8)))
+    def test_unrelated_panel_or_preexisting_filter_cannot_activate(self):
+        self.assertFalse(self.apply(self.panel("所有小屋", "异色"), self.filtered))
+        self.assertFalse(self.apply(self.filtered))
+        self.assertEqual(self.clicks(), [])
+        self.click_relative.assert_not_called()
 
-    def test_scope_check_runs_before_confirm(self):
-        """类型核对必须在点「确认」前、面板仍打开时执行。"""
-        task = _task()
-        order = []
-        task.log_info = mock.Mock()
-        task._open_filter = mock.Mock(return_value=True)
-        task._find_and_click = mock.Mock(side_effect=lambda key, *a, **k: order.append(key) or True)
-        task._filter_scope_ok = mock.Mock(side_effect=lambda name: order.append("SCOPE") or True)
-        task._filter_active = mock.Mock(return_value=True)
-        task._close_filter = mock.Mock()
-        task._wait_grid_settled = mock.Mock()
-        task._grid_frame = mock.Mock(return_value=np.zeros((10, 10, 3), dtype=np.uint8))
-        task.scroll_relative = mock.Mock()
-        task._scan_clean_screen = mock.Mock(return_value=0)
-        with mock.patch.object(
-            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
-            "grid_changed",
-            return_value=False,
-        ):
-            task._clean_type("异色", 0.35)
-        self.assertIn("SCOPE", order)
-        self.assertLess(order.index("SCOPE"), order.index("确认"))
+    def test_rejected_click_cannot_activate_filter(self):
+        self.click.return_value = False
+        self.assertFalse(self.apply(self.home, self.panel("所有小屋", "异色"), self.filtered))
 
+    def test_panel_must_close_and_result_be_active(self):
+        panel = self.panel("所有小屋", "异色")
+        self.task._filter_active = mock.Mock(side_effect=lambda f: f is panel)
+        self.assertFalse(self.apply(self.home, panel, panel, self.home))
 
-class TestCleanTypeScanCoverage(unittest.TestCase):
-    """_clean_type 主循环：首屏全扫 + 后续扫最下两排 + 半排卡住再滑复检。"""
+    def test_japanese_panel(self):
+        panel = self.panel("すべての小屋", "異彩", labels=("すべての小屋", "異彩", "星彩", "輝く", "確認"))
+        self.assertTrue(self.apply(self.home, panel, self.filtered))
+        self.assertEqual(self.clicks(), ["確認"])
 
-    def _task(self):
-        task = _task()
-        task.log_info = mock.Mock()
-        task._open_filter = mock.Mock(return_value=True)
-        task._find_and_click = mock.Mock(return_value=True)
-        task._filter_active = mock.Mock(return_value=True)
-        task._filter_scope_ok = mock.Mock(return_value=True)
-        task._close_filter = mock.Mock()
-        task._wait_grid_settled = mock.Mock()
-        task.scroll_relative = mock.Mock()
-        task._scan_clean_screen = mock.Mock(return_value=0)
-        return task
+    def test_exit_rechecks_source_until_hut(self):
+        self.task.loop = mock.Mock(return_value=iter([None, self.home.copy(), self.filtered, self.filtered, self.home]))
+        self.assertTrue(self.task._close_filter())
+        self.assertEqual(self.send_key.call_count, 2)
+
+    def test_exit_unknown_never_sends_input(self):
+        self.task.loop = mock.Mock(return_value=iter([None, self.home.copy()]))
+        self.assertFalse(self.task._close_filter())
+        self.send_key.assert_not_called()
+        self.click_relative.assert_not_called()
 
     def test_unconfirmed_filter_scope_skips_type(self):
-        """审查回归：读不到所选类型证据时跳过，不放行解锁。"""
-        task = self._task()
-        task._filter_scope_ok = mock.Mock(return_value=False)
-        task._clean_type("星彩", 0.35)
-        task._filter_scope_ok.assert_called_once_with("星彩")
-        task._scan_clean_screen.assert_not_called()
+        self.task._apply_filter = mock.Mock(return_value=False)
+        self.task._scan_clean_screen = mock.Mock()
+        self.assertEqual(self.task._clean_type("异色", 0), 0)
+        self.task._scan_clean_screen.assert_not_called()
 
     def test_first_screen_full_then_bottom_two(self):
-        """首屏 scan_rows=None（全扫），之后每屏 scan_rows=2（最下两排）。"""
-        task = self._task()
-        # 帧序列：before/after 变化 -> 继续；再 before/after 不变 -> 到底。
-        frames = iter([f"f{i}" for i in range(40)])
-        task._grid_frame = mock.Mock(side_effect=lambda: next(frames))
-        # 第1轮有变化，第2轮起无变化：grid_changed 用 side_effect 控制。
-        task._scan_clean_screen = mock.Mock(return_value=0)
-        with mock.patch.object(
-            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
-            "grid_changed",
-            side_effect=[True, False, False],
-        ):
-            task._clean_type("异色", 0.35)
-        scan_rows = [c.args[1] for c in task._scan_clean_screen.call_args_list]
-        self.assertEqual(scan_rows[0], None)  # 首屏全扫
-        self.assertTrue(all(r == 2 for r in scan_rows[1:]))  # 后续最下两排
+        self.task._apply_filter = mock.Mock(return_value=True)
+        self.task._scroll_grid = mock.Mock(side_effect=[True, True, False])
 
-    def test_half_row_stall_triggers_extra_scroll(self):
-        """半排卡住（第一次 after 无变化、复检有变化）时应再滑一次继续识别。"""
-        task = self._task()
-        frames = iter([f"f{i}" for i in range(40)])
-        task._grid_frame = mock.Mock(side_effect=lambda: next(frames))
-        # grid_changed 调用序列：
-        #   轮1 after vs before -> True（正常滚动）
-        #   轮2 after vs before -> False（看似卡住）
-        #   轮2 probe vs after  -> True（复检发现还能滑，继续）
-        #   轮3 after vs before -> False
-        #   轮3 probe vs after  -> False（到底）
-        with mock.patch.object(
-            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
-            "grid_changed",
-            side_effect=[True, False, True, False, False],
-        ):
-            task._clean_type("异色", 0.35)
-        # 每轮至少 1 次滚动；卡住那轮额外 1 次复检滚动。
-        # 3 轮基础 3 次 + 2 次复检 = 5 次。
-        self.assertEqual(task.scroll_relative.call_count, 5)
+        def scan(settle, rows, stats, protected):
+            self.assertEqual(self.task._filter_type, "异色")
+            stats.update(clicked=4)
+            return 1
 
+        self.task._scan_clean_screen = mock.Mock(side_effect=scan)
+        self.assertEqual(self.task._clean_type("异色", 0), 3)
+        self.assertIsNone(self.task._filter_type)
+        self.assertEqual([c.args[1] for c in self.task._scan_clean_screen.call_args_list], [None, 2, 2])
 
-class TestOpenFilterScrollsUp(unittest.TestCase):
-    def test_scrolls_up_when_all_huts_not_visible(self):
-        """面板停在中屏看不到「所有小屋」时，应向上滑面板再找，而非直接失败。"""
-        task = _task()
-        task.click_relative = mock.Mock(return_value=True)
-        task.click = mock.Mock()
-        task.sleep = mock.Mock()
-        task.log_info = mock.Mock()
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        # 审查回归：点完「所有小屋」会回读选中态，这里让回读直接通过，
-        # 使本用例只验证「向上滑查找」逻辑（回读本身有独立测试类）。
-        task._all_huts_selected = mock.Mock(return_value=True)
-        # 前两帧 OCR 找不到，第三帧找到「所有小屋」，第四帧供回读。
-        task.next_frame = mock.Mock(side_effect=[mock.MagicMock() for _ in range(4)])
-        task.ocr = mock.Mock(side_effect=[[], [], [mock.MagicMock()], [mock.MagicMock()]])
-        task.scroll_relative = mock.Mock()
-        self.assertTrue(task._open_filter())
-        self.assertTrue(task.scroll_relative.called)
-        # 向上滑：scroll_dir 必须 > 0。
-        for call in task.scroll_relative.call_args_list:
-            self.assertGreater(call.args[2], 0)
+    def test_scroll_retries_until_measured_movement_settles(self):
+        moved = np.zeros_like(self.filtered)
+        self.task._filter_active = mock.Mock(return_value=True)
+        self.task.loop = mock.Mock(return_value=iter([self.filtered] * 3 + [moved] * 2))
+        self.assertTrue(self.task._scroll_grid())
+        self.assertEqual(self.scroll.call_count, 2)
 
-    def test_no_scroll_when_all_huts_visible(self):
-        task = _task()
-        task.click_relative = mock.Mock(return_value=True)
-        task.click = mock.Mock()
-        task.sleep = mock.Mock()
-        task.log_info = mock.Mock()
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task._all_huts_selected = mock.Mock(return_value=True)
-        task.next_frame = mock.Mock(return_value=mock.MagicMock())
-        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
-        task.scroll_relative = mock.Mock()
-        self.assertTrue(task._open_filter())
-        task.scroll_relative.assert_not_called()
-
-
-class TestAllHutsReadback(unittest.TestCase):
-    """审查回归：点完「所有小屋」必须回读确认深色选中态，不能只信 click()。"""
-
-    @staticmethod
-    def _box_at(x, y, w=40, h=20):
-        b = mock.Mock()
-        b.x, b.y, b.width, b.height = x, y, w, h
-        return b
-
-    @staticmethod
-    def _frame_with_dark_box(dark_xy):
-        frame = np.full((450, 800, 3), 235, dtype=np.uint8)
-        for x, y, w, h in dark_xy:
-            frame[y : y + h, x : x + w] = 30
-        return frame
-
-    def _task_with_ocr(self, ocr_return):
-        task = _task()
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task.ocr = mock.Mock(return_value=ocr_return)
-        return task
-
-    def test_dark_button_is_selected(self):
-        """「所有小屋」深色底 -> 回读为选中。"""
-        task = self._task_with_ocr([self._box_at(60, 100)])
-        frame = self._frame_with_dark_box([(60, 100, 40, 20)])
-        self.assertTrue(task._all_huts_selected(frame))
-
-    def test_white_button_is_not_selected(self):
-        """「所有小屋」白底（仍是当前小屋选中）-> 回读为非选中。"""
-        task = self._task_with_ocr([self._box_at(60, 100)])
-        frame = self._frame_with_dark_box([])
-        self.assertFalse(task._all_huts_selected(frame))
-
-    def test_ocr_miss_is_not_selected(self):
-        """OCR 漏检「所有小屋」-> 无证据，回读为非选中，不能猜为已选中。"""
-        task = self._task_with_ocr([])
-        frame = self._frame_with_dark_box([(60, 100, 40, 20)])
-        self.assertFalse(task._all_huts_selected(frame))
-
-    def test_open_filter_aborts_when_readback_never_selected(self):
-        """回读始终非选中 -> 放弃清理，不继续进入扫描解锁。"""
-        task = _task()
-        task.click_relative = mock.Mock(return_value=True)
-        task.click = mock.Mock()
-        task.sleep = mock.Mock()
-        task.log_info = mock.Mock()
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task.next_frame = mock.Mock(return_value=mock.MagicMock())
-        # 点击阶段 OCR 命中「所有小屋」，回读阶段也命中但一律判非选中。
-        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
-        task._find_and_click = mock.Mock(return_value=True)
-        task._all_huts_selected = mock.Mock(return_value=False)
-        self.assertFalse(task._open_filter())
-        self.assertEqual(task._all_huts_selected.call_count, _ALL_HUTS_RETRY)
-        # 首次点击 + 每次回读失败后再点再读，共 _ALL_HUTS_RETRY 次。
-        self.assertEqual(task._find_and_click.call_count, _ALL_HUTS_RETRY)
-
-    def test_open_filter_retries_click_then_succeeds(self):
-        """首次回读失败，向上滑再点后回读成功 -> 放行。"""
-        task = _task()
-        task.click_relative = mock.Mock(return_value=True)
-        task.click = mock.Mock()
-        task.sleep = mock.Mock()
-        task.log_info = mock.Mock()
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._box = mock.Mock(return_value=mock.MagicMock())
-        task.next_frame = mock.Mock(return_value=mock.MagicMock())
-        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
-        task.scroll_relative = mock.Mock()
-        task._all_huts_selected = mock.Mock(side_effect=[False, True])
-        self.assertTrue(task._open_filter())
-        self.assertEqual(task._all_huts_selected.call_count, 2)
+    def test_scroll_stops_on_unknown_source(self):
+        self.task.loop = mock.Mock(return_value=iter([self.filtered, self.home, self.home]))
+        self.assertFalse(self.task._scroll_grid())
+        self.scroll.assert_not_called()
 
 
 class TestOcrMultilingual(unittest.TestCase):
@@ -1203,9 +1142,14 @@ class TestOcrMultilingual(unittest.TestCase):
 
         task = _task()
         task.lang = LangAccessor("en_US")
-        texts = task._ocr_lang_texts("evolve_title")
-        self.assertIn("奇波成长", texts)
-        self.assertIn("Kibo Growth", texts)
+        self.assertTrue(task._matches("evolve_title", "奇波成长"))
+        self.assertTrue(task._matches("evolve_title", "Kibo Growth"))
+
+    def test_prefix_uses_localized_patterns_and_strings(self):
+        task = _task()
+        self.assertEqual(task._strip_prefix("早彩小屋", "star_color"), ("早彩", "小屋"))
+        self.assertEqual(task._strip_prefix("Star Color Kibo", "star_color"), ("Star Color", "Kibo"))
+        self.assertEqual(task._strip_prefix("普通星彩", "star_color"), ("", "普通星彩"))
 
 
 if __name__ == "__main__":

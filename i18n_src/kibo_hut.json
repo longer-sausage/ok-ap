@@ -1,10 +1,4 @@
 {
-  "Alt 按下被拒绝，跳过图标点击。": {
-    "zh_TW": "Alt 按下被拒絕，跳過圖標點擊。",
-    "en_US": "Alt key press rejected; skipping icon click.",
-    "ja_JP": "Alt押下が拒否されたため、アイコンクリックをスキップします。",
-    "ko_KR": "Alt 누르기가 거부되어 아이콘 클릭을 건너뜁니다."
-  },
   "_识别等待(秒)": {
     "zh_TW": "_辨識等待(秒)",
     "en_US": "_Recognition wait (s)",
@@ -31,6 +25,18 @@
     "ja_JP": "⚠️解除リスクを理解しました",
     "ko_KR": "⚠️해제 위험을 이해했습니다"
   },
+  "⚠️我已了解进化不可逆风险": {
+    "zh_TW": "⚠️我已瞭解進化不可逆的風險",
+    "en_US": "⚠️I understand evolution cannot be undone",
+    "ja_JP": "⚠️進化を取り消せないことを理解しました",
+    "ko_KR": "⚠️진화를 되돌릴 수 없음을 이해했습니다"
+  },
+  "⚠️执行奇波进化": {
+    "zh_TW": "⚠️執行奇波進化",
+    "en_US": "⚠️Evolve Kibo",
+    "ja_JP": "⚠️キボを進化させる",
+    "ko_KR": "⚠️키보 진화 실행"
+  },
   "⚠️解锁单独异色/星彩": {
     "zh_TW": "⚠️解鎖單獨異色/星彩",
     "en_US": "⚠️Unlock solo shiny/palette",
@@ -43,23 +49,11 @@
     "ja_JP": "⚠️等級未達の奇波を解除",
     "ko_KR": "⚠️등급 미달 키보 해제"
   },
-  "【警告】奇波进化不可逆！将点击所有带红点的可进化奇波并确认进化。": {
-    "zh_TW": "【警告】奇波進化不可逆！將點擊所有帶紅點的可進化奇波並確認進化。",
-    "en_US": "[WARNING] Evolution is irreversible! Will click all red-dot evolvable kibo and confirm.",
-    "ja_JP": "【警告】進化は不可逆！赤い印のある進化可能なキボを全てタップして確定します。",
-    "ko_KR": "[경고] 진화는 불가역! 빨간 점이 있는 진화 가능 키보를 모두 눌러 확인합니다."
-  },
-  "【警告】奇波进化不可逆！将逐只检查所有奇波并进化所有可进化者。": {
-    "zh_TW": "【警告】奇波進化不可逆！將逐隻檢查所有奇波並進化所有可進化者。",
-    "en_US": "[WARNING] Evolution is irreversible! Will check every kibo and evolve all evolvable ones.",
-    "ja_JP": "【警告】進化は不可逆！全てのキボを確認し、進化可能なものを全て進化させます。",
-    "ko_KR": "[경고] 진화는 불가역! 모든 키보를 확인하여 진화 가능한 것을 모두 진화합니다."
-  },
-  "【警告】将解锁单独异色/星彩，仅保留闪光异色/星彩的锁定！": {
-    "zh_TW": "【警告】將解鎖單獨異色/星彩，僅保留閃光異色/星彩的鎖定！",
-    "en_US": "[WARNING] Unlocking solo shiny/palette; only sparkle stays locked!",
-    "ja_JP": "【警告】単独の色違い/星彩を解除し、閃光のみロック保持！",
-    "ko_KR": "[경고] 단독 이색/성색 해제, 섬광만 잠금 유지!"
+  "【警告】奇波进化不可逆！无法核对下一形态或未授权消耗材料时会跳过。": {
+    "zh_TW": "【警告】奇波進化不可逆！無法核對下一形態或未授權消耗材料時會跳過。",
+    "en_US": "Evolution cannot be undone. Kibo are skipped if their next form is unknown or required materials are not authorized.",
+    "ja_JP": "進化は取り消せません。次の形態が不明な場合や必要な素材の使用が許可されていない場合はスキップします。",
+    "ko_KR": "진화는 되돌릴 수 없습니다. 다음 형태가 불분명하거나 필요한 재료 사용이 허용되지 않으면 건너뜁니다."
   },
   "【警告】将解锁单独异色/星彩，并自动上锁闪光异色/星彩！": {
     "zh_TW": "【警告】將解鎖單獨異色/星彩，並自動上鎖閃光異色/星彩！",
@@ -91,17 +85,17 @@
     "ja_JP": "再確認：等級未達の奇波を解除するリスクを理解、両方を有効にすると解除機能を使用できます。",
     "ko_KR": "재확인: 등급 미달 키보 해제 위험을 인지했습니다. 해제 기능을 사용하려면 두 항목을 모두 켜야 합니다."
   },
-  "二次确认：需同时开启。": {
-    "zh_TW": "二次確認：需同時開啟。",
-    "en_US": "Confirm: enable together.",
-    "ja_JP": "再確認：同時に有効化。",
-    "ko_KR": "2차 확인: 함께 켜야 함."
-  },
   "从当前页扫到该页，最多 80 页。": {
     "zh_TW": "從當前頁掃到該頁，最多 80 頁。",
     "en_US": "Scan from current page, max 80.",
     "ja_JP": "現在のページから最大80ページ。",
     "ko_KR": "현재 페이지부터 최대 80페이지."
+  },
+  "允许消耗进化材料": {
+    "zh_TW": "允許消耗進化材料",
+    "en_US": "Allow use of evolution materials",
+    "ja_JP": "進化素材の消費を許可",
+    "ko_KR": "진화 재료 사용 허용"
   },
   "单独": {
     "zh_TW": "單獨",
@@ -109,17 +103,11 @@
     "ja_JP": "単独",
     "ko_KR": "단독"
   },
-  "危险：点击所有可进化奇波并点击进化，进化不可逆。": {
-    "zh_TW": "危險：點擊所有可進化奇波並點擊進化，進化不可逆。",
-    "en_US": "DANGER: click every evolvable Kibo and evolve; evolution is irreversible.",
-    "ja_JP": "危険：進化可能なキボをすべてタップして進化させます。取り消せません。",
-    "ko_KR": "위험: 진화 가능한 모든 키보를 눌러 진화합니다. 되돌릴 수 없습니다."
-  },
-  "危险：解锁单独异色/星彩！": {
-    "zh_TW": "危險：解鎖單獨異色/星彩！",
-    "en_US": "DANGER: unlock solo shiny/palette!",
-    "ja_JP": "危険：単独の色違い/星彩を解除！",
-    "ko_KR": "위험: 단독 이색/성색 해제!"
+  "危险！仅进化能核对下一形态的奇波，进化不可逆。": {
+    "zh_TW": "危險！僅進化能核對下一形態的奇波，進化不可逆。",
+    "en_US": "Warning! Only Kibo with a verified next form will evolve. Evolution cannot be undone.",
+    "ja_JP": "次の形態が確認できるキボだけを進化させます。進化は取り消せません。",
+    "ko_KR": "다음 형태를 확인할 수 있는 키보만 진화시킵니다. 진화는 되돌릴 수 없습니다."
   },
   "危险：解锁单独异色/星彩，自动上锁闪光！": {
     "zh_TW": "危險：解鎖單獨異色/星彩，自動上鎖閃光！",
@@ -132,12 +120,6 @@
     "en_US": "DANGER: unlock under-grade Kibo!",
     "ja_JP": "危険：等級未達の奇波を解除！",
     "ko_KR": "위험: 등급 미달 키보 해제!"
-  },
-  "发现可进化奇波：{name}。": {
-    "zh_TW": "發現可進化奇波：{name}。",
-    "en_US": "Found evolvable kibo: {name}.",
-    "ja_JP": "進化可能なキボを発見：{name}。",
-    "ko_KR": "진화 가능한 키보 발견: {name}."
   },
   "可根据需求选择不同工作模式。": {
     "zh_TW": "可依需求選擇不同工作模式。",
@@ -157,35 +139,17 @@
     "ja_JP": "名前保護リスト: {names}",
     "ko_KR": "이름 보호 목록: {names}"
   },
+  "名字保护（逗号分隔，不解锁）": {
+    "zh_TW": "名字保護（逗號分隔，不解鎖）",
+    "en_US": "Protected names (comma-separated, keep locked)",
+    "ja_JP": "保護する名前（カンマ区切り、解除禁止）",
+    "ko_KR": "보호할 이름(쉼표로 구분, 잠금 유지)"
+  },
   "名字逗号分隔，扫到即上锁。": {
     "zh_TW": "名字逗號分隔，掃到即上鎖。",
     "en_US": "Comma-separated names; lock on match.",
     "ja_JP": "名前をカンマ区切り、一致でロック。",
     "ko_KR": "쉼표 구분 이름, 일치 시 잠금."
-  },
-  "回到详情但未核实进化阶段变化，本次结果标记为未知，停止后续进化。": {
-    "zh_TW": "回到詳情但未核實進化階段變化，本次結果標記為未知，停止後續進化。",
-    "en_US": "Returned to details but the evolution stage change was not verified; marking this result unknown and stopping further evolution.",
-    "ja_JP": "詳細に戻りましたが進化段階の変化を確認できなかったため、今回の結果を不明として記録し、以降の進化を停止します。",
-    "ko_KR": "상세로 돌아왔지만 진화 단계 변화를 확인하지 못해 이번 결과를 알 수 없음으로 기록하고 이후 진화를 중단합니다."
-  },
-  "回到详情但未观察到进化过场，本次结果标记为未知。": {
-    "zh_TW": "回到詳情但未觀察到進化過場，本次結果標記為未知。",
-    "en_US": "Returned to details without observing an evolution sequence; marking this result as unknown.",
-    "ja_JP": "詳細に戻りましたが進化演出を確認できなかったため、今回を不明として記録します。",
-    "ko_KR": "상세로 돌아왔지만 진화 연출을 확인하지 못해 이번 결과를 알 수 없음으로 표시합니다."
-  },
-  "回读「所有小屋」选中态失败，放弃筛选清理以避免误解锁。": {
-    "zh_TW": "回讀「所有小屋」選中態失敗，放棄篩選清理以避免誤解鎖。",
-    "en_US": "Could not confirm that All Huts is selected; skipping filter clean to avoid an unintended unlock.",
-    "ja_JP": "「全ての小屋」が選択されたことを確認できなかったため、誤解除を避けてフィルタ整理を中止します。",
-    "ko_KR": "'모든 집'이 선택되었는지 확인할 수 없어 오해제를 피하기 위해 필터 정리를 중단합니다."
-  },
-  "奇波[{column},{row}] {kind} -> {action}": {
-    "zh_TW": "奇波[{column},{row}] {kind} -> {action}",
-    "en_US": "Kibo[{column},{row}] {kind} -> {action}",
-    "ja_JP": "奇波[{column},{row}] {kind} -> {action}",
-    "ko_KR": "키보[{column},{row}] {kind} -> {action}"
   },
   "奇波[{column},{row}] {name} {kind} -> {action}": {
     "zh_TW": "奇波[{column},{row}] {name} {kind} -> {action}",
@@ -198,30 +162,6 @@
     "en_US": "Kibo[{column},{row}] {name} is on the protected-name list, but the lock could not be confirmed.",
     "ja_JP": "キボ[{column},{row}] {name} は名前保護リストにありますが、ロックを確認できませんでした。",
     "ko_KR": "키보[{column},{row}] {name}은(는) 이름 보호 목록에 있지만 잠금을 확인할 수 없습니다."
-  },
-  "奇波[{column},{row}] {name} 在名字保护名单中，已上锁。": {
-    "zh_TW": "奇波[{column},{row}] {name} 在名字保護名單中，已上鎖。",
-    "en_US": "Kibo[{column},{row}] {name} is in the name protection list, locked.",
-    "ja_JP": "キボ[{column},{row}] {name} は名前保護リストに含まれるためロックしました。",
-    "ko_KR": "키보[{column},{row}] {name}은 이름 보호 목록에 있어 잠갔습니다."
-  },
-  "奇波[{column},{row}] {name} 在名字保护名单中，已确认上锁。": {
-    "zh_TW": "奇波[{column},{row}] {name} 在名字保護名單中，已確認上鎖。",
-    "en_US": "Kibo[{column},{row}] {name} is on the protected-name list; lock confirmed.",
-    "ja_JP": "キボ[{column},{row}] {name} は名前保護リストにあり、ロックを確認しました。",
-    "ko_KR": "키보[{column},{row}] {name}은(는) 이름 보호 목록에 있으며 잠금을 확인했습니다."
-  },
-  "奇波[{column},{row}] 名字读取失败，跳过解锁以避免误解锁保护名单。": {
-    "zh_TW": "奇波[{column},{row}] 名字讀取失敗，跳過解鎖以避免誤解鎖保護名單。",
-    "en_US": "Kibo[{column},{row}] name read failed; skipping unlock to avoid unlocking a protected kibo.",
-    "ja_JP": "キボ[{column},{row}] 名前の読み取りに失敗。保護対象の誤解除を避けるため解除をスキップ。",
-    "ko_KR": "키보[{column},{row}] 이름 읽기 실패; 보호 대상 오해제를 피하기 위해 해제를 건너뜁니다."
-  },
-  "奇波[{column},{row}] 闪光图标识别不确定，跳过解锁。": {
-    "zh_TW": "奇波[{column},{row}] 閃光圖標辨識不確定，跳過解鎖。",
-    "en_US": "Kibo[{column},{row}] sparkle icon is unreadable; skipping unlock.",
-    "ja_JP": "キボ[{column},{row}] 閃光アイコンを読み取れないため、解除をスキップします。",
-    "ko_KR": "키보[{column},{row}] 섬광 아이콘을 읽을 수 없어 해제를 건너뜁니다."
   },
   "奇波筛选清理": {
     "zh_TW": "奇波篩選清理",
@@ -241,6 +181,12 @@
     "ja_JP": "奇波管理",
     "ko_KR": "키보 관리"
   },
+  "奇波进化": {
+    "zh_TW": "奇波進化",
+    "en_US": "Kibo Evolution",
+    "ja_JP": "キボ進化",
+    "ko_KR": "키보 진화"
+  },
   "属性/名字管理": {
     "zh_CN": "属性管理",
     "zh_TW": "屬性/名字管理",
@@ -254,29 +200,11 @@
     "ja_JP": "属性管理終了：ロック {locked} 体、解除 {unlocked} 体。",
     "ko_KR": "속성 관리 종료: 잠금 {locked}마리, 해제 {unlocked}마리."
   },
-  "已到最后一页，停止翻页。": {
-    "zh_TW": "已到最後一頁，停止翻頁。",
-    "en_US": "Reached the last page, stopping pagination.",
-    "ja_JP": "最終ページに到達、ページ送りを停止。",
-    "ko_KR": "마지막 페이지에 도달, 넘기기를 중지합니다."
-  },
-  "已在奇波小屋界面。": {
-    "zh_TW": "已在奇波小屋介面。",
-    "en_US": "Already in the Kibo Hut.",
-    "ja_JP": "すでに奇波小屋にいます。",
-    "ko_KR": "이미 키보 하우스에 있습니다."
-  },
   "已处理奇波": {
     "zh_TW": "已處理奇波",
     "en_US": "Kibo processed",
     "ja_JP": "処理した奇波",
     "ko_KR": "처리한 키보"
-  },
-  "已滑到筛选列表底部，停止下滑。": {
-    "zh_TW": "已滑到篩選列表底部，停止下滑。",
-    "en_US": "Reached bottom of filtered list; stopping.",
-    "ja_JP": "フィルタリストの末尾に到達。",
-    "ko_KR": "필터 목록 끝에 도달, 중지."
   },
   "已解锁奇波": {
     "zh_TW": "已解鎖奇波",
@@ -314,6 +242,18 @@
     "ja_JP": "色違い",
     "ko_KR": "이색"
   },
+  "异色和星彩": {
+    "zh_TW": "異色和星彩",
+    "en_US": "Shiny and Star Color",
+    "ja_JP": "異彩と星彩",
+    "ko_KR": "이색 및 성색"
+  },
+  "待核对进化": {
+    "zh_TW": "待核對進化",
+    "en_US": "Evolution awaiting verification",
+    "ja_JP": "確認待ちの進化",
+    "ko_KR": "확인 대기 중인 진화"
+  },
   "我已了解此操作会解锁单独异色或星彩奇波，并为闪光和保护名单内的奇波上锁。": {
     "zh_TW": "我已瞭解此操作會解鎖單獨異色或星彩奇波，並為閃光和保護名單內的奇波上鎖。",
     "en_US": "I understand this unlocks individual shiny-star or star-color Kibo, and locks flash and protected-list Kibo.",
@@ -332,47 +272,35 @@
     "ja_JP": "スキャンページ数",
     "ko_KR": "스캔 페이지 수"
   },
-  "按 P 已进入奇波小屋。": {
-    "zh_TW": "按 P 已進入奇波小屋。",
-    "en_US": "Entered the Kibo Hut via P.",
-    "ja_JP": "P キーで奇波小屋に入りました。",
-    "ko_KR": "P 키로 키보 하우스에 들어갔습니다."
+  "按名字上锁（逗号分隔）": {
+    "zh_TW": "按名字上鎖（逗號分隔）",
+    "en_US": "Lock by name (comma-separated)",
+    "ja_JP": "名前でロック（カンマ区切り）",
+    "ko_KR": "이름으로 잠금(쉼표로 구분)"
   },
-  "按 P 未进入，尝试按住 Alt 点击右上角奇波小屋图标。": {
-    "zh_TW": "按 P 未進入，嘗試按住 Alt 點擊右上角奇波小屋圖示。",
-    "en_US": "P did not work. Holding Alt and clicking the Kibo Hut icon at the top right.",
-    "ja_JP": "P キーで入れませんでした。Alt を押しながら右上の奇波小屋アイコンをクリックします。",
-    "ko_KR": "P 키로 진입하지 못했습니다. Alt를 누른 채 오른쪽 상단의 키보 하우스 아이콘을 클릭합니다."
+  "攻击": {
+    "zh_TW": "攻擊",
+    "en_US": "Attack",
+    "ja_JP": "攻撃",
+    "ko_KR": "공격력"
   },
-  "按属性或名字管理奇波。": {
-    "zh_TW": "按屬性或名字管理奇波。",
-    "en_US": "Manage Kibo by stats or name.",
-    "ja_JP": "等級または名前で奇波を管理します。",
-    "ko_KR": "능력치 또는 이름으로 키보를 관리합니다."
+  "星彩": {
+    "zh_TW": "星彩",
+    "en_US": "Star Color",
+    "ja_JP": "星彩",
+    "ko_KR": "성색"
   },
-  "数字牌[{column},{row}] 点击后卡片未选中，跳过。": {
-    "zh_TW": "數字牌[{column},{row}] 點擊後卡片未選中，跳過。",
-    "en_US": "Badge[{column},{row}] card was not selected, skipping.",
-    "ja_JP": "数字プレート[{column},{row}] カードが選択されないためスキップ。",
-    "ko_KR": "번호 표[{column},{row}] 카드가 선택되지 않아 건너뜁니다."
+  "暴击率": {
+    "zh_TW": "暴擊率",
+    "en_US": "Crit Rate",
+    "ja_JP": "会心率",
+    "ko_KR": "치명타 확률"
   },
-  "未出现进化确认框，跳过本次进化。": {
-    "zh_TW": "未出現進化確認框，跳過本次進化。",
-    "en_US": "No evolution confirmation dialog appeared, skipping this evolution.",
-    "ja_JP": "進化確認ダイアログが出ないため、今回の進化をスキップ。",
-    "ko_KR": "진화 확인 창이 나타나지 않아 이번 진화를 건너뜁니다."
-  },
-  "未取得有效游戏画面，跳过进入小屋的输入。": {
-    "zh_TW": "未取得有效遊戲畫面，跳過進入小屋的輸入。",
-    "en_US": "No valid game frame; skipping hut entry input.",
-    "ja_JP": "有効なゲーム画面が取得できないため、小屋に入る入力をスキップします。",
-    "ko_KR": "유효한 게임 화면이 없어 집 진입 입력을 건너뜁니다."
-  },
-  "未在小屋界面，尝试按 P 进入。": {
-    "zh_TW": "未在小屋介面，嘗試按 P 進入。",
-    "en_US": "Not in the hut. Trying P to enter.",
-    "ja_JP": "小屋にいません。P キーで入ろうとします。",
-    "ko_KR": "하우스에 없습니다. P 키로 진입을 시도합니다."
+  "未核实进化结果，已记录待核对的奇波并停止进化。": {
+    "zh_TW": "未核實進化結果，已記錄待核對的奇波並停止進化。",
+    "en_US": "Evolution could not be verified. The Kibo was recorded for review and evolution has stopped.",
+    "ja_JP": "進化の結果が確認できません。確認が必要なキボを記録し、進化を中止しました。",
+    "ko_KR": "진화 결과를 확인하지 못했습니다. 확인이 필요한 키보를 기록하고 진화를 중지했습니다."
   },
   "未检测到奇波小屋界面，请先打开该界面。": {
     "zh_TW": "未檢測到奇波小屋介面，請先開啟該介面。",
@@ -386,11 +314,11 @@
     "ja_JP": "{page} ページから次へ移動できないため、スキャンを早期終了します。",
     "ko_KR": "{page}페이지에서 다음으로 넘어가지 못해 스캔을 일찍 종료합니다."
   },
-  "未能打开筛选面板，跳过。": {
-    "zh_TW": "未能開啟篩選面板，跳過。",
-    "en_US": "Could not open filter panel; skipping.",
-    "ja_JP": "フィルタを開けませんでした。スキップ。",
-    "ko_KR": "필터를 열지 못해 건너뜀."
+  "未能核实进化确认框，停止扫描。": {
+    "zh_TW": "未能核實進化確認框，停止掃描。",
+    "en_US": "Could not verify the evolution dialog. Stopping the scan.",
+    "ja_JP": "進化の確認画面を確認できないため、スキャンを中止します。",
+    "ko_KR": "진화 확인 창을 인식할 수 없어 스캔을 중지합니다."
   },
   "未能确认筛选类型为 {name}，跳过该类型以避免误解锁。": {
     "zh_TW": "未能確認篩選類型為 {name}，跳過該類型以避免誤解鎖。",
@@ -398,29 +326,17 @@
     "ja_JP": "フィルター種別 {name} を確認できなかったため、誤解除を避けてスキップします。",
     "ko_KR": "필터 유형 {name}을(를) 확인할 수 없어 오해제를 피하기 위해 건너뜁니다."
   },
+  "未能确认返回小屋，停止清理。": {
+    "zh_TW": "未能確認返回小屋，停止清理。",
+    "en_US": "Could not verify the return to the hut. Stopping cleanup.",
+    "ja_JP": "小屋に戻ったことを確認できないため、整理を中止します。",
+    "ko_KR": "오두막 복귀를 확인할 수 없어 정리를 중지합니다."
+  },
   "未能进入奇波小屋界面，请手动打开该界面后重试。": {
     "zh_TW": "未能進入奇波小屋介面，請手動開啟該介面後重試。",
     "en_US": "Could not enter the Kibo Hut. Please open it manually and try again.",
     "ja_JP": "奇波小屋に入れませんでした。手動で画面を開いてから再試行してください。",
     "ko_KR": "키보 하우스에 진입하지 못했습니다. 수동으로 화면을 열고 다시 시도하세요."
-  },
-  "本屏未找到新行，再下滑一次后继续识别。": {
-    "zh_TW": "本屏未找到新行，再下滑一次後繼續辨識。",
-    "en_US": "No new row found on this screen, scrolling once more before retrying.",
-    "ja_JP": "新しい行が見つからないため、もう一度スクロールして再認識します。",
-    "ko_KR": "새 행을 찾지 못해 한 번 더 스크롤한 뒤 다시 인식합니다."
-  },
-  "本屏检测到 {count} 个奇波数字牌。": {
-    "zh_TW": "本屏 detected {count} 個奇波數字牌。",
-    "en_US": "Detected {count} kibo number badges on this screen.",
-    "ja_JP": "本画面で {count} 個の数字プレートを検出。",
-    "ko_KR": "이 화면에서 {count}개의 번호 표를 감지했습니다."
-  },
-  "本屏检测到 {count} 个奇波数字牌，扫描最下 {scan} 个。": {
-    "zh_TW": "本屏 detected {count} 個奇波數字牌，掃描最下 {scan} 個。",
-    "en_US": "Detected {count} kibo badges on this screen, scanning the bottom {scan}.",
-    "ja_JP": "本画面で {count} 個の数字プレートを検出、下位 {scan} 個を走査。",
-    "ko_KR": "이 화면에서 {count}개의 번호 표를 감지, 하단 {scan}개를 검사."
   },
   "本页检测到 {count} 个奇波，逐个检查进化图标。": {
     "zh_TW": "本頁檢測到 {count} 個奇波，逐個檢查進化圖標。",
@@ -428,11 +344,11 @@
     "ja_JP": "このページに{count}体のキボを検出、進化アイコンを順に確認。",
     "ko_KR": "이 페이지에서 키보 {count}마리 감지, 진화 아이콘을 하나씩 확인."
   },
-  "格子[{column},{row}] 点击后详情未切换，跳过。": {
-    "zh_TW": "格子[{column},{row}] 點擊後詳情未切換，跳過。",
-    "en_US": "Slot [{column},{row}] detail did not change; skipping.",
-    "ja_JP": "スロット[{column},{row}] 詳細が切り替わらないためスキップ。",
-    "ko_KR": "칸[{column},{row}] 상세가 바뀌지 않아 건너뜀."
+  "永不解锁名单（逗号分隔）": {
+    "zh_TW": "永不解鎖名單（逗號分隔）",
+    "en_US": "Never unlock (comma-separated names)",
+    "ja_JP": "ロック解除禁止リスト（カンマ区切り）",
+    "ko_KR": "잠금 해제 금지 목록(쉼표로 구분)"
   },
   "永不解锁名单，逗号分隔。": {
     "zh_TW": "永不解鎖名單，逗號分隔。",
@@ -446,35 +362,29 @@
     "ja_JP": "整理タイプ",
     "ko_KR": "정리 유형"
   },
-  "清理结束，按 ESC 返回普通小屋界面。": {
-    "zh_TW": "清理結束，按 ESC 返回普通小屋介面。",
-    "en_US": "Cleanup finished, press ESC to return to the normal hut screen.",
-    "ja_JP": "クリア完了、ESC で通常の小屋画面に戻ります。",
-    "ko_KR": "정리 완료, ESC를 눌러 일반 집 화면으로 돌아갑니다."
-  },
   "点击后等待详情刷新的秒数。": {
     "zh_TW": "點擊後等待詳情刷新的秒數。",
     "en_US": "Seconds to wait for details.",
     "ja_JP": "クリック後の待ち時間（秒）。",
     "ko_KR": "클릭 후 상세 갱신 대기 초."
   },
-  "点击图标失败：{error}": {
-    "zh_TW": "點擊圖示失敗：{error}",
-    "en_US": "Failed to click the icon: {error}",
-    "ja_JP": "アイコンのクリックに失敗しました：{error}",
-    "ko_KR": "아이콘 클릭에 실패했습니다: {error}"
+  "生命": {
+    "zh_TW": "生命",
+    "en_US": "HP",
+    "ja_JP": "HP",
+    "ko_KR": "생명력"
   },
-  "点击图标已进入奇波小屋。": {
-    "zh_TW": "點擊圖示已進入奇波小屋。",
-    "en_US": "Entered the Kibo Hut via the icon.",
-    "ja_JP": "アイコンをクリックして奇波小屋に入りました。",
-    "ko_KR": "아이콘을 클릭해 키보 하우스에 들어갔습니다."
+  "破韧值": {
+    "zh_TW": "破韌值",
+    "en_US": "Break",
+    "ja_JP": "ブレイク値",
+    "ko_KR": "강인도 파괴"
   },
-  "第 {page} 页完成 {count} 次进化。": {
-    "zh_TW": "第 {page} 頁完成 {count} 次進化。",
-    "en_US": "Page {page}: {count} evolutions completed.",
-    "ja_JP": "ページ{page}で{count}回進化しました。",
-    "ko_KR": "{page}페이지에서 {count}회 진화 완료."
+  "第 {page} 页 [{x},{y}] {name} → {expected}": {
+    "zh_TW": "第 {page} 頁 [{x},{y}] {name} → {expected}",
+    "en_US": "Page {page} [{x},{y}] {name} → {expected}",
+    "ja_JP": "{page} ページ [{x},{y}] {name} → {expected}",
+    "ko_KR": "{page}페이지 [{x},{y}] {name} → {expected}"
   },
   "第 {page} 页已证实完成 {count} 次进化。": {
     "zh_TW": "第 {page} 頁已證實完成 {count} 次進化。",
@@ -482,77 +392,17 @@
     "ja_JP": "第 {page} ページで {count} 回の進化を確認しました。",
     "ko_KR": "{page}페이지에서 {count}회 진화를 확인했습니다."
   },
-  "第 {page} 页检测到 {count} 个可进化红点。": {
-    "zh_TW": "第 {page} 頁檢測到 {count} 個可進化紅點。",
-    "en_US": "Page {page}: detected {count} evolvable red dots.",
-    "ja_JP": "ページ{page}で{count}個の進化可能マークを検出。",
-    "ko_KR": "{page}페이지에서 진화 가능 빨간 점 {count}개 감지."
-  },
-  "等待进化动画结束超时，中止后续进化。": {
-    "zh_TW": "等待進化動畫結束超時，中止後續進化。",
-    "en_US": "Timed out waiting for the evolution animation; stopping further evolution.",
-    "ja_JP": "進化アニメーションの終了待ちがタイムアウトしたため、以降の進化を中止します。",
-    "ko_KR": "진화 애니메이션 종료 대기 시간이 초과되어 이후 진화를 중단합니다."
-  },
-  "等待进化动画结束超时，本次进化结果未知，中止后续进化。": {
-    "zh_TW": "等待進化動畫結束超時，本次進化結果未知，中止後續進化。",
-    "en_US": "Timed out waiting for the evolution animation; this evolution's result is unknown, stopping further evolutions.",
-    "ja_JP": "進化アニメーションの待機がタイムアウトしました。今回の結果は不明のため、以降の進化を中止します。",
-    "ko_KR": "진화 애니메이션 대기 시간이 초과되어 이번 결과를 알 수 없으므로 이후 진화를 중단합니다."
-  },
-  "筛选未生效，跳过该类型。": {
-    "zh_TW": "篩選未生效，跳過該類型。",
-    "en_US": "Filter not applied; skipping this type.",
-    "ja_JP": "フィルタが効かないためスキップ。",
-    "ko_KR": "필터 미적용, 이 유형 건너뜀."
-  },
   "筛选清理": {
     "zh_TW": "篩選清理",
     "en_US": "Filter Cleanup",
     "ja_JP": "フィルタ整理",
     "ko_KR": "필터 정리"
   },
-  "筛选清理会解锁奇波，谨慎切换。": {
-    "zh_TW": "篩選清理會解鎖奇波，謹慎切換。",
-    "en_US": "Filter cleanup unlocks Kibo; switch carefully.",
-    "ja_JP": "フィルタ整理は奇波を解除します。慎重に。",
-    "ko_KR": "필터 정리는 키보를 해제합니다. 주의."
-  },
-  "筛选清理解锁单独异色/星彩并上锁闪光；进化不可逆，谨慎。": {
-    "zh_TW": "篩選清理解鎖單獨異色/星彩並上鎖閃光；進化不可逆，謹慎。",
-    "en_US": "Filter-clean unlocks solo shiny/palette and locks sparkle; evolution irreversible, caution.",
-    "ja_JP": "フィルター整理は単独解除・閃光ロック。進化は不可逆、注意。",
-    "ko_KR": "필터 정리는 단독 해제·섬광 잠금; 진화 불가역, 주의."
-  },
-  "筛选清理解锁单独异色/星彩，并上锁闪光，谨慎。": {
-    "zh_TW": "篩選清理解鎖單獨異色/星彩，並上鎖閃光，謹慎。",
-    "en_US": "Cleanup unlocks solo shiny/palette and locks sparkle; careful.",
-    "ja_JP": "整理は単独を解除し閃光をロックします。慎重に。",
-    "ko_KR": "정리는 단독을 해제하고 섬광을 잠급니다. 주의."
-  },
-  "筛选面板已点击「{key}」。": {
-    "zh_TW": "篩選面板已點擊「{key}」。",
-    "en_US": "Filter panel clicked '{key}'.",
-    "ja_JP": "フィルタで「{key}」をクリック。",
-    "ko_KR": "필터에서 '{key}' 클릭."
-  },
-  "筛选面板未找到「{key}」。": {
-    "zh_TW": "篩選面板未找到「{key}」。",
-    "en_US": "Filter panel: '{key}' not found.",
-    "ja_JP": "フィルタで「{key}」が見つかりません。",
-    "ko_KR": "필터에서 '{key}'를 찾지 못함."
-  },
-  "管理奇波。筛选清理会解锁单独异色/星彩并上锁闪光。": {
-    "zh_TW": "管理奇波。篩選清理會解鎖單獨異色/星彩並上鎖閃光。",
-    "en_US": "Manage Kibo. Cleanup unlocks solo shiny/palette and locks sparkle.",
-    "ja_JP": "奇波を管理します。整理は単独を解除し閃光をロックします。",
-    "ko_KR": "키보 관리. 정리는 단독을 해제하고 섬광을 잠급니다."
-  },
-  "管理奇波专用，不会放生奇波，现有三种工作模式：\n属性管理：根据自己设置的属性来锁定奇波，奇特奇波会强制上锁\n筛选清理：专门用于解锁没有闪光的异色/星彩奇波\n奇波进化：消除红点专用，点击进化当前可进化的奇波": {
-    "zh_TW": "管理奇波專用，不會放生奇波，現有三種工作模式：\n屬性管理：根據自己設置的屬性來鎖定奇波，奇特奇波會強制上鎖\n篩選清理：專門用於解鎖沒有閃光的異色/星彩奇波\n奇波進化：消除紅點專用，點擊進化當前可進化的奇波",
-    "en_US": "Dedicated Kibo manager; never releases Kibo. Three work modes:\nStat Management: lock Kibo by your stat thresholds; rare Kibo are always force-locked\nFilter Cleanup: unlock non-sparkle shiny/palette Kibo\nKibo Evolution: clear red dots by evolving available Kibo",
-    "ja_JP": "奇波管理専用。奇波を解放しません。3つの作業モード：\n能力管理：設定した能力で奇波をロック、奇特な奇波は強制ロック\nフィルター整理：閃光なしの色違い/星彩を解除\n奇波進化：赤い印を消すため、進化可能な奇波を進化",
-    "ko_KR": "키보 관리 전용. 키보를 방생하지 않습니다. 세 가지 작업 모드:\n능력 관리: 설정한 능력치로 키보 잠금, 특수 키보는 강제 잠금\n필터 정리: 섬광 없는 이색/성색 해제 전용\n키보 진화: 빨간 점 제거용, 진화 가능한 키보 진화"
+  "管理奇波专用，不会放生奇波，现有三种工作模式：\n属性管理：根据自己设置的属性来锁定奇波，奇特奇波会强制上锁\n筛选清理：专门用于解锁没有闪光的异色/星彩奇波\n奇波进化：逐只核对下一形态，默认跳过需要材料的进化": {
+    "zh_TW": "管理奇波專用，不會放生奇波，現有三種工作模式：\n屬性管理：根據自己設置的屬性來鎖定奇波，奇特奇波會強制上鎖\n篩選清理：專門用於解鎖沒有閃光的異色/星彩奇波\n奇波進化：逐隻核對下一形態，預設跳過需要材料的進化",
+    "en_US": "Dedicated Kibo manager; never releases Kibo. Three work modes:\nStat Management: lock Kibo by your stat thresholds; rare Kibo are always force-locked\nFilter Cleanup: unlock non-sparkle shiny/palette Kibo\nKibo Evolution checks the next form and skips evolutions requiring materials by default.",
+    "ja_JP": "奇波管理専用。奇波を解放しません。3つの作業モード：\n能力管理：設定した能力で奇波をロック、奇特な奇波は強制ロック\nフィルター整理：閃光なしの色違い/星彩を解除\nキボ進化では次の形態を確認し、初期設定では素材が必要な進化をスキップします。",
+    "ko_KR": "키보 관리 전용. 키보를 방생하지 않습니다. 세 가지 작업 모드:\n능력 관리: 설정한 능력치로 키보 잠금, 특수 키보는 강제 잠금\n필터 정리: 섬광 없는 이색/성색 해제 전용\n키보 진화 시 다음 형태를 확인하고 기본적으로 재료가 필요한 진화는 건너뜁니다."
   },
   "结果未知次数": {
     "zh_TW": "結果未知次數",
@@ -566,23 +416,11 @@
     "ja_JP": "ページ送り後にページ番号を読み取れませんでした。スキャン未完成のためページ送りを停止します。",
     "ko_KR": "페이지 넘기기 후 페이지 번호를 읽지 못했습니다. 스캔이 완료되지 않아 페이지 넘기를 중단합니다."
   },
-  "翻页点击多次被拒绝，停止扫描（未误判为末页）。": {
-    "zh_TW": "翻頁點擊多次被拒絕，停止掃描（未誤判為末頁）。",
-    "en_US": "Page-turn clicks were rejected repeatedly; stopping scan (not reported as the last page).",
-    "ja_JP": "ページ送りクリックが複数回拒否されたため、スキャンを停止します（最終ページとは判定しません）。",
-    "ko_KR": "페이지 넘기기 클릭이 여러 번 거부되어 스캔을 중단합니다(마지막 페이지로 오판하지 않음)."
-  },
   "解锁": {
     "zh_TW": "解鎖",
     "en_US": "Unlock",
     "ja_JP": "解除",
     "ko_KR": "해제"
-  },
-  "解锁单独异色/星彩，保留闪光。": {
-    "zh_TW": "解鎖單獨異色/星彩，保留閃光。",
-    "en_US": "Unlock solo shiny/palette, keep sparkle.",
-    "ja_JP": "単独の色違い/星彩を解除し、閃光は保持。",
-    "ko_KR": "단독 이색/성색 해제, 섬광 유지."
   },
   "请先开启「执行奇波进化」并勾选进化不可逆风险确认后再运行。": {
     "zh_TW": "請先開啟「執行奇波進化」並勾選進化不可逆風險確認後再執行。",
@@ -596,35 +434,29 @@
     "ja_JP": "解除とリスク確認を有効にしてから実行してください。",
     "ko_KR": "해제 및 위험 확인 후 실행하세요."
   },
-  "请至少设置一项属性等级。": {
-    "zh_TW": "請至少設定一項屬性等級。",
-    "en_US": "Set at least one stat grade.",
-    "ja_JP": "少なくとも1項目の等級を設定してください。",
-    "ko_KR": "능력치 등급을 하나 이상 설정하세요."
-  },
   "请至少设置一项属性等级或要上锁的名字。": {
     "zh_TW": "請至少設定一項屬性等級或要上鎖的名字。",
     "en_US": "Set at least one stat grade or a name to lock.",
     "ja_JP": "少なくとも1項目の等級、またはロックする名前を設定してください。",
     "ko_KR": "능력치 등급을 하나 이상 설정하거나 잠글 이름을 입력하세요."
   },
+  "超限强度": {
+    "zh_TW": "超限強度",
+    "en_US": "Overlimit Strength",
+    "ja_JP": "限界突破強度",
+    "ko_KR": "한계 돌파 강도"
+  },
+  "跳过 {name} 的进化，需要 {item} × {count}。": {
+    "zh_TW": "跳過 {name} 的進化，需要 {item} × {count}。",
+    "en_US": "Skipping evolution of {name}. Requires {item} × {count}.",
+    "ja_JP": "{item} × {count} が必要なため、{name} の進化をスキップします。",
+    "ko_KR": "{item} × {count}개가 필요하여 {name}의 진화를 건너뜁니다."
+  },
   "达到就锁定。": {
     "zh_TW": "達到就鎖定。",
     "en_US": "Lock when reached.",
     "ja_JP": "達したらロック。",
     "ko_KR": "도달하면 잠금."
-  },
-  "进化流程因界面等待超时提前结束。": {
-    "zh_TW": "進化流程因介面等待超時提前結束。",
-    "en_US": "Evolution stopped early because the UI did not return in time.",
-    "ja_JP": "画面復帰待ちがタイムアウトしたため、進化処理を早期終了します。",
-    "ko_KR": "화면 복귀 대기 시간 초과로 진화 절차를 조기 종료합니다."
-  },
-  "进化结束，共完成 {count} 次进化。": {
-    "zh_TW": "進化結束，共完成 {count} 次進化。",
-    "en_US": "Evolution finished, {count} evolutions completed.",
-    "ja_JP": "進化完了、計{count}回進化しました。",
-    "ko_KR": "진화 완료, 총 {count}회 진화했습니다."
   },
   "进化结束：已请求 {requested} 次，已证实完成 {confirmed} 次，结果未知 {unknown} 次。": {
     "zh_TW": "進化結束：已請求 {requested} 次，已證實完成 {confirmed} 次，結果未知 {unknown} 次。",
@@ -649,5 +481,29 @@
     "en_US": "Sparkle",
     "ja_JP": "閃光",
     "ko_KR": "섬광"
+  },
+  "防御": {
+    "zh_TW": "防禦",
+    "en_US": "Defense",
+    "ja_JP": "防御",
+    "ko_KR": "방어력"
+  },
+  "预设：上锁周本奇波": {
+    "zh_TW": "預設：上鎖週本奇波",
+    "en_US": "Lock weekly boss Kibo",
+    "ja_JP": "週ボスのキボをロック",
+    "ko_KR": "주간 보스 키보 잠금"
+  },
+  "预设：上锁珍迹奇波": {
+    "zh_TW": "預設：上鎖珍跡奇波",
+    "en_US": "Lock rare encounter Kibo",
+    "ja_JP": "レアな遭遇のキボをロック",
+    "ko_KR": "희귀 조우 키보 잠금"
+  },
+  "默认跳过消耗材料的进化。开启后允许按游戏表中的数量消耗专属材料。": {
+    "zh_TW": "預設跳過消耗材料的進化。開啟後允許按遊戲資料表中的數量消耗專屬材料。",
+    "en_US": "Evolutions that require materials are skipped by default. Enable to use the material quantities listed in the game data.",
+    "ja_JP": "初期設定では素材が必要な進化をスキップします。有効にすると、ゲームデータに記載された数の専用素材を消費します。",
+    "ko_KR": "기본적으로 재료가 필요한 진화는 건너뜁니다. 켜면 게임 데이터에 명시된 수량만큼 전용 재료를 사용합니다."
   }
 }

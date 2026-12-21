@@ -25,6 +25,7 @@ from src.tasks.onetime.kibo_hut_lock_task import (
     KiboHutLockTask,
     grade_from_pixels,
     is_rare_from_pixels,
+    lock_state,
     locked_from_pixels,
     matches_requirement,
     name_matches,
@@ -60,6 +61,7 @@ class TestGradeParsing(unittest.TestCase):
         """回归：小屋名字可被玩家任意改名，页码必须只读开头两位数字。"""
         # 名字改成数字、文字、空，或在名字里含数字，都不能影响页码。
         cases = {
+            "8": None,
             "16 123": 16,  # 名字改成 "123"
             "08 奇波小屋": 8,  # 名字保持默认
             "08123": 8,  # OCR 去掉空格，32 位数字连写
@@ -171,90 +173,72 @@ class TestLockIcon(unittest.TestCase):
 
 
 class TestSetLocked(unittest.TestCase):
-    """回归：next_frame() 返回 numpy 帧数组时不得当作布尔值判断。"""
-
     def setUp(self):
         self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
-        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        self.task.executor.method.width = 800
+        self.task.executor.method.height = 450
+        self.task.executor.device_manager.supported_ratio = 16 / 9
+        self.click = mock.Mock(return_value=True)
+        self.task.click_relative = self.click
+        self.task.active_time = mock.Mock(side_effect=iter(i * 0.6 for i in range(100)))
+        self.blank = np.full((450, 800, 3), 72, np.uint8)
+        self.unlocked = self.blank.copy()
+        self.unlocked[62:74, 647:661] = 160
+        self.locked = self.blank.copy()
+        self.locked[62:74, 647:661] = (40, 180, 255)
 
-    def test_next_frame_array_does_not_raise(self):
-        with (
-            mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_is_locked", return_value=True),
-        ):
-            # 已锁定 + target=True，应直接返回 False，不抛 ValueError
-            self.assertFalse(self.task._set_locked(self.frame, True))
+    def toggle(self, target, frames, guard=lambda frame: True):
+        self.task.loop = mock.Mock(return_value=iter(frames))
+        return self.task._set_locked(target, guard)
 
-    def test_next_frame_none_uses_original_frame(self):
-        with (
-            mock.patch.object(self.task, "next_frame", return_value=None),
-            mock.patch.object(self.task, "_is_locked", return_value=True),
-        ):
-            self.assertFalse(self.task._set_locked(self.frame, True))
+    def test_unreadable_icon_is_unknown(self):
+        for pixels in (None, self.blank, self.blank[:0], np.full_like(self.blank, 160)):
+            self.assertIsNone(lock_state(pixels))
 
     def test_guard_rejects_write_without_click(self):
-        """审查回归(TOCTOU)：写入前守卫拒绝时绝不点击锁图标。"""
-        guard = mock.Mock(return_value=False)
-        # 当前已锁定(True)、目标解锁(False)：需写入；守卫拒绝 -> 不点击。
-        with (
-            mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_is_locked", return_value=True),
-            mock.patch.object(self.task, "click_relative", return_value=True) as click,
-        ):
-            self.assertFalse(self.task._set_locked(self.frame, False, guard=guard))
-        guard.assert_called_once()
-        click.assert_not_called()
-
-    def test_guard_accepts_write_then_clicks(self):
-        """守卫通过时正常点击，并在确认锁态后返回 True。"""
-        guard = mock.Mock(return_value=True)
-        # 首次 _is_locked=True(需写入)，点击后 loop 内 _is_locked=False(已解锁)。
-        with (
-            mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_is_locked", side_effect=[True, False]),
-            mock.patch.object(self.task, "click_relative", return_value=True) as click,
-            mock.patch.object(self.task, "loop", return_value=[self.frame]),
-        ):
-            self.assertTrue(self.task._set_locked(self.frame, False, guard=guard))
-        click.assert_called_once()
+        self.assertFalse(self.toggle(False, [self.locked], lambda f: False))
+        self.click.assert_not_called()
 
     def test_no_valid_fresh_frame_skips_click_on_both_paths(self):
-        """审查回归(P1)：上锁/解锁两条路径取不到有效新帧都放弃，不沿用旧帧点击。
+        for target in [False, True]:
+            self.assertFalse(self.toggle(target, [None, self.blank]))
+        self.click.assert_not_called()
 
-        旧实现仅在带守卫时对空帧放弃；上锁(target=True)不带守卫时仍按传入的旧帧
-        判锁态并点击，可能把上一只的决定作用到当前对象。修复后两条路径都要求
-        同一张有效新帧，空帧/加载帧一律不点击。
-        """
-        for target in (True, False):
-            with self.subTest(target=target):
-                for bad_frame in (None, np.full((10, 10, 3), 0, dtype=np.uint8)):
-                    with (
-                        mock.patch.object(self.task, "next_frame", return_value=bad_frame),
-                        mock.patch.object(self.task, "is_loading_screen", return_value=bad_frame is not None),
-                        mock.patch.object(self.task, "_is_locked", return_value=not target),
-                        mock.patch.object(self.task, "click_relative", return_value=True) as click,
-                    ):
-                        self.assertFalse(self.task._set_locked(self.frame, target))
-                    click.assert_not_called()
+    def test_already_at_target(self):
+        self.assertFalse(self.toggle(True, [self.locked]))
+        self.assertFalse(self.toggle(False, [self.unlocked]))
+        self.click.assert_not_called()
 
-    def test_guard_frame_lock_state_skips_stale_click(self):
-        """审查回归：守卫最终核验帧显示已处于目标态时，跳过点击。
+    def test_guard_uses_exact_write_frame(self):
+        calls = []
+        self.assertTrue(self.toggle(False, [self.locked, self.unlocked], lambda f: calls.append(f) or True))
+        self.assertIs(calls[0], self.locked)
+        self.assertIs(calls[1], self.unlocked)
+        self.click.assert_called_once()
 
-        旧实现只按进入时的帧判锁态，守卫另取新帧核验保护条件后直接点击：
-        若进入帧"已锁"、守卫新帧已切到"未锁且允许解锁"的对象，会给后者误点锁。
-        修复后守卫返回最终核验帧，_set_locked 在该帧复判锁态，已是目标态就不点。
-        """
-        guard_frame = np.full((10, 10, 3), 20, dtype=np.uint8)
-        guard = mock.Mock(return_value=guard_frame)
-        # 进入帧判锁态=True(需写入)；守卫帧复判锁态=False(已是目标态) -> 跳过点击。
-        with (
-            mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_is_locked", side_effect=[True, False]),
-            mock.patch.object(self.task, "click_relative", return_value=True) as click,
-        ):
-            self.assertFalse(self.task._set_locked(self.frame, False, guard=guard))
-        guard.assert_called_once()
-        click.assert_not_called()
+    def test_unknown_frame_after_unlock_does_not_confirm(self):
+        self.assertFalse(self.toggle(False, [self.locked, self.blank, None]))
+        self.click.assert_called_once()
+
+    def test_changed_target_after_click_does_not_confirm(self):
+        self.assertFalse(self.toggle(True, [self.unlocked, self.locked], lambda frame: frame is self.unlocked))
+
+    def test_late_response_does_not_repeat(self):
+        self.assertTrue(self.toggle(True, [self.unlocked, self.unlocked, self.locked]))
+        self.click.assert_called_once()
+
+    def test_retries_swallowed_input_on_same_card(self):
+        self.click.side_effect = [False, True, True]
+        self.assertTrue(self.toggle(True, [self.unlocked] * 5 + [self.locked]))
+        self.assertEqual(self.click.call_count, 3)
+
+    def test_selected_card_disappears_before_protective_lock(self):
+        self.task._wait_detail = mock.Mock(return_value=(self.unlocked, None, {}))
+        self.task._read_name = mock.Mock(return_value="阿玛尔蒂亚")
+        self.task.loop = mock.Mock(return_value=[self.blank])
+        self.task._selected = mock.Mock(return_value=False)
+        self.task._scan_slot(67, 59, {}, 0.35, name_targets=["阿玛尔蒂亚"], page=1)
+        self.click.assert_not_called()
 
 
 class TestGotoNextPage(unittest.TestCase):
@@ -280,7 +264,7 @@ class TestGotoNextPage(unittest.TestCase):
     def test_returns_false_when_page_jumps_past_target(self):
         with (
             mock.patch.object(self.task, "next_frame", return_value=self.frame),
-            mock.patch.object(self.task, "_read_page", side_effect=[2, 4]),
+            mock.patch.object(self.task, "_read_page", side_effect=[4]),
             mock.patch.object(self.task, "is_loading_screen", return_value=False),
             mock.patch.object(self.task, "active_time", return_value=0),
             mock.patch.object(self.task, "loop", return_value=[self.frame] * 2),
@@ -297,6 +281,7 @@ class TestTryEnterHut(unittest.TestCase):
     def setUp(self):
         self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
         self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        self.task.active_time = mock.Mock(side_effect=iter(i * 2 for i in range(20)))
 
     def test_already_in_hut_does_nothing(self):
         with (
@@ -343,9 +328,9 @@ class TestTryEnterHut(unittest.TestCase):
     def test_enters_by_alt_icon_when_key_remapped(self):
         # 按 P 无效；同一 loop 下一帧按住 Alt 点击图标，再下一帧进入。
         with (
-            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 4),
             mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
-            mock.patch.object(self.task, "_is_in_hut", side_effect=[False, False, True]),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=[False, False, False, True]),
             mock.patch.object(self.task, "send_key") as send_key,
             mock.patch.object(self.task, "send_key_down") as key_down,
             mock.patch.object(self.task, "send_key_up") as key_up,
@@ -364,7 +349,7 @@ class TestTryEnterHut(unittest.TestCase):
 
     def test_alt_is_released_even_if_click_fails(self):
         with (
-            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 4),
             mock.patch.object(self.task, "_hut_entry_visible", return_value=True),
             mock.patch.object(self.task, "_is_in_hut", return_value=False),
             mock.patch.object(self.task, "send_key"),
@@ -372,8 +357,9 @@ class TestTryEnterHut(unittest.TestCase):
             mock.patch.object(self.task, "send_key_up") as key_up,
             mock.patch.object(self.task, "click_relative", side_effect=RuntimeError("boom")),
             mock.patch.object(self.task, "sleep"),
+            self.assertRaisesRegex(RuntimeError, "boom"),
         ):
-            self.assertFalse(self.task._try_enter_hut())
+            self.task._try_enter_hut()
         key_down.assert_called_once_with("alt")
         key_up.assert_called_once_with("alt")
 
@@ -437,7 +423,10 @@ class TestTryEnterHut(unittest.TestCase):
             # 同一区域有可见图标内容时才允许按 P。
             visible = blank.copy()
             visible[10:30, 730:750] = (255, 255, 255)
-            self.assertTrue(self.task._hut_entry_visible(visible))
+            with mock.patch.object(self.task, "_ui_page_appear_in_frame", return_value=False):
+                self.assertFalse(self.task._hut_entry_visible(visible))
+            with mock.patch.object(self.task, "_ui_page_appear_in_frame", return_value=True):
+                self.assertTrue(self.task._hut_entry_visible(visible))
             with (
                 mock.patch.object(self.task, "loop", return_value=[blank, blank]),
                 mock.patch.object(self.task, "_is_in_hut", return_value=False),
@@ -449,6 +438,47 @@ class TestTryEnterHut(unittest.TestCase):
         send_key.assert_not_called()
         key_down.assert_not_called()
         click.assert_not_called()
+
+    def test_cancel_during_alt_releases_key_and_propagates(self):
+        from ok import TaskDisabledException
+
+        def frames():
+            yield self.frame
+            yield self.frame
+            raise TaskDisabledException()
+
+        self.task.loop = mock.Mock(return_value=frames())
+        self.task._is_in_hut = mock.Mock(return_value=False)
+        self.task._hut_entry_visible = mock.Mock(return_value=True)
+        self.task.send_key = mock.Mock()
+        self.task.send_key_down = mock.Mock(return_value=True)
+        self.task.send_key_up = mock.Mock()
+        self.task.click_relative = mock.Mock()
+        with self.assertRaises(TaskDisabledException):
+            self.task._try_enter_hut()
+        self.task.send_key_up.assert_called_once_with("alt")
+        self.task.click_relative.assert_not_called()
+
+    def test_delayed_entry_during_alt_sends_no_click(self):
+        self.task.loop = mock.Mock(return_value=iter([self.frame] * 3))
+        self.task._is_in_hut = mock.Mock(side_effect=[False, False, True])
+        self.task._hut_entry_visible = mock.Mock(return_value=True)
+        self.task.send_key = mock.Mock()
+        self.task.send_key_down = mock.Mock(return_value=True)
+        self.task.send_key_up = mock.Mock()
+        self.task.click_relative = mock.Mock()
+        self.assertTrue(self.task._try_enter_hut())
+        self.task.send_key_up.assert_called_once_with("alt")
+        self.task.click_relative.assert_not_called()
+
+    def test_hut_number_requires_hut_controls(self):
+        self.task.ocr = mock.Mock(return_value=[])
+        self.task._page_text = mock.Mock(return_value="58")
+        self.assertFalse(self.task._is_in_hut(self.frame))
+        self.task._page_text.return_value = "08 自定义名字"
+        self.task.ocr.return_value = [mock.Mock()]
+        self.task.ocr.return_value[0].name = "移动奇波"
+        self.assertTrue(self.task._is_in_hut(self.frame))
 
     def test_is_in_hut_false_on_loading(self):
         with mock.patch.object(self.task, "is_loading_screen", return_value=True):
@@ -519,6 +549,12 @@ class TestRareIcon(unittest.TestCase):
     def test_plain_kibo_is_not_rare(self):
         self.assertFalse(is_rare_from_pixels(self._blank()))
 
+    def test_incomplete_icon_is_unknown(self):
+        icon = self._blank()
+        icon[5:10, 5:10] = (40, 180, 240)
+        self.assertIsNone(is_rare_from_pixels(icon))
+        self.assertIsNone(is_rare_from_pixels(np.zeros_like(icon)))
+
     def test_gold_flash_is_rare(self):
         pixels = self._blank()
         pixels[5:35, 5:35] = (40, 180, 240)  # 金色闪光星
@@ -563,6 +599,10 @@ class TestUnlockLogic(unittest.TestCase):
 
     def setUp(self):
         self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.task._read_name = mock.Mock(return_value="普通甲")
+        self.task.loop = mock.Mock(side_effect=lambda *a, **kw: iter([np.zeros((10, 10, 3), np.uint8)] * 2))
+        self.task._read_grade_info = mock.Mock(return_value=(dict.fromkeys(STAT_KEYS, "C"), {}))
+        self.task._selected = mock.Mock(return_value=True)
 
     def _run_scan(self, grades, rare, unlock_enabled):
         req = dict.fromkeys(STAT_KEYS, "S")
@@ -576,7 +616,7 @@ class TestUnlockLogic(unittest.TestCase):
             mock.patch.object(self.task, "log_info"),
             mock.patch.object(self.task, "_set_locked") as set_locked,
         ):
-            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled)
+            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled, page=1)
         return set_locked
 
     def test_rare_under_grade_never_unlocked(self):
@@ -584,31 +624,38 @@ class TestUnlockLogic(unittest.TestCase):
         grades = dict.fromkeys(STAT_KEYS, "C")
         set_locked = self._run_scan(grades, rare=True, unlock_enabled=True)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])  # target=True 上锁
+        self.assertTrue(set_locked.call_args.args[0])  # target=True 上锁
 
     def test_rare_under_grade_locked_even_without_unlock_switch(self):
         """防呆上锁与解锁开关无关：未开启解锁时未达标奇特奇波也强制上锁。"""
         grades = dict.fromkeys(STAT_KEYS, "D")
         set_locked = self._run_scan(grades, rare=True, unlock_enabled=False)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])
+        self.assertTrue(set_locked.call_args.args[0])
 
     def test_rare_at_grade_still_locked(self):
         grades = dict.fromkeys(STAT_KEYS, "S")
         set_locked = self._run_scan(grades, rare=True, unlock_enabled=True)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])
+        self.assertTrue(set_locked.call_args.args[0])
 
     def test_plain_under_grade_no_confirm_no_unlock(self):
         grades = dict.fromkeys(STAT_KEYS, "C")
         set_locked = self._run_scan(grades, rare=False, unlock_enabled=False)
         set_locked.assert_not_called()
 
+    def test_unknown_rare_state_cannot_unlock(self):
+        self._run_scan(dict.fromkeys(STAT_KEYS, "C"), rare=None, unlock_enabled=True).assert_not_called()
+
+    def test_special_name_with_missed_icon_cannot_unlock(self):
+        self.task._read_name = mock.Mock(return_value="闪光甲")
+        self._run_scan(dict.fromkeys(STAT_KEYS, "C"), rare=False, unlock_enabled=True).assert_not_called()
+
     def test_plain_under_grade_confirmed_unlocked(self):
         grades = dict.fromkeys(STAT_KEYS, "C")
         set_locked = self._run_scan(grades, rare=False, unlock_enabled=True)
         set_locked.assert_called_once()
-        self.assertFalse(set_locked.call_args.args[1])
+        self.assertFalse(set_locked.call_args.args[0])
 
     def test_unlock_requires_both_config_switches(self):
         # 双重确认：两个开关同时开启才返回 True。
@@ -642,6 +689,7 @@ class TestScanSlot(unittest.TestCase):
     def setUp(self):
         self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
         self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+        self.task._read_name = mock.Mock(return_value="普通甲")
 
     @staticmethod
     def _result(grades=None):
@@ -661,25 +709,25 @@ class TestScanSlot(unittest.TestCase):
             mock.patch.object(self.task, "log_info") as log_info,
             mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
         ):
-            locked = self.task._scan_slot(100, 100, requirement, 0.35)
+            locked = self.task._scan_slot(100, 100, requirement, 0.35, page=1)
         self.assertTrue(locked)
-        self.assertEqual(click.call_count, 1)
+        click.assert_not_called()
         self.assertEqual(wait.call_count, 1)
         set_locked.assert_called_once()
         # 每只奇波都记录了原始六维和判定结果。
         self.assertTrue(any("判定等级" in str(c) for c in log_info.call_args_list))
 
-    def test_read_failure_retries_once_then_logs(self):
-        """连续两次读取失败：至多点击两次，且必须留下跳过日志。"""
+    def test_read_failure_does_not_blindly_click_again(self):
+        """详情辅助方法读取失败后，不能再次盲点，且必须留下跳过日志。"""
         with (
             mock.patch.object(self.task, "click_relative", return_value=True) as click,
             mock.patch.object(self.task, "sleep"),
             mock.patch.object(self.task, "_wait_detail", return_value=None),
             mock.patch.object(self.task, "log_info") as log_info,
         ):
-            locked = self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35)
+            locked = self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, page=1)
         self.assertFalse(locked)
-        self.assertEqual(click.call_count, 2)
+        click.assert_not_called()
         self.assertTrue(any("读取失败" in str(c) for c in log_info.call_args_list))
 
     def test_grade_failure_still_applies_name_protection(self):
@@ -697,15 +745,10 @@ class TestScanSlot(unittest.TestCase):
             mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
         ):
             self.task._scan_slot(
-                100,
-                100,
-                dict.fromkeys(STAT_KEYS, "S"),
-                0.35,
-                unlock_enabled=True,
-                name_targets=targets,
+                100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, unlock_enabled=True, name_targets=targets, page=1
             )
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])  # 上锁
+        self.assertTrue(set_locked.call_args.args[0])  # 上锁
 
     def test_grade_failure_name_miss_never_unlocks(self):
         """审查回归：六维读不到时不得走解锁分支（无从判断是否未达标）。"""
@@ -718,7 +761,7 @@ class TestScanSlot(unittest.TestCase):
             mock.patch.object(self.task, "log_info"),
             mock.patch.object(self.task, "_set_locked") as set_locked,
         ):
-            self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, unlock_enabled=True)
+            self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, unlock_enabled=True, page=1)
         set_locked.assert_not_called()
 
     def test_read_grade_info_ocr_called_once_per_box(self):
@@ -789,6 +832,10 @@ class TestNameLocking(unittest.TestCase):
 
     def setUp(self):
         self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.task._read_name = mock.Mock(return_value="普通甲")
+        self.task.loop = mock.Mock(side_effect=lambda *a, **kw: iter([np.zeros((10, 10, 3), np.uint8)] * 2))
+        self.task._read_grade_info = mock.Mock(return_value=(dict.fromkeys(STAT_KEYS, "C"), {}))
+        self.task._selected = mock.Mock(return_value=True)
 
     def _run_scan(self, grades, name, targets, unlock_enabled=True, rare=False):
         req = dict.fromkeys(STAT_KEYS, "SSS")  # 最高阈值，确保属性不达标
@@ -803,7 +850,7 @@ class TestNameLocking(unittest.TestCase):
             mock.patch.object(self.task, "log_info"),
             mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
         ):
-            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled, name_targets=targets)
+            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled, name_targets=targets, page=1)
         return set_locked
 
     def test_under_grade_name_hit_locks(self):
@@ -811,14 +858,14 @@ class TestNameLocking(unittest.TestCase):
         targets = parse_name_targets("森彩灵蝶")
         set_locked = self._run_scan(grades, "星彩森彩灵蝶", targets)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])  # 上锁
+        self.assertTrue(set_locked.call_args.args[0])  # 上锁
 
     def test_name_hit_never_unlocked_even_with_unlock_on(self):
         grades = dict.fromkeys(STAT_KEYS, "C")
         targets = parse_name_targets("森彩灵蝶")
         set_locked = self._run_scan(grades, "森彩灵蝶", targets, unlock_enabled=True)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])  # True=上锁，不是解锁
+        self.assertTrue(set_locked.call_args.args[0])  # True=上锁，不是解锁
 
     def test_name_hit_rare_still_locks(self):
         """奇特奇波名字命中也应上锁（锁定不受奇特保护影响）。"""
@@ -826,14 +873,14 @@ class TestNameLocking(unittest.TestCase):
         targets = parse_name_targets("阿玛尔蒂亚")
         set_locked = self._run_scan(grades, "星彩阿玛尔蒂亚", targets, rare=True)
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])
+        self.assertTrue(set_locked.call_args.args[0])
 
     def test_name_miss_under_grade_can_unlock(self):
         grades = dict.fromkeys(STAT_KEYS, "C")
         targets = parse_name_targets("森彩灵蝶")
         set_locked = self._run_scan(grades, "别的奇波", targets, unlock_enabled=True)
         set_locked.assert_called_once()
-        self.assertFalse(set_locked.call_args.args[1])  # 普通未达标走解锁
+        self.assertFalse(set_locked.call_args.args[0])  # 普通未达标走解锁
 
     def test_name_read_failure_under_grade_never_unlocks(self):
         """审查回归：名字读取失败不能当成「未命中保护名单」而解锁。"""
@@ -859,15 +906,10 @@ class TestNameLocking(unittest.TestCase):
             mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
         ):
             self.task._scan_slot(
-                100,
-                100,
-                dict.fromkeys(STAT_KEYS, "SSS"),
-                0.35,
-                unlock_enabled=True,
-                name_targets=targets,
+                100, 100, dict.fromkeys(STAT_KEYS, "SSS"), 0.35, unlock_enabled=True, name_targets=targets, page=1
             )
         set_locked.assert_called_once()
-        self.assertTrue(set_locked.call_args.args[1])
+        self.assertTrue(set_locked.call_args.args[0])
 
     def test_never_unlock_list_hit_keeps_current_state(self):
         """审查回归：永不解锁名单命中时保持原状，绝不调用解锁。"""
@@ -891,6 +933,7 @@ class TestNameLocking(unittest.TestCase):
                 0.35,
                 unlock_enabled=True,
                 never_unlock_targets=parse_name_targets("手动锁定"),
+                page=1,
             )
         set_locked.assert_not_called()
 
@@ -916,54 +959,32 @@ class TestNameLocking(unittest.TestCase):
                 0.35,
                 unlock_enabled=True,
                 never_unlock_targets=parse_name_targets("手动锁定"),
+                page=1,
             )
         set_locked.assert_not_called()
 
     def test_write_frame_name_target_blocks_unlock_real_set_locked(self):
-        """审查回归(P1)：判定帧是普通甲、写入帧切成名字上锁目标时绝不解锁。
-
-        不 mock _set_locked：写入前 _unlock_guard 取到的新帧是「已锁、六维未达标、
-        名字=阿玛尔蒂亚」的目标，名字命中 name_targets，必须拒绝解锁，锁图标点击
-        不应发生。周本/珍迹预设同样并入 name_targets，走同一条路径。
-        """
-        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
-        write_frame = np.zeros((10, 10, 3), dtype=np.uint8)
-        grades = dict.fromkeys(STAT_KEYS, "C")  # 未达标（要求 S）
-        with (
-            mock.patch.object(task, "next_frame", return_value=write_frame),
-            mock.patch.object(task, "is_loading_screen", return_value=False),
-            mock.patch.object(task, "_card_selected", return_value=True),
-            mock.patch.object(task, "_is_rare", return_value=False),
-            mock.patch.object(task, "_read_grade_info", return_value=(grades, {})),
-            mock.patch.object(task, "_read_name", return_value="阿玛尔蒂亚"),
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._unlock_guard(
-                100, 100, dict.fromkeys(STAT_KEYS, "S"), parse_name_targets("阿玛尔蒂亚"), [], 0.35
-            )
-        self.assertFalse(allowed)
+        task = self.task
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        task._wait_detail = mock.Mock(return_value=(mock.MagicMock(), grades, {}))
+        task._read_name = mock.Mock(side_effect=["普通甲", "阿玛尔蒂亚"])
+        task._selected = mock.Mock(return_value=True)
+        task._is_rare = mock.Mock(return_value=False)
+        task._is_locked = mock.Mock(return_value=True)
+        task.click_relative = mock.Mock()
+        task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, True, ["阿玛尔蒂亚"], page=1)
+        task.click_relative.assert_not_called()
 
     def test_write_frame_name_read_failure_recomputes_all_on_new_frame(self):
-        """审查回归(P1)：名字读失败换帧时，其它判据也必须在新的同一帧重算。"""
-        task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
-        good_frame = np.zeros((12, 12, 3), dtype=np.uint8)
+        task = self.task
         grades = dict.fromkeys(STAT_KEYS, "C")
-        # 第一帧名字读失败；第二帧名字成功且命中名单。
-        names = iter(["", "阿玛尔蒂亚"])
-        with (
-            mock.patch.object(task, "next_frame", return_value=good_frame),
-            mock.patch.object(task, "is_loading_screen", return_value=False),
-            mock.patch.object(task, "_card_selected", return_value=True),
-            mock.patch.object(task, "_is_rare", return_value=False),
-            mock.patch.object(task, "_read_grade_info", return_value=(grades, {})),
-            mock.patch.object(task, "_read_name", side_effect=lambda _f: next(names)),
-            mock.patch.object(task, "sleep"),
-            mock.patch.object(task, "log_info"),
-        ):
-            allowed = task._unlock_guard(
-                100, 100, dict.fromkeys(STAT_KEYS, "S"), parse_name_targets("阿玛尔蒂亚"), [], 0.35
-            )
-        self.assertFalse(allowed)
+        task._wait_detail = mock.Mock(return_value=(mock.MagicMock(), grades, {}))
+        task._read_name = mock.Mock(side_effect=["", "普通甲"])
+        task._is_rare = mock.Mock(return_value=False)
+        task._read_grade_info = mock.Mock(return_value=(dict.fromkeys(STAT_KEYS, "S"), {}))
+        task._set_locked = mock.Mock(return_value=True)
+        task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35, True, ["阿玛尔蒂亚"], page=1)
+        self.assertTrue(task._set_locked.call_args.args[0])
 
     def test_run_passes_never_unlock_list_to_scan(self):
         """永不解锁名单从配置解析后传给每格扫描。"""
@@ -1032,18 +1053,13 @@ class TestNameLocking(unittest.TestCase):
         ):
             # 六维全关（不要求任何等级）+ 解锁开启；命中日服预设应上锁并保持。
             self.task._scan_slot(
-                100,
-                100,
-                dict.fromkeys(STAT_KEYS, "关闭"),
-                0.35,
-                unlock_enabled=True,
-                name_targets=targets,
+                100, 100, dict.fromkeys(STAT_KEYS, "关闭"), 0.35, unlock_enabled=True, name_targets=targets, page=1
             )
         # 命中预设 -> 走名字命中上锁分支，_set_locked 只会被 target=True 调用，
         # 绝不进入解锁分支（target=False）。
         self.assertTrue(set_locked.called)
         for call in set_locked.call_args_list:
-            self.assertIs(call.args[1], True)
+            self.assertIs(call.args[0], True)
 
     def test_run_builds_targets_from_name_and_presets(self):
         """run() 把用户输入名字、周本预设与珍迹预设合并传给 _scan_slot。"""
@@ -1128,7 +1144,7 @@ class TestTaskConfig(unittest.TestCase):
             "管理奇波专用，不会放生奇波，现有三种工作模式：\n"
             "属性管理：根据自己设置的属性来锁定奇波，奇特奇波会强制上锁\n"
             "筛选清理：专门用于解锁没有闪光的异色/星彩奇波\n"
-            "奇波进化：消除红点专用，点击进化当前可进化的奇波"
+            "奇波进化：逐只核对下一形态，默认跳过需要材料的进化"
         )
         self.assertIn(key, entries)
         # zh_CN 默认即 msgid，规范格式工具会省略与 msgid 相同的 zh_CN 覆盖。
@@ -1199,7 +1215,8 @@ class TestTaskConfig(unittest.TestCase):
         # 这几条是配置项描述（窄栏显示），必须短；任务顶部说明不受此限。
         short_keys = [
             "奇波管理",
-            "按属性或名字管理奇波。",
+            "可根据需求选择不同工作模式。",
+            "默认跳过消耗材料的进化。开启后允许按游戏表中的数量消耗专属材料。",
             "达到就锁定。",
             "从当前页扫到该页，最多 80 页。",
             "点击后等待详情刷新的秒数。",

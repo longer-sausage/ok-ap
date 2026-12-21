@@ -6,21 +6,24 @@
 红点检测函数保留仅为历史参考，主流程已不再使用。
 """
 
-import itertools
+import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
+from ok import Box
 
 from src.tasks.onetime.kibo_hut_lock_task import (
     EVOLVE_CONFIRM_KEY,
     EVOLVE_ENABLE_KEY,
+    EVOLVE_MATERIAL_KEY,
     MODE_ATTR,
     MODE_CLEAN,
     MODE_EVOLVE,
     WORK_MODE_KEY,
     WORK_MODES,
-    EvolveResult,
+    HutSlot,
     KiboHutLockTask,
     detect_evolve_dots,
     evolution_animation_active,
@@ -30,15 +33,6 @@ from src.tasks.onetime.kibo_hut_lock_task import (
 
 def _task() -> KiboHutLockTask:
     return KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
-
-
-def _page_seq(*pages: int):
-    """页码回读序列；耗尽后重复末页页码。
-
-    _run_evolve 在页码未变化时最多回读 3 帧，测试只需声明关键页码，
-    不必精确凑齐每轮 loop 次数。
-    """
-    return itertools.chain(pages, itertools.repeat(pages[-1]))
 
 
 def _red_dot_frame(centers, width=800, height=450):
@@ -168,106 +162,93 @@ class TestEvolutionAnimation(unittest.TestCase):
         self.assertFalse(evolution_animation_active(None))
 
 
+SLOT = HutSlot(67, 70, 90, 1)
+
+
+def _frames(task, frames, dt=0.6):
+    # 按测试序列推进活跃时间。帧耗尽等价于超时。
+    clock = [0.0]
+    task.active_time = lambda: clock[0]
+
+    def replay(*args, **kwargs):
+        for frame in frames:
+            clock[0] += dt
+            if isinstance(frame, Exception):
+                raise frame
+            yield frame
+
+    task.loop = mock.Mock(side_effect=replay)
+
+
+def _ready():
+    task = _task()
+    task.executor.method.width = 800
+    task.executor.method.height = 450
+    task.executor.device_manager.supported_ratio = 16 / 9
+    task.click_relative = mock.Mock(return_value=True)
+    task.click = mock.Mock(return_value=True)
+    task.tr = lambda message: message
+    task.info_set = mock.Mock()
+    task.log_info = mock.Mock()
+    task.config = dict(task.default_config)
+    task._selected = mock.Mock(return_value=True)
+    task._read_page = mock.Mock(return_value=1)
+    task._read_detail_name = mock.Mock(return_value="水灵仔")
+    task.ocr = mock.Mock(return_value=[])
+    return task
+
+
 class TestEvoWaitAnimation(unittest.TestCase):
-    """验证「等进化完、逐屏点继续、绝不盲点」的收尾逻辑。"""
+    def setUp(self):
+        self.task = _ready()
+        self.task._read_detail_name.return_value = "水灵偶"
+        self.anim = np.full((450, 800, 3), (60, 200, 90), np.uint8)
+        self.detail = _evo_icon_frame(True)
+        self.more = Box(350, 415, 100, 22, name="点击继续")
+        self.done = Box(350, 415, 100, 22, name="点击结束")
 
-    def _task_with_frames(self, frames, ocr_results):
-        task = _task()
-        task.sleep = mock.Mock()
-        task.click_relative = mock.Mock()
-        task.is_loading_screen = mock.Mock(return_value=False)
-        frame_iter = iter(frames)
-        task.next_frame = mock.Mock(side_effect=lambda: next(frame_iter, frames[-1]))
-        ocr_iter = iter(ocr_results)
-        task.ocr = mock.Mock(side_effect=lambda *a, **k: next(ocr_iter, []))
-        task._read_detail_name = mock.Mock(return_value="奇波")
-        return task
-
-    def _item(self, name):
-        item = mock.MagicMock()
-        item.name = name
-        return item
+    def wait(self, frames):
+        _frames(self.task, frames)
+        return self.task._evo_wait_animation(SLOT, "水灵偶", 0.35)
 
     def test_clicks_continue_each_screen_then_stops(self):
-        # 高饱和动画帧 -> 两屏「点击继续」-> 低饱和详情帧。
-        anim = np.full((450, 800, 3), (60, 200, 90), dtype=np.uint8)
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames(
-            [anim, anim, anim, detail, detail],
-            [[self._item("点击继续")], [self._item("点击继续")], [], []],
-        )
-        task._evo_wait_animation(0.01)
-        # 只在 OCR 命中「点击继续」的两次点击，位置为实测基准 (399,426)。
-        self.assertEqual(task.click_relative.call_count, 2)
-        for call in task.click_relative.call_args_list:
-            self.assertAlmostEqual(call.args[0], 399 / 800, places=4)
-            self.assertAlmostEqual(call.args[1], 426 / 450, places=4)
-
-    def test_clicks_finish_text_screen(self):
-        # 第二屏是「点击结束」而非「点击继续」：也必须点击推进。
-        anim = np.full((450, 800, 3), (60, 200, 90), dtype=np.uint8)
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames(
-            [anim, anim, anim, detail, detail],
-            [[self._item("点击继续")], [self._item("点击结束")], [], []],
-        )
-        task._evo_wait_animation(0.01)
-        self.assertEqual(task.click_relative.call_count, 2)
+        self.task.ocr.side_effect = [[], [self.more], [self.done], [], []]
+        self.assertTrue(self.wait([self.anim] * 3 + [self.detail] * 2))
+        self.assertEqual(self.task.click.call_args_list, [mock.call(self.more), mock.call(self.done)])
 
     def test_no_blind_click_without_continue(self):
-        # 动画帧但没有「点击继续」文字：绝不点击（防误触小屋设置）。
-        anim = np.full((450, 800, 3), (60, 200, 90), dtype=np.uint8)
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames([anim, detail, detail], [[], [], []])
-        task._evo_wait_animation(0.01)
-        task.click_relative.assert_not_called()
-
-    def test_returns_true_when_detail_is_restored(self):
-        """审查回归：确认回到详情后返回成功，调用方才能继续扫描。"""
-        anim = np.full((450, 800, 3), (60, 200, 90), dtype=np.uint8)
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames([anim, detail], [[], []])
-        self.assertTrue(task._evo_wait_animation(0.01))
-
-    def test_returns_false_when_wait_exhausted(self):
-        """审查回归：动画一直不结束时必须返回失败，不能当作界面已恢复。"""
-        anim = np.full((450, 800, 3), (60, 200, 90), dtype=np.uint8)
-        # next_frame 耗尽后 helper 一直返回最后一帧（仍是满屏动画）。
-        task = self._task_with_frames([anim], [[]])
-        self.assertFalse(task._evo_wait_animation(0.01))
-        task.click_relative.assert_not_called()
+        self.assertTrue(self.wait([self.anim, self.detail, self.detail]))
+        self.task.click.assert_not_called()
 
     def test_rejected_continue_clicks_never_restore_detail(self):
-        """审查回归(P1)：结果页「点击结束」推进全被拒时不得判为已恢复详情。
+        self.task.ocr.return_value = [self.done]
+        self.task.click.return_value = False
+        self.assertFalse(self.wait([self.anim] + [self.detail] * 12))
+        self.assertGreater(self.task.click.call_count, 1)
 
-        复现：12 次「点击结束」点击全部被输入层拒绝，结果页仍有提示和名字，
-        旧实现收尾循环只读名字就把结果页当成详情返回 True。修复后只要还有
-        继续/结束提示就不算恢复，等待耗尽返回 False。
-        """
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames([detail], [[self._item("点击结束")]])
-        task.click_relative = mock.Mock(return_value=False)  # 全部被拒
-        # 结果页始终显示「点击结束」（推进被拒不会消失）。
-        task.ocr = mock.Mock(return_value=[self._item("点击结束")])
-        self.assertFalse(task._evo_wait_animation(0.01))
+    def test_continue_without_animation_is_not_evidence(self):
+        self.task.ocr.return_value = [self.done]
+        self.assertFalse(self.wait([self.detail] * 4))
+        self.task.click.assert_not_called()
 
-    def test_continue_text_without_animation_is_not_evidence(self):
-        """审查回归：只点了通用「继续」文字、从未见过过场，不算已证实完成的证据。
+    def test_swallowed_click_retries_only_while_prompt_visible(self):
+        self.task.ocr.side_effect = [[self.done], [self.done], [self.done], [], []]
+        self.assertTrue(self.wait([self.anim] + [self.detail] * 4))
+        self.assertEqual(self.task.click.call_count, 3)
 
-        结果页/其它弹窗也可能有「继续」字样。这里全程低饱和（无过场动画），
-        但 OCR 命中「点击继续」并点击，随后回到详情；animation_seen 必须仍为 False。
-        """
-        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
-        task = self._task_with_frames(
-            [detail, detail, detail],
-            [[self._item("点击继续")], [], []],
-        )
-        self.assertTrue(task._evo_wait_animation(0.01))
-        self.assertEqual(task.click_relative.call_count, 1)
-        info = task._evo_last_wait
-        self.assertFalse(info["animation_seen"])
-        self.assertTrue(info["continued"])
-        self.assertTrue(info["detail_restored"])
+    def test_returns_false_when_wait_exhausted(self):
+        self.assertFalse(self.wait([self.anim, None, self.anim]))
+
+    def test_expected_name_once_is_not_stable(self):
+        self.assertFalse(self.wait([self.anim, self.detail, None, self.detail]))
+
+    def test_other_slot_is_not_proof(self):
+        self.task._selected.return_value = False
+        self.assertFalse(self.wait([self.anim, self.detail, self.detail]))
+
+    def test_wrong_name_is_not_proof(self):
+        self.task._read_detail_name.return_value = "其他奇波"
+        self.assertFalse(self.wait([self.anim, self.detail, self.detail]))
 
 
 class TestEvolveConfig(unittest.TestCase):
@@ -294,6 +275,8 @@ class TestEvolveConfig(unittest.TestCase):
     def test_defaults_are_off(self):
         self.assertFalse(self.task.default_config[EVOLVE_ENABLE_KEY])
         self.assertFalse(self.task.default_config[EVOLVE_CONFIRM_KEY])
+        self.assertFalse(self.task.default_config[EVOLVE_MATERIAL_KEY])
+        self.assertEqual(self.task.config_type[EVOLVE_CONFIRM_KEY]["sub_configs"], {True: [EVOLVE_MATERIAL_KEY]})
 
     def test_evolve_risk_descriptions(self):
         # 文案须覆盖"提前进化"和"不可逆"，且不再误导为"有红点奇波"。
@@ -301,7 +284,7 @@ class TestEvolveConfig(unittest.TestCase):
             task = _task()
         self.assertEqual(
             task.config_description[EVOLVE_ENABLE_KEY],
-            "危险：点击所有可进化奇波并点击进化，进化不可逆。",
+            "危险！仅进化能核对下一形态的奇波，进化不可逆。",
         )
         self.assertEqual(
             task.config_description[EVOLVE_CONFIRM_KEY],
@@ -310,601 +293,411 @@ class TestEvolveConfig(unittest.TestCase):
 
 
 class TestEvolveDetail(unittest.TestCase):
-    """_evolve_detail：已在详情，反复进化到不可进化，返回进化次数。"""
-
     def setUp(self):
-        self.task = _task()
-        self.task._evo_aborted = False
-        self.click = mock.Mock()
-        self.task.click_relative = self.click
-        self.task.sleep = mock.Mock()
-        # 等待动画成功时同步写入"已观察到过场+详情恢复+阶段已变化"的证据。
-        # 恢复帧用不可进化图标（青黄归零），与确认前的可进化图标签名不同，模拟
-        # 真实进化后阶段变化（审查意见 P1：需核实同一只进入下一阶段）。
-        self.evolved_frame = _evo_icon_frame(False)
-        self.wait_mock = mock.Mock(
-            side_effect=lambda _s: (
-                setattr(
-                    self.task,
-                    "_evo_last_wait",
-                    {
-                        "animation_seen": True,
-                        "continued": True,
-                        "detail_restored": True,
-                        "frame": self.evolved_frame,
-                    },
-                )
-                or True
-            )
-        )
-        self.task._evo_wait_animation = self.wait_mock
-
-    def test_no_evolve_icon_returns_zero(self):
-        # 详情图标不可进化 -> 不点进化图标。
-        self.task.next_frame = mock.Mock(return_value=_evo_icon_frame(False))
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        count = self.task._evolve_detail(0.35)
-        self.assertEqual(count, 0)
-        self.click.assert_not_called()
+        self.task = _ready()
+        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
+        self.task._evo_wait_animation = mock.Mock(return_value=True)
+        self.task._read_detail_name.return_value = "水灵偶"
+        _frames(self.task, [_evo_icon_frame(True)])
 
     def test_single_evolution(self):
-        # 循环开头取帧判定：第1次可进化->进化->第2次复查不可进化->结束。
-        available = _evo_icon_frame(True)
-        unavailable = _evo_icon_frame(False)
-        self.task.next_frame = mock.Mock(side_effect=[available, unavailable])
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        count = self.task._evolve_detail(0.35)
-        self.assertEqual(count, 1)
+        result = self.task._evolve_detail(SLOT, "水灵偶", 0.35)
+        self.assertEqual((int(result), result.requested, result.unknown), (1, 1, 0))
+        self.task._evo_wait_animation.assert_called_once_with(SLOT, "汐灵偶", 0.35)
 
     def test_double_evolution(self):
-        # 部分奇波可进化两次：可->进化->可->进化->不可。
-        available = _evo_icon_frame(True)
-        unavailable = _evo_icon_frame(False)
-        self.task.next_frame = mock.Mock(
-            side_effect=[
-                available,
-                available,
-                unavailable,
-            ]
+        result = self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.assertEqual((int(result), result.requested, result.unknown), (2, 2, 0))
+        self.assertEqual(
+            self.task._evo_confirm_dialog.call_args_list, [mock.call(SLOT, "水灵仔"), mock.call(SLOT, "水灵偶")]
         )
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        count = self.task._evolve_detail(0.35)
-        self.assertEqual(count, 2)
-        self.assertEqual(self.task._evo_confirm_dialog.call_count, 2)
+
+    def test_cannot_evolve_again_without_icon(self):
+        _frames(self.task, [_evo_icon_frame(False)])
+        self.assertEqual(self.task._evolve_detail(SLOT, "水灵仔", 0.35), 1)
+        self.task._evo_confirm_dialog.assert_called_once()
+
+    def test_recheck_requires_original_slot(self):
+        self.task._selected.return_value = False
+        self.assertEqual(self.task._evolve_detail(SLOT, "水灵仔", 0.35), 1)
+        self.task._evo_confirm_dialog.assert_called_once()
+        self.assertTrue(self.task._evo_aborted)
+
+    def test_recheck_requires_expected_form(self):
+        self.task._read_detail_name.return_value = "水灵仔"
+        self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.task._evo_confirm_dialog.assert_called_once()
+        self.assertTrue(self.task._evo_aborted)
 
     def test_confirm_dialog_missing_does_not_count(self):
-        # 确认框两次都没出现（含重试）-> 不计次、不等动画。
-        available = _evo_icon_frame(True)
-        self.task.next_frame = mock.Mock(return_value=available)
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=False)
-        count = self.task._evolve_detail(0.35)
-        self.assertEqual(count, 0)
-        self.assertEqual(self.task._evo_confirm_dialog.call_count, 2)  # 首轮 + 重试
-        self.wait_mock.assert_not_called()
-
-    def test_animation_timeout_aborts_further_evolution(self):
-        """审查回归：动画等待超时后不再复查第二次进化，并置中止标记。"""
-        self.task._evo_aborted = False
-        available = _evo_icon_frame(True)
-        self.task.next_frame = mock.Mock(return_value=available)
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        wait = mock.Mock(return_value=False)
-        self.task._evo_wait_animation = wait
-        count = self.task._evolve_detail(0.35)
-        # 审查回归：超时只算「已请求 / 结果未知」，不得计入已证实完成。
-        self.assertEqual(count, 0)
-        self.assertEqual(count.requested, 1)
-        self.assertEqual(count.unknown, 1)
-        self.assertTrue(self.task._evo_aborted)
-        self.assertEqual(self.task._evo_confirm_dialog.call_count, 1)
-        wait.assert_called_once()
-
-    def test_no_animation_evidence_is_unknown_not_confirmed(self):
-        """审查回归：回到详情但无进化过场证据，只算已请求/结果未知。"""
-        available = _evo_icon_frame(True)
-        unavailable = _evo_icon_frame(False)
-        self.task.next_frame = mock.Mock(side_effect=[available, unavailable])
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        # 等待成功返回 True 但无过场证据：不能虚报完成。
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
-        self.task._evo_last_wait = {"animation_seen": False, "continued": True, "detail_restored": True}
-        result = self.task._evolve_detail(0.35)
-        self.assertEqual(result, 0)
-        self.assertEqual(result.requested, 1)
-        self.assertEqual(result.unknown, 1)
-
-    def test_single_anim_frame_with_same_detail_is_unknown_not_repeated(self):
-        """审查回归(P1)：一帧高饱和过场 + 完全相同的详情/图标，不得连续提交 4 次。
-
-        复现：每次确认后只给一帧高饱和画面，随后返回同名同图标的可进化详情。
-        旧实现 seen_anim=True 就记完成并继续点，4 次请求 4 次完成。修复后
-        图标签名未变化即视为"未核实到阶段变化"：记 1 次请求、结果未知并中止。
-        """
-        available = _evo_icon_frame(True)
-        self.task.next_frame = mock.Mock(return_value=available)  # 详情始终相同
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
-        # 恢复帧与确认前完全相同（同一阶段）-> 无阶段变化证据。
-        self.task._evo_last_wait = {
-            "animation_seen": True,
-            "continued": False,
-            "detail_restored": True,
-            "frame": available,
-        }
-        result = self.task._evolve_detail(0.35)
-        self.assertEqual(result.requested, 1)
-        self.assertEqual(result, 0)
-        self.assertEqual(result.unknown, 1)
-        self.assertEqual(self.task._evo_confirm_dialog.call_count, 1)  # 不再重复提交
-        self.assertTrue(self.task._evo_aborted)
+        self.task._evo_confirm_dialog.return_value = False
+        result = self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.assertEqual(result.requested, 0)
+        self.task._evo_wait_animation.assert_not_called()
 
     def test_unknown_result_stops_even_if_icon_still_available(self):
-        """审查回归(P1)：结果未知但进化图标仍可用时，不得重复提交确认。
+        self.task._evo_wait_animation.return_value = False
+        result = self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.assertEqual((int(result), result.requested, result.unknown), (0, 1, 1))
+        self.assertTrue(self.task._evo_aborted)
+        self.task._evo_confirm_dialog.assert_called_once()
 
-        实测同轮出现 4 次请求/4 次未知且 _evo_aborted 仍为 False。修复后第一次
-        结果不明就保留待核对记录并中止，绝不因为图标还亮着就再点一次。
-        """
-        available = _evo_icon_frame(True)
-        # 每帧都显示可进化（图标持续可用），等待成功但无过场证据。
-        self.task.next_frame = mock.Mock(return_value=available)
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        self.task._evo_wait_animation = mock.Mock(return_value=True)  # 成功但无证据
-        self.task._evo_last_wait = {"animation_seen": False, "continued": False, "detail_restored": True}
-        result = self.task._evolve_detail(0.35)
-        self.assertEqual(result.requested, 1)
-        self.assertEqual(result.unknown, 1)
-        self.assertEqual(result, 0)  # 无已证实完成
-        self.assertEqual(self.task._evo_confirm_dialog.call_count, 1)  # 只提交一次
+    def test_one_pixel_change_cannot_authorize_second_request(self):
+        task = _ready()
+        before = _evo_icon_frame(True)
+        after = before.copy()
+        after[58, 502] = 0
+        animation = np.full_like(after, (30, 50, 200))
+        task._evo_confirm_dialog = mock.Mock(return_value=True)
+        _frames(task, [animation, after, before, after])
+        result = task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.assertEqual((int(result), result.requested, result.unknown), (0, 1, 1))
+        task._evo_confirm_dialog.assert_called_once()
+        self.assertTrue(task._evo_aborted)
+
+    def test_interrupted_confirmation_keeps_pending(self):
+        from ok import TaskDisabledException
+
+        def stop(*args):
+            self.assertEqual(self.task._evo_run_stats.requested, 1)
+            self.assertEqual(self.task._evo_run_stats.unknown, 1)
+            raise TaskDisabledException()
+
+        self.task._evo_wait_animation.side_effect = stop
+        with self.assertRaises(TaskDisabledException):
+            self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        self.assertIn("水灵仔", str(self.task.info_set.call_args_list))
         self.assertTrue(self.task._evo_aborted)
 
-    def test_confirm_retry_allows_second_evolution(self):
-        # 二次进化确认框偶发延迟：首轮漏读、重试命中 -> 仍计入进化（不再跳过）。
-        available = _evo_icon_frame(True)
-        unavailable = _evo_icon_frame(False)
-        # 三次取帧：第1次进化、第2次复查(仍可进化)、第3次不可进化结束。
-        self.task.next_frame = mock.Mock(side_effect=[available, available, unavailable])
-        self.task.is_loading_screen = mock.Mock(return_value=False)
-        # _evo_confirm_dialog 每轮可能调用1-2次（首轮/重试）：
-        # 第1轮 失败+重试成功 -> 计1次；第2轮 失败+重试成功 -> 计1次，共2次进化。
-        self.task._evo_confirm_dialog = mock.Mock(side_effect=[False, True, False, True])
-        count = self.task._evolve_detail(0.35)
-        self.assertEqual(count, 2)
-        self.assertEqual(self.wait_mock.call_count, 2)
+    def test_unknown_names_cannot_submit(self):
+        for name in ["", "改名水灵仔", "水灵", "汐灵偶"]:
+            self.assertEqual(self.task._evolve_detail(SLOT, name, 0.35), 0)
+        self.task._evo_confirm_dialog.assert_not_called()
+
+    def test_material_is_opt_in(self):
+        self.assertFalse(self.task.default_config[EVOLVE_MATERIAL_KEY])
+        self.assertIsNone(self.task._evolution_step("幻蝶"))
+        self.task.config[EVOLVE_MATERIAL_KEY] = True
+        name, step = self.task._evolution_step("幻蝶")
+        self.assertEqual((name, step.material, step.amount), ("森彩灵蝶", "蝶变映镜", 1))
+
+    def test_prefix_and_server_names_are_preserved(self):
+        for name, after in [
+            ("異彩レイニィ", "異彩レインエル"),
+            ("異色水靈仔", "異色水靈偶"),
+            ("闪光星彩水灵仔", "闪光星彩水灵偶"),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(self.task._evolution_step(name)[0], after)
+
+    def test_all_client_transitions_are_consistent(self):
+        for server in ("cn", "jp", "tw"):
+            path = Path(__file__).resolve().parents[1] / "assets" / "kibo" / f"evolutions_{server}.json"
+            rows = json.loads(path.read_bytes())
+            self.assertGreater(len(rows), 100)
+            for pet_id, (name, target, expected, material_id, material, amount) in rows.items():
+                with self.subTest(server=server, pet_id=pet_id):
+                    self.assertNotEqual(name, expected)
+                    self.assertEqual(bool(material), amount > 0)
+                    self.assertEqual(bool(material_id), amount > 0)
+                    if str(target) in rows:
+                        self.assertEqual(rows[str(target)][0], expected)
 
 
 class TestScanEvolveScreen(unittest.TestCase):
-    """验证「遍历所有数字牌 + 详情进化图标判定」，不依赖网格红点颜色。"""
+    def setUp(self):
+        self.task = _ready()
+        self.frame = _evo_icon_frame(True)
+        self.task._click_slot_until_selected = mock.Mock(return_value=self.frame)
+        self.task._evolve_detail = mock.Mock(return_value=1)
+        self.centers = [(67, 90), (137, 90), (67, 158)]
 
-    def _task(self, centers, icon_available):
-        from contextlib import contextmanager
+    def scan(self):
+        with mock.patch("src.tasks.onetime.kibo_hut_lock_task.detect_badge_centers", return_value=self.centers):
+            return self.task._scan_evolve_screen(self.frame, 1, 0.35)
 
-        @contextmanager
-        def ctx():
-            task = _task()
-            task.sleep = mock.Mock()
-            task.click_relative = mock.Mock()
-            task.next_frame = mock.Mock(return_value=mock.MagicMock())
-            task.is_loading_screen = mock.Mock(return_value=False)
-            task._read_detail_name = mock.Mock(side_effect=lambda f: "kibo")
-            task._wait_grid_settled = mock.Mock()
-            task.log_info = mock.Mock()
-            task._evolve_detail = mock.Mock(return_value=1)
-            task._click_slot_until_selected = mock.Mock(return_value=(True, mock.MagicMock()))
-            task._evo_aborted = False
-            with (
-                mock.patch(
-                    "src.tasks.onetime.kibo_hut_lock_task.detect_badge_centers",
-                    return_value=centers,
-                ),
-                mock.patch(
-                    "src.tasks.onetime.kibo_hut_lock_task.evolve_icon_available",
-                    return_value=icon_available,
-                ),
-            ):
-                yield task
-
-        return ctx()
-
-    def test_evolves_all_badges_when_available(self):
-        centers = [(67, 89), (137, 89), (208, 89)]  # 3 只
-        with self._task(centers, True) as task:
-            n = task._scan_evolve_screen(0.35)
-        self.assertEqual(n, 3)
-        self.assertEqual(task._evolve_detail.call_count, 3)
+    def test_evolves_all_badges_including_same_name(self):
+        self.assertEqual(self.scan(), 3)
+        self.assertEqual(self.task._evolve_detail.call_count, 3)
+        self.assertEqual(self.task._click_slot_until_selected.call_count, 3)
 
     def test_firetype_without_icon_not_evolved(self):
-        # 火系奇波也有数字牌，但进化图标不可进化 -> 跳过（不会误进化）。
-        centers = [(67, 89), (137, 89)]
-        with self._task(centers, False) as task:
-            n = task._scan_evolve_screen(0.35)
-        self.assertEqual(n, 0)
-        task._evolve_detail.assert_not_called()
+        self.task._click_slot_until_selected.return_value = _evo_icon_frame(False)
+        self.assertEqual(self.scan(), 0)
+        self.task._evolve_detail.assert_not_called()
+        self.assertEqual(self.task._click_slot_until_selected.call_count, 3)
 
-    def test_clicks_all_badges_including_firetype(self):
-        # 所有数字牌都会被点开检查（火系也要点开看图标），不能只看红点。
-        centers = [(67, 89), (137, 89), (208, 89)]
-        with self._task(centers, False) as task:
-            task._scan_evolve_screen(0.35)
-        self.assertEqual(task._click_slot_until_selected.call_count, 3)
-
-    def test_same_name_kibo_not_repeatedly_clicked(self):
-        # 同种奇波名字相同也不影响：选择来自卡片高亮，名字恒定仍逐只点中一次。
-        centers = [(67, 89), (137, 89)]  # 两只同名
-        with self._task(centers, False) as task:
-            task._read_detail_name = mock.Mock(return_value="怯影之翼")  # 名字恒定
-            task._scan_evolve_screen(0.35)
-        self.assertEqual(task._click_slot_until_selected.call_count, 2)
+    def test_disappeared_source_discards_all_locations(self):
+        self.task._click_slot_until_selected.return_value = None
+        self.assertEqual(self.scan(), 0)
+        self.task._click_slot_until_selected.assert_called_once()
 
     def test_aborted_scan_stops_remaining_badges(self):
-        """审查回归：界面等待超时后不再继续点本页其它奇波。"""
-        centers = [(67, 89), (137, 89), (208, 89)]
-        with self._task(centers, True) as task:
-            task._evolve_detail = mock.Mock(side_effect=lambda _s: setattr(task, "_evo_aborted", True) or 1)
-            n = task._scan_evolve_screen(0.35)
-        self.assertEqual(n, 1)
-        self.assertEqual(task._click_slot_until_selected.call_count, 1)
+        def abort(*args):
+            self.task._evo_aborted = True
+            return 0
+
+        self.task._evolve_detail.side_effect = abort
+        self.assertEqual(self.scan(), 0)
+        self.task._evolve_detail.assert_called_once()
 
 
 class TestClickSlotSelected(unittest.TestCase):
-    """验证「卡片选中高亮」是唯一点中判据，名字与同名个体不再影响点击。"""
+    def setUp(self):
+        self.task = _ready()
+        self.frame = _evo_icon_frame(False)
+        self.task._slot_present = mock.Mock(return_value=True)
+        self.task._card_selected = mock.Mock(return_value=True)
 
-    def _task(self):
-        task = _task()
-        task.sleep = mock.Mock()
-        task.click_relative = mock.Mock(return_value=None)
-        task.next_frame = mock.Mock(return_value=mock.MagicMock())
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._card_selected = mock.Mock(return_value=True)
-        return task
+    def select(self, frames):
+        _frames(self.task, frames)
+        return self.task._click_slot_until_selected(SLOT, 0.35)
 
-    def test_same_name_counts_as_hit(self):
-        # 详情名字始终不变也不影响：第一次点击命中选中态即返回成功。
-        task = self._task()
-        task._read_detail_name = mock.Mock(return_value="怯影之翼")
-        ok, _frame = task._click_slot_until_selected(67, 89, 0.35, badge_y=109)
-        self.assertTrue(ok)
-        self.assertEqual(task.click_relative.call_count, 1)
+    def test_selected_same_name_needs_no_click(self):
+        self.assertIs(self.select([self.frame] * 2), self.frame)
+        self.task.click_relative.assert_not_called()
 
     def test_no_selection_retries_offsets(self):
-        task = self._task()
-        task._card_selected = mock.Mock(return_value=False)
-        ok, _frame = task._click_slot_until_selected(67, 89, 0.35, badge_y=109)
-        self.assertFalse(ok)
-        self.assertEqual(task.click_relative.call_count, 8)
+        self.task._card_selected.return_value = False
+        self.assertIsNone(self.select([self.frame] * 8))
+        self.assertEqual(self.task.click_relative.call_count, 8)
+
+    def test_disappeared_target_prevents_offset_retry(self):
+        self.task._slot_present.side_effect = [True, False]
+        self.task._card_selected.return_value = False
+        self.assertIsNone(self.select([self.frame] * 8))
+        self.task.click_relative.assert_called_once()
+
+    def test_empty_frames_do_not_click(self):
+        self.assertIsNone(self.select([None, None]))
+        self.task.click_relative.assert_not_called()
+
+    def test_swallowed_then_delayed_selection(self):
+        self.task._card_selected.side_effect = [False, False, False, True, True]
+        self.task.click_relative.side_effect = [False, True, True]
+        self.assertIs(self.select([self.frame] * 5), self.frame)
+        self.assertEqual(self.task.click_relative.call_count, 3)
 
 
 class TestConfirmDialog(unittest.TestCase):
-    """位置证据：标题/正文/确认按钮须同帧各就各位，名字栏同名文字不算弹窗。"""
+    """用 ok-script 实际裁剪、坐标换算和匹配，只代替底层识别引擎。"""
 
-    # 归一化中心坐标（实测 evo_confirm_dialog.png）：标题 y≈0.40、正文 y≈0.46、
-    # 确认按钮 (0.65,0.61)；名字栏 y≈0.13。
-    TITLE_POS = (0.30, 0.40)
-    BODY_POS = (0.50, 0.46)
-    CONFIRM_POS = (0.65, 0.61)
-    NAME_BAR_POS = (0.55, 0.13)
+    def setUp(self):
+        self.task = _ready()
+        self.task.executor.config = {"ocr": {"default": {"lib": "onnxocr"}}}
+        self.task.executor.method.width = 1920
+        self.task.executor.method.height = 1080
+        self.task.executor.ocr_po_translation = None
+        self.task.executor.text_fix = {}
+        self.task.executor.blocked_by_pause.return_value = False
+        del self.task.ocr
+        self.frame = np.full((1080, 1920, 3), 190, np.uint8)
+        self.engine = self.task.executor.ocr_lib.return_value.ocr
+        self.engine.side_effect = self.ocr
+        self.words = [(580, 432, "奇波成长"), (960, 497, "奇波成长不可逆转，确认要继续吗？"), (1257, 660, "确认")]
 
-    def _ready_task(self, ocr_texts, positions=None):
-        """ocr_texts 为文字列表；positions 为等长的 (cx,cy) 列表，缺省按内容推断。"""
-        task = _task()
-        task.click = mock.Mock(return_value=True)
-        task.click_relative = mock.Mock()
-        task.sleep = mock.Mock()
-        frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-        task.next_frame = mock.Mock(return_value=frame)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        if positions is None:
-            positions = []
-            for text in ocr_texts:
-                if "确认要继续" in text or "不可逆" in text:
-                    positions.append(self.BODY_POS)
-                elif "确认" in text and "奇波成长" not in text:
-                    positions.append(self.CONFIRM_POS)
-                else:
-                    positions.append(self.TITLE_POS)
-        items = []
-        for text, (cx, cy) in zip(ocr_texts, positions, strict=False):
-            item = mock.MagicMock()
-            item.name = text
-            item.x = cx * 1920 - 30
-            item.y = cy * 1080 - 10
-            item.width = 60
-            item.height = 20
-            items.append(item)
-        task.ocr = mock.Mock(return_value=items)
-        return task
+    def ocr(self, crop):
+        return [
+            [
+                ([(x - 30, y - 10), (x + 30, y - 10), (x + 30, y + 10), (x - 30, y + 10)], (s, 0.99))
+                for x, y, s in self.words
+                if x + 30 <= crop.shape[1] and y + 10 <= crop.shape[0]
+            ]
+        ]
 
-    def _full_dialog(self):
-        """同帧完整弹窗证据：标题 + 进化专属正文 + 确认按钮。"""
-        return self._ready_task(
-            ["奇波成长", "奇波成长不可逆，确认要继续吗?", "确认"],
-            [self.TITLE_POS, self.BODY_POS, self.CONFIRM_POS],
-        )
+    def test_all_three_servers_click_the_button_inside_ocr_region(self):
+        for server in ("cn", "jp", "tw"):
+            with self.subTest(server=server):
+                samples = json.loads((Path(__file__).parent / "fixtures" / f"{server}_ocr.json").read_bytes())[
+                    "examples"
+                ]["kibo_hut"]
+                self.words = [
+                    (x, y, samples[k][0])
+                    for (x, y, _), k in zip(self.words, ("evolve_title", "evolve_confirm_body", "confirm"), strict=True)
+                ]
+                found = self.task._evo_button(self.frame)
+                self.assertIsNotNone(found)
+                self.assertEqual(found.name, samples["confirm"][0])
+                self.assertGreaterEqual(self.engine.call_args.args[0].shape[0], 670)
 
-    def test_confirm_clicks_when_full_dialog_found(self):
-        task = self._full_dialog()
-        result = task._evo_confirm_dialog(0.35)
-        self.assertTrue(result)
-        # 点 OCR 定位到的确认按钮（不是固定坐标），且只点一次。
-        task.click.assert_called_once()
-        clicked = task.click.call_args.args[0]
-        self.assertEqual(clicked.name, "确认")
+    def test_rejects_name_bar_title(self):
+        self.words[0] = (1300, 146, "奇波成长")
+        self.assertIsNone(self.task._evo_button(self.frame))
 
-    def test_title_only_without_body_and_button_rejected(self):
-        """审查回归(P1)：只有名字栏/标题位置的文字、缺正文或按钮时不点。"""
-        task = self._ready_task(["奇波成长"], [self.TITLE_POS])
-        self.assertFalse(task._evo_confirm_dialog(0.05))
-        task.click.assert_not_called()
+    def test_generic_confirm_body_rejected(self):
+        self.words[1] = (960, 497, "确认要继续其他操作吗")
+        self.assertIsNone(self.task._evo_button(self.frame))
 
-    def test_name_bar_title_without_dialog_rejected(self):
-        """审查回归(P1)：名字栏(0.55,0.13)出现「奇波成长」但无弹窗，绝不点击。
+    def test_title_body_and_button_are_independently_required(self):
+        words = self.words
+        for missing in range(3):
+            self.words = words[:missing] + words[missing + 1 :]
+            self.assertIsNone(self.task._evo_button(self.frame))
 
-        复现条件：进化图标点击返回 False，上半屏仅在名字栏位置识别到标题，
-        画面没有确认弹窗。旧实现把所有文字拼接做子串匹配仍点固定坐标。
-        """
-        task = self._ready_task(
-            ["奇波成长", "确认要继续其他操作吗"],
-            [self.NAME_BAR_POS, self.BODY_POS],
-        )
-        self.assertFalse(task._evo_confirm_dialog(0.05))
-        task.click.assert_not_called()
-        task.click_relative.assert_not_called()
+    def test_rejects_unrelated_button_position(self):
+        self.words[2] = (430, 660, "确认")
+        self.assertIsNone(self.task._evo_button(self.frame))
 
-    def test_body_without_title_at_dialog_position_rejected(self):
-        # 通用正文（不含进化专属标题）+ 确认按钮：不算进化弹窗。
-        task = self._ready_task(["确认要继续其他操作吗", "确认"], [self.BODY_POS, self.CONFIRM_POS])
-        self.assertFalse(task._evo_confirm_dialog(0.05))
-        task.click.assert_not_called()
+    def test_rejected_click_retries_on_verified_dialog(self):
+        self.dialog_flow([False, True, True], [False, True], True)
+        self.assertEqual(self.task.click.call_count, 2)
 
-    def test_ocr_uses_large_upper_half_region(self):
-        task = self._full_dialog()
-        task._evo_confirm_dialog(0.01)
-        kwargs = task.ocr.call_args.kwargs
-        self.assertEqual(kwargs["x"], 0.0)
-        self.assertEqual(kwargs["y"], 0.0)
-        self.assertEqual(kwargs["to_x"], 1.0)
-        self.assertAlmostEqual(kwargs["to_y"], 0.5, places=4)
-        self.assertNotIn("box", kwargs)
+    def test_confirmation_not_repeated_after_acceptance(self):
+        self.dialog_flow([False, True, True], [True], True)
+        self.task.click.assert_called_once()
 
-    def test_no_title_returns_false(self):
-        task = self._ready_task(["其它"], [self.TITLE_POS])
-        self.assertFalse(task._evo_confirm_dialog(0.05))
-        task.click.assert_not_called()
+    def test_existing_dialog_never_confirmed(self):
+        self.dialog_flow([True], [], False)
+        self.task.click_relative.assert_not_called()
+        self.task.click.assert_not_called()
 
-    def test_generic_confirm_body_without_evolution_title_rejected(self):
-        """审查回归(P1)：无关弹窗的通用正文不得触发进化确认点击。"""
-        task = self._ready_task(["确认要继续其他操作吗"], [self.BODY_POS])
-        self.assertFalse(task._evo_confirm_dialog(0.05))
-        task.click.assert_not_called()
+    def test_rejected_icon_cannot_authorize_dialog(self):
+        self.task.click_relative.return_value = False
+        self.dialog_flow([False, True], [], False)
+        self.task.click.assert_not_called()
 
-    def test_rejected_click_is_not_counted_as_confirmed(self):
-        """审查回归：点击被输入层拒绝(False)时不得当成已确认，须等待后重试。"""
-        task = self._full_dialog()
-        task.click = mock.Mock(side_effect=[False, True])
-        result = task._evo_confirm_dialog(0.01)
-        self.assertTrue(result)
-        self.assertEqual(task.click.call_count, 2)
+    def test_lost_icon_click_retried(self):
+        self.dialog_flow([False, False, False, True], [True], True)
+        self.assertGreater(self.task.click_relative.call_count, 1)
 
     def test_all_clicks_rejected_returns_false(self):
-        """点击始终被拒绝：即使弹窗一直在，也不能返回成功。"""
-        task = self._full_dialog()
-        task.click = mock.Mock(return_value=False)
-        self.assertFalse(task._evo_confirm_dialog(0.01))
+        self.dialog_flow([False, True, True], [False, False], False)
+
+    def test_same_name_lost_selection_cannot_confirm(self):
+        self.task._selected.side_effect = [True, False]
+        self.dialog_flow([False, True], [], False)
+        self.task.click.assert_not_called()
+
+    def test_dimmed_original_slot_still_requires_badge_and_highlight(self):
+        self.task.executor.method.width = 800
+        self.task.executor.method.height = 450
+        del self.task._selected
+        screen = _evo_icon_frame(True)
+        screen[40:80, 40:95] = (235, 235, 200)
+        screen[84:96, 52:97] = 35
+        screen[87:93, 63:69] = 240
+        dim = screen // 2
+        for hidden in (False, True):
+            with self.subTest(hidden=hidden):
+                popup = dim.copy()
+                if hidden:
+                    popup[40:96, 40:97] = 70
+                self.task._evo_button = mock.Mock(side_effect=[None, Box(500, 280, 48, 12, name="确认")])
+                _frames(self.task, [screen, popup])
+                self.assertEqual(self.task._evo_confirm_dialog(SLOT, "水灵仔"), not hidden)
+        self.task.click.assert_called_once()
+
+    def test_changed_object_cannot_confirm(self):
+        self.task._read_detail_name.side_effect = ["水灵仔", "火灵仔"]
+        self.dialog_flow([False, True], [], False)
+        self.task.click.assert_not_called()
+
+    def dialog_flow(self, visible, receipts, expected):
+        self.task.click.side_effect = receipts
+        self.task._evo_button = mock.Mock(
+            side_effect=[Box(1200, 650, 80, 20, name="确认") if v else None for v in visible]
+        )
+        _frames(self.task, [_evo_icon_frame(True)] * len(visible), 0.8)
+        self.assertEqual(self.task._evo_confirm_dialog(SLOT, "水灵仔"), expected)
 
 
 class TestRunEvolve(unittest.TestCase):
-    def _ready_task(self):
-        task = _task()
-        task.config_int = mock.Mock(
-            side_effect=lambda k, d=0: {
-                EVOLVE_ENABLE_KEY: 1,
-                EVOLVE_CONFIRM_KEY: 1,
-            }.get(k, d)
-        )
-        task.config_float = mock.Mock(return_value=0.35)
-        task.log_info = mock.Mock()
-        task.info_set = mock.Mock()
-        # 审查回归：tr 用原文映射，让断言能按具体键校验，避免 mock.ANY
-        # 让「已进化次数」与「结果未知次数」两条断言被同一次调用满足。
-        task.tr = lambda message: message
-        task._try_enter_hut = mock.Mock(return_value=True)
-        task._wait_grid_settled = mock.Mock()
-        task.next_frame = mock.Mock(return_value=np.full((450, 800, 3), (180, 200, 190), dtype=np.uint8))
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task._grid_frame = mock.Mock(return_value=np.zeros((100, 100, 3), dtype=np.uint8))
-        task.click_relative = mock.Mock()
-        # 审查回归：翻页生效以页码回读为准（网格区域含改名后的奇波，不能当证据）。
-        # loop 每轮提供三张有效帧，_read_page 按用例给的页码序列返回。
-        page_frame = task.next_frame.return_value
-        task.loop = mock.Mock(side_effect=lambda *_a, **_k: iter([page_frame] * 3))
-        task._read_page = mock.Mock(return_value=1)
-        # 默认每页扫描返回0（无进化），用 side_effect 覆盖具体用例。
-        task._scan_evolve_screen = mock.Mock(return_value=0)
-        return task
+    def setUp(self):
+        self.task = _ready()
+        self.task.config.update({EVOLVE_ENABLE_KEY: True, EVOLVE_CONFIRM_KEY: True})
+        self.task._try_enter_hut = mock.Mock(return_value=True)
+        self.screen = _evo_icon_frame(True)
+        self.task._stable_grid = mock.Mock(return_value=self.screen)
+        self.task._scan_evolve_screen = mock.Mock(return_value=0)
+        _frames(self.task, [self.screen] * 6, 1.0)
 
     def test_requires_both_confirmations(self):
-        task = _task()
-        task.config_int = mock.Mock(
-            side_effect=lambda k, d=0: {
-                EVOLVE_ENABLE_KEY: 1,
-                EVOLVE_CONFIRM_KEY: 0,
-            }.get(k, d)
-        )
-        task.log_info = mock.Mock()
-        task._try_enter_hut = mock.Mock()
-        task._run_evolve()
-        task._try_enter_hut.assert_not_called()
+        for key in [EVOLVE_ENABLE_KEY, EVOLVE_CONFIRM_KEY]:
+            with mock.patch.dict(self.task.config, {key: False}):
+                self.task._run_evolve()
+        self.task._try_enter_hut.assert_not_called()
 
-    def test_stops_when_no_evolution(self):
-        task = self._ready_task()
-        # 本页无进化 -> 扫描返回0；页码回读未变化 -> 停止翻页。
-        # 页码序列：翻页前=1，翻页后仍=1（末页）。
-        task._read_page.side_effect = _page_seq(1, 1)
-        task._run_evolve()
-        task._scan_evolve_screen.assert_called_once()
-        task.info_set.assert_any_call("已进化次数", "0")
-        task.info_set.assert_any_call("结果未知次数", "0")
+    def test_immediate_page_change(self):
+        def turn(*a):
+            self.task._read_page.return_value = 80
+            return True
 
-    def test_scans_once_per_page_no_rescan(self):
-        # 进化不改变位置：每页只扫一次，不重扫。
-        task = self._ready_task()
-        task._scan_evolve_screen = mock.Mock(return_value=1)
-        task._read_page.side_effect = _page_seq(1, 1)  # 页码未变 -> 末页
-        task._run_evolve()
-        task._scan_evolve_screen.assert_called_once()
-        task.info_set.assert_any_call("已进化次数", "1")
-        task.info_set.assert_any_call("结果未知次数", "0")
+        self.task._read_page.return_value = 79
+        self.task.click_relative.side_effect = turn
+        self.task._run_evolve()
+        self.assertEqual([c.args[1] for c in self.task._scan_evolve_screen.call_args_list], [79, 80])
+        self.task.click_relative.assert_called_once()
 
-    def test_scans_all_pages_until_page_number_stops(self):
-        task = self._ready_task()
-        # 每页进化1只，两页后页码不再变化停止。
-        # 页码序列：页1翻页前=1、翻页后=2；页2翻页前后都=3（末页）。
-        task._read_page.side_effect = _page_seq(1, 2, 3, 3)
-        task._scan_evolve_screen = mock.Mock(return_value=1)
-        task._run_evolve()
-        # 每页扫1次：页1、页2 各1 -> total=2
-        self.assertEqual(task._scan_evolve_screen.call_count, 2)
-        task.info_set.assert_any_call("已进化次数", "2")
-        task.info_set.assert_any_call("结果未知次数", "0")
+    def test_late_page_change(self):
+        self.task._read_page.side_effect = [79, 79, 79, 80, 80]
+        self.task._run_evolve()
+        self.assertEqual(self.task._scan_evolve_screen.call_count, 2)
+        self.task.click_relative.assert_called_once()
 
-    def test_reports_unknown_results(self):
-        """审查回归：完成/未知按各自键上报，且用不同计数防止字段交换或未知固定为 0。
+    def test_rejected_and_swallowed_page_clicks(self):
+        self.task.click_relative.side_effect = [False, True]
+        self.task._read_page.side_effect = [79, 79, 79, 79, 79, 80, 80]
+        self.task._run_evolve()
+        self.assertEqual(self.task._scan_evolve_screen.call_count, 2)
+        self.assertEqual(self.task.click_relative.call_count, 2)
 
-        三个计数 2/3/1 互不相同：若实现把完成与未知写到同一键、把未知固定上报 0、
-        或把请求/未知字段交换，本测试都会失败。
-        """
-        task = self._ready_task()
-        task._scan_evolve_screen = mock.Mock(return_value=EvolveResult(2, 3, 1))
-        task._read_page.side_effect = _page_seq(1, 1)  # 页码未变 -> 末页
-        task._run_evolve()
-        task.info_set.assert_any_call("已进化次数", "2")
-        task.info_set.assert_any_call("结果未知次数", "1")
-        self.assertEqual(task.info_set.call_count, 2)
-        # 完成与未知必须写到不同键，不能靠同一次调用同时满足两条断言。
-        self.assertEqual(len(task.info_set.call_args_list), 2)
+    def test_stuck_page_timeout_not_reported_as_last(self):
+        self.task._run_evolve()
+        self.task._scan_evolve_screen.assert_called_once()
+        self.assertGreater(self.task.click_relative.call_count, 1)
+        self.assertNotIn("最后一页", str(self.task.log_info.call_args_list))
+        self.assertIn("提前结束", str(self.task.log_info.call_args_list))
 
-    def test_abort_stops_paging(self):
-        """审查回归：界面等待超时后不再翻到下一页。"""
-        task = self._ready_task()
-        task._scan_evolve_screen = mock.Mock(side_effect=lambda _s: setattr(task, "_evo_aborted", True) or 1)
-        task._run_evolve()  # 中止发生在翻页前，不应再翻页
-        self.assertEqual(task._scan_evolve_screen.call_count, 1)
-        task.info_set.assert_any_call("已进化次数", "1")
-        task.info_set.assert_any_call("结果未知次数", "0")
+    def test_no_page_no_blind_click(self):
+        self.task._read_page.return_value = None
+        self.task._run_evolve()
+        self.task.click_relative.assert_not_called()
+        self.task._scan_evolve_screen.assert_not_called()
 
-    def test_exception_still_publishes_accumulated_result(self):
-        """审查回归(minor)：异常退出时也要发布已累计的请求/未知记录。
+    def test_page_jump_aborts_paging(self):
+        self.task._read_page.side_effect = [3, 3, 5]
+        self.task._run_evolve()
+        self.task._scan_evolve_screen.assert_called_once()
+        self.task.click_relative.assert_called_once()
 
-        进化不可逆，游戏可能已收到确认。即便扫描中抛异常，操作者也必须能看到
-        至此的结果面板，而不是什么都没有。
-        """
-        task = self._ready_task()
-        # 第一页正常完成 1 次，第二页抛异常。
-        task._scan_evolve_screen = mock.Mock(side_effect=[EvolveResult(1, 1, 0), RuntimeError("boom")])
-        task._read_page.side_effect = _page_seq(1, 2, 3, 3)  # 第一页成功翻页
-        with self.assertRaises(RuntimeError):
-            task._run_evolve()
-        # 异常仍未吞掉第一页已累计的结果。
-        task.info_set.assert_any_call("已进化次数", "1")
-        task.info_set.assert_any_call("结果未知次数", "0")
+    def test_no_click_past_page_eighty(self):
+        self.task._read_page.return_value = 80
+        self.task._run_evolve()
+        self.task.click_relative.assert_not_called()
+
+    def test_abort_stops_paging_and_reports_unknown(self):
+        def stop(*args):
+            self.task._evo_aborted = True
+            self.task._evo_bump(confirmed=2, requested=3, unknown=1)
+            return 2
+
+        self.task._scan_evolve_screen.side_effect = stop
+        self.task._run_evolve()
+        self.task.click_relative.assert_not_called()
+        self.task.info_set.assert_any_call("已进化次数", "2")
+        self.task.info_set.assert_any_call("结果未知次数", "1")
 
     def test_inflight_request_survives_page_exception(self):
-        """审查回归(minor)：确认已发出、整页尚未返回就抛异常，在途请求不能丢。
+        self.task._evo_confirm_dialog = mock.Mock(return_value=True)
+        self.task._evo_wait_animation = mock.Mock(side_effect=RuntimeError("cancel"))
+        self.task._scan_evolve_screen.side_effect = lambda *a: self.task._evolve_detail(SLOT, "水灵仔", 0.35)
+        with self.assertRaisesRegex(RuntimeError, "cancel"):
+            self.task._run_evolve()
+        self.task.info_set.assert_any_call("已进化次数", "0")
+        self.task.info_set.assert_any_call("结果未知次数", "1")
+        self.assertIn("已请求 1 次", str(self.task.log_info.call_args_list))
+        self.task.click_relative.assert_not_called()
 
-        旧实现只在 _scan_evolve_screen 正常返回后才把计数写入 accumulator，
-        第一页若在动画等待中抛异常，finally 会报告全零。修复后确认点击成功
-        即写入运行级记录，异常时由运行级记录兜底。
-        """
+    def test_exception_still_publishes_accumulated_result(self):
+        def scan(*args):
+            self.task._evo_bump(confirmed=1, requested=1)
+            raise RuntimeError("stop")
 
-        def send_then_fail(_settle):
-            # 模拟 _evolve_detail：确认已发出(requested=1)，动画等待抛异常(unknown=1)。
-            task._evo_bump(requested=1)
-            task._evo_bump(unknown=1)
-            raise RuntimeError("boom during animation")
-
-        task = self._ready_task()
-        task._scan_evolve_screen = mock.Mock(side_effect=send_then_fail)
-        with self.assertRaises(RuntimeError):
-            task._run_evolve()  # 第一页扫描即抛异常，尚未翻页
-        # 页面累计为 0，但运行级记录保留了已发出的 1 次请求与 1 次未知。
-        log_text = " ".join(str(c) for c in task.log_info.call_args_list)
-        self.assertIn("已请求 1 次", log_text)
-        self.assertIn("结果未知 1 次", log_text)
-        task.info_set.assert_any_call("已进化次数", "0")
-        task.info_set.assert_any_call("结果未知次数", "1")
-
-    def test_animation_exception_records_request_and_unknown(self):
-        """审查回归(P2)：确认后动画等待抛异常 -> 请求与未知各记 1，异常继续传播。"""
-        task = _task()
-        task._evo_aborted = False
-        task._evo_run_stats = [EvolveResult(0, 0, 0)]
-        available = _evo_icon_frame(True)
-        task.next_frame = mock.Mock(return_value=available)
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.click_relative = mock.Mock()
-        task.sleep = mock.Mock()
-        task._evo_confirm_dialog = mock.Mock(return_value=True)
-        task._evo_wait_animation = mock.Mock(side_effect=RuntimeError("boom"))
-        with self.assertRaises(RuntimeError):
-            task._evolve_detail(0.35)
-        live = task._evo_run_stats[0]
-        self.assertEqual(live.requested, 1)
-        self.assertEqual(live.unknown, 1)
-
-    def test_settle_wait_exception_still_records_request(self):
-        """审查回归：确认点击被接受后 settle 等待抛异常，请求仍须计入统计。
-
-        旧实现在 _evo_confirm_dialog 内 sleep(settle)，若此时抛异常，计数语句
-        还没执行；修复后等待移到 _evolve_detail 计数之后、try 内，异常时
-        requested=1 与 unknown=1 都保留。
-        """
-        task = _task()
-        task._evo_aborted = False
-        task._evo_run_stats = [EvolveResult(0, 0, 0)]
-        task.next_frame = mock.Mock(return_value=_evo_icon_frame(True))
-        task.is_loading_screen = mock.Mock(return_value=False)
-        task.click_relative = mock.Mock()
-        # 第一次 sleep(0.25) 是点图标后的短暂等待（计数前），放行；第二次是
-        # _evolve_detail 计数之后的 settle 等待，抛异常模拟任务被停止。
-        task.sleep = mock.Mock(side_effect=[None, RuntimeError("task stopped")])
-        task._evo_wait_animation = mock.Mock(return_value=True)
-        # 本用例只验证确认后 settle 异常仍计入请求；弹窗定位由 TestConfirmDialog 覆盖。
-        task._evo_confirm_dialog = mock.Mock(return_value=True)
-        with self.assertRaises(RuntimeError):
-            task._evolve_detail(0.35)
-        live = task._evo_run_stats[0]
-        self.assertEqual(live.requested, 1)
-        self.assertEqual(live.unknown, 1)
-
-    def test_rejected_page_click_retries_not_misreported_as_last_page(self):
-        """审查回归(P2)：翻页点击被拒时重试，不把"没翻动"误报成末页而漏扫。"""
-        task = self._ready_task()
-        # 翻页点击：第一次被拒(False)，重试成功(True)，第二次翻页再点(True)。
-        task.click_relative = mock.Mock(side_effect=[False, True, True])
-        task._scan_evolve_screen = mock.Mock(return_value=1)
-        # 页码回读：第一次翻页 1->2 成功；第二次翻页前后都是 3（末页）。
-        task._read_page.side_effect = _page_seq(1, 2, 3, 3)
-        with mock.patch.object(task, "log_info"):
-            task._run_evolve()
-        # 点击被拒后重试成功，继续翻页扫了第二页（而不是第一页就误报末页停止）。
-        self.assertGreaterEqual(task._scan_evolve_screen.call_count, 2)
-        self.assertEqual(task.click_relative.call_count, 3)  # 拒绝1 + 重试1 + 第二页翻页1
-
-    def test_all_page_clicks_rejected_does_not_claim_last_page(self):
-        """审查回归(P2)：翻页点击始终被拒时报告"未完成"，不谎称末页。"""
-        task = self._ready_task()
-        task.click_relative = mock.Mock(return_value=False)
-        with mock.patch.object(task, "log_info") as log_info:
-            task._run_evolve()  # 点击全被拒，翻页前就停止，不读页码
-        self.assertEqual(task._scan_evolve_screen.call_count, 1)  # 只扫了第一页
-        self.assertFalse(any("最后一页" in str(c) for c in log_info.call_args_list))
-        self.assertTrue(any("被拒绝" in str(c) for c in log_info.call_args_list))
+        self.task._scan_evolve_screen.side_effect = scan
+        with self.assertRaisesRegex(RuntimeError, "stop"):
+            self.task._run_evolve()
+        self.task.info_set.assert_any_call("已进化次数", "1")
+        self.task.info_set.assert_any_call("结果未知次数", "0")
 
 
 class TestRunDispatch(unittest.TestCase):

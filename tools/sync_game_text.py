@@ -276,6 +276,13 @@ def ocr_examples(game: GameText, stages, maps):
         "kibo_hut": {
             # 筛选面板按钮与状态栏：第 10/25/26/27 条分别是所有小屋、异色、星彩、闪光。
             "all_huts": [text("system_filtercontent", 10, "filterContent")],
+            "hut_controls": [
+                word("ui_shortcut_text_page_petbox_move_kibo"),
+                word("ui_kibo_box_sort_text_01"),
+                word("notice_pagePetBox_05"),
+                word("notice_pagePetBox_07"),
+            ],
+            "filter_heading": [text("system_filtertype", i, "filterTypeName") for i in (31, 33)],
             "shiny": [text("system_filtercontent", 25, "filterContent")],
             "star_color": [text("system_filtercontent", 26, "filterContent")],
             "flash": [text("system_filtercontent", 27, "filterContent")],
@@ -409,6 +416,32 @@ def sync_text(cn: GameText, game: GameText, *, write: bool):
     )
 
 
+def sync_kibo_evolutions(game: GameText, *, write: bool):
+    """按客户端宠物 ID 关联下一形态、名称和材料。遇到未知扣费类型时中止生成。"""
+    path = ROOT / "assets" / "kibo" / f"evolutions_{game.server}.json"
+    rows = {}
+    for pet_id, rank in sorted(game.index("pet_rank").items()):
+        target = rank["nextPetId"]
+        if not target:
+            continue
+        item = ""
+        item_id = count = 0
+        if rank["rankBreakthroughCoin"]:
+            raise ValueError(f"奇波 {pet_id} 需要额外货币")
+        if cost := rank["rankBreakthroughItem"]:
+            kind, item_id, count = map(int, cost.split("#"))
+            if kind != 3 or count <= 0:
+                raise ValueError(f"奇波 {pet_id} 的进化消耗需要复核")
+            item = game.text("common_item", item_id)
+        rows[str(pet_id)] = [game.text("pet", pet_id), target, game.text("pet", target), item_id, item, count]
+    if write:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines = [f'  "{key}": {json.dumps(row, ensure_ascii=False)}' for key, row in rows.items()]
+        path.write_text("{\n" + ",\n".join(lines) + "\n}\n", encoding="utf-8", newline="\n")
+    if json.loads(path.read_bytes()) != rows:
+        raise ValueError(f"{game.server} 奇波进化数据有变，请核对后用 --write 更新")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, default=CACHE)
@@ -424,6 +457,7 @@ def main(argv=None):
     for server in [args.server] if args.server else LOCALES:
         game = cn if server == "cn" else GameText(GameResources(server, args.version, args.cache))
         sync_text(cn, game, write=args.write)
+        sync_kibo_evolutions(game, write=args.write)
 
 
 if __name__ == "__main__":

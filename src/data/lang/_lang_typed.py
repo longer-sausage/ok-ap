@@ -209,13 +209,19 @@ class KiboHutModule(_LangModuleBaseT):
     """奇波成长"""
 
     evolve_confirm_body: re.Pattern[str]
-    """确认要继续"""
+    """奇波成长不可逆转?[,，]?确认要继续吗[?？]?"""
 
     click_continue: str
     """点击继续"""
 
     click_end: str
     """点击结束"""
+
+    hut_controls: re.Pattern[str]
+    """移动奇波|整理小屋|放生|奇波小屋"""
+
+    filter_heading: re.Pattern[str]
+    """筛选范围|特殊奇波类型"""
 
 
 class KiboPairModule(_LangModuleBaseT):
