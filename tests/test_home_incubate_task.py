@@ -252,6 +252,22 @@ class HomeIncubateTests(unittest.TestCase):
                 self.assertEqual(self.click.call_count, 2)
                 self.assertTrue(ctx.pending_review)
 
+    def test_slot_change_behind_visible_dialog_stops_confirming_before_result_is_counted(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        overlap = self.started.copy()
+        overlap[470:706, 515:1405] = self.jp_checked[470:706, 515:1405]
+        self.assertTrue(self.inc.nav.on_building(overlap, self.inc.building))
+        self.assertEqual(count_idle_slots(self.task, overlap), 3)
+        self.task.active_time = Mock(side_effect=range(0, 100, 2))
+        self.replay(
+            self.ready, self.ready, self.jp_checked, overlap, overlap, self.jp_checked, self.started, self.started
+        )
+        frame, free = self.inc._queue(after_start=4, egg=egg)
+        self.assertIs(frame, self.started)
+        self.assertEqual(free, 3)
+        self.assertEqual(self.click.call_count, 2)
+        self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
+
     def test_changed_card_and_invalid_cost_are_not_confirmed(self):
         egg = next(e for e in visible_eggs(self.ready) if e.selected)
         original = "本次孵化将消耗奇特的星结卡*1，是否确认孵化？"

@@ -53,11 +53,16 @@ class HatchIncubator(HatchCollector):
                     observe_only = True
                 continue
 
-            # 弹窗先于底下的队列处理。即使首帧文字还读不清，也不能再点开始。
-            dialog = self._card_dialog(frame) if submitted and not observe_only else None
+            # 弹窗淡出时可能同时看见队列。空位变化立即停止输入，等弹窗消失后再核实结果。
+            free = count_idle_slots(task, frame) if self.nav.on_building(frame, self.building) else None
+            if after_start is not None and free is not None and free != after_start:
+                observe_only = True
+            dialog = self._card_dialog(frame) if submitted else None
             if dialog is not None:
                 dialog_seen = True
                 previous = None
+                if observe_only:
+                    continue
                 action, text = dialog
                 confirming = action is not None and action.name == FeatureList.confirm_button_2
                 if (prompt is not None and text != prompt) or (confirmations and not confirming):
@@ -78,22 +83,17 @@ class HatchIncubator(HatchCollector):
 
             if dialog_seen:
                 observe_only = True
-            if self.nav.on_building(frame, self.building):
-                free = count_idle_slots(task, frame)
-                if (
-                    free is not None
-                    and free == previous
-                    and (after_start is None or (submitted and free == after_start - 1))
-                ):
-                    if ctx and submitted:
+            if free is not None and free == previous:
+                if after_start is None:
+                    return frame, free
+                if submitted and free == after_start - 1:
+                    if ctx:
                         ctx.pending_review = ""
                     return frame, free
-                if after_start is not None and free is not None and free != after_start:
-                    observe_only = True
                 if (
                     egg is not None
+                    and free == after_start
                     and not observe_only
-                    and free == previous == after_start
                     and task.active_time() >= start_at
                     and self._ready(frame, egg)
                 ):
@@ -103,9 +103,7 @@ class HatchIncubator(HatchCollector):
                             ctx.pending_review = task.tr("未能确认孵化已开始，已停止放入奇波蛋。")
                     start_at = task.active_time() + 1.5
                     continue
-                previous = free
-            else:
-                previous = None
+            previous = free
             task.sleep(0.12)
         if after_start is not None:
             raise WaitFailedException(task.tr("未能确认孵化已开始，已停止放入奇波蛋。"))
