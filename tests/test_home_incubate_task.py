@@ -99,6 +99,7 @@ class HomeIncubateTests(unittest.TestCase):
     def test_only_starts_first_free_unmarked_egg_and_verifies_slot(self):
         self.assertEqual(count_idle_slots(self.task, self.other), 4)
         self.assertEqual(count_idle_slots(self.task, self.started), 3)
+        self.task.active_time = Mock(side_effect=range(0, 100, 2))
         self.replay(
             self.other,
             self.other,
@@ -128,6 +129,63 @@ class HomeIncubateTests(unittest.TestCase):
             [FeatureList.dialog_remember_uncheck] * 2 + [FeatureList.confirm_button_2] * 2,
         )
         self.assertEqual(len(clicks), 7)
+
+    def test_blurred_check_and_lost_confirmation(self):
+        checked = self.checked.copy()
+        region = checked[537:575, 865:910]
+        region[:] = cv2.GaussianBlur(region, (11, 11), 1.6)
+        vars(self.task)["queue_context"] = ctx = Mock(pending_review="")
+        self.task.active_time = Mock(side_effect=range(0, 100, 2))
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        self.replay(self.ready, self.ready, self.prompt, *([checked] * 6), self.started, self.started)
+        _, free = self.inc._queue(after_start=4, egg=egg)
+        self.assertEqual(free, 3)
+        self.assertEqual(ctx.pending_review, "")
+        self.assertEqual(
+            [getattr(c.args[0], "name", c.args[0]) for c in self.click.call_args_list],
+            [0.82, FeatureList.dialog_remember_uncheck, FeatureList.confirm_button_2, FeatureList.confirm_button_2],
+        )
+
+    def test_delayed_success_does_not_resend_confirmation(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        self.task.active_time = Mock(return_value=0.0)
+        self.replay(self.ready, self.ready, self.checked, self.checked, self.started, self.started)
+        self.inc._queue(after_start=4, egg=egg)
+        self.assertEqual(self.click.call_count, 2)
+        self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
+
+    def test_ambiguous_checkbox_never_confirms(self):
+        with patch.object(self.task, "find_one", side_effect=[Mock(), Mock(confidence=0.72), Mock(confidence=0.69)]):
+            self.assertIsNone(self.inc._card_action(self.checked))
+
+    def test_confirmation_stops_on_lost_dialog_or_slot_change(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        for gap in (None, self.started, self.ready, self.prompt, np.zeros_like(self.checked)):
+            with self.subTest(gap=type(gap)):
+                self.click.reset_mock()
+                vars(self.task)["queue_context"] = ctx = Mock(pending_review="")
+                self.task.active_time = Mock(side_effect=range(0, 100, 2))
+                self.replay(self.ready, self.ready, self.checked, gap, self.checked, self.checked)
+                with self.assertRaises(WaitFailedException):
+                    self.inc._queue(after_start=4, egg=egg)
+                self.assertEqual(self.click.call_count, 2)
+                self.assertTrue(ctx.pending_review)
+
+    def test_changed_card_and_invalid_cost_are_not_confirmed(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        original = "本次孵化将消耗奇特的星结卡*1，是否确认孵化？"
+        for text in (original.replace("奇特", "普通"), original.replace("*1", "*10"), original.replace("确认", "更换")):
+            with self.subTest(text=text):
+                self.click.reset_mock()
+                self.task.active_time = Mock(side_effect=range(0, 100, 2))
+                self.task.ocr = Mock(
+                    side_effect=[[Box(0, 0, 1, 1, name=line)] for line in ("开始孵化", original, text, text)]
+                )
+                self.replay(self.ready, self.ready, self.prompt, self.checked, self.checked)
+                with self.assertRaises(WaitFailedException):
+                    self.inc._queue(after_start=4, egg=egg)
+                self.assertEqual(self.click.call_count, 2)
+                self.assertEqual(self.click.call_args.args[0].name, FeatureList.dialog_remember_uncheck)
 
     def test_special_option_preserves_order_and_never_includes_busy_eggs(self):
         for enabled, expected in ((False, (586, 392)), (True, (1094, 244))):
@@ -222,7 +280,8 @@ class HomeIncubateTests(unittest.TestCase):
         ):
             with self.subTest(lines=lines):
                 self.task.ocr = Mock(return_value=[Box(0, 0, 1, 1, name=line) for line in lines])
-                action = self.inc._card_action(self.checked)
+                card = self.inc._card_action(self.checked)
+                action = card[0] if card else None
                 self.assertEqual(getattr(action, "name", None), FeatureList.confirm_button_2 if expected else None)
 
     def test_confirmation_requires_fresh_check_and_pending_start(self):
