@@ -78,7 +78,7 @@ class CloudBuildingTests(unittest.TestCase):
             box.center.return_value = (303, y)
         runner.nav.cards.side_effect = [{1: cards[0]}, {1: cards[1], 2: cards[2]}]
         job = Mock()
-        job.recipe.buildings = (HomeBuilding.WORKSHOP,)
+        job.buildings = (HomeBuilding.WORKSHOP,)
         runner._index([job], exhaustive=True)
         self.assertEqual(runner.locations[HomeBuilding.WORKSHOP], [(0, cards[0]), (1, cards[2])])
 

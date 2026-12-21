@@ -6,7 +6,7 @@ from src.data.page import PageNotFoundError
 from src.home.harvest import claim_home
 from src.home.orders.board import OrderBoard
 from src.home.reading import HomeReadError
-from src.home.scheduler import TerminalRunner
+from src.home.scheduler import TerminalScheduler
 from src.home.terminal import terminal_store
 from src.icons import Icons
 from src.interaction.mouse import InputFocusError
@@ -38,7 +38,7 @@ class HomeOrderTask(BaseGameTask):
         store = ctx.host.home_store if ctx else terminal_store
         ledger = store.read()
         check_terminal_account(self, ledger)
-        if ledger.uncertain and not ledger.running:
+        if ledger.uncertain and not any(b.recipe_kind == "item" for b in ledger.running):
             raise ReviewRequired(self.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
         return _process_orders(self, store, ledger)
 
@@ -48,7 +48,7 @@ def _process_orders(task, store, ledger):
     auto = config.get("自动开始制作并提交", True) is True
     counter = task.tr("已提交订单")
     task.info_set(counter, 0)
-    runner = TerminalRunner(task, store)
+    runner = TerminalScheduler(task, store)
     board = OrderBoard(task)
 
     def complete_plan(submitted, *, refresh=False):
@@ -61,11 +61,11 @@ def _process_orders(task, store, ledger):
     # Only a newly scanned board can share fulfil_orders' inventory check.
     if auto and ledger.deliver_after:
         return complete_plan(0, refresh=True)
-    if ledger.running:
+    if any(b.recipe_kind == "item" for b in ledger.running):
         current = runner.refresh(replenish=False)
         if current.uncertain:
             raise ReviewRequired(task.tr("上次开工结果不明，请核对生产槽后更新背包库存。"))
-        if current.running:
+        if any(b.recipe_kind == "item" for b in current.running):
             return not auto
     else:
         claim_home(task)
@@ -74,10 +74,10 @@ def _process_orders(task, store, ledger):
         on_submit=lambda n: task.info_set(counter, n),
     )
     state = store.read()
-    if not scan.orders and not state.pending and not any(r.enabled for r in state.rules.values()):
-        if state.updated:
+    if not scan.orders and not state.item_requests and not any(r.enabled for r in state.rules.values()):
+        if state.updated or state.tab_updated:
             with store.edit() as state:
-                state.stale = True
+                state.mark_stale()
                 state.order({}, kiln=False)
         return True
     accepted = runner.fulfil_orders(
@@ -100,7 +100,7 @@ def submit_reserved_orders(task, board, store, *, submitted=None):
         kiln = state.delivery_kiln
         state.deliver_after = 0
         state.delivery_kiln = None
-        state.stale = True
+        state.mark_stale()
 
     ctx = vars(task).get("queue_context")
     if ctx:

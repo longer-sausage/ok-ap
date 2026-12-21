@@ -27,6 +27,6 @@ def prepare_account_switch(task, ctx):
     ledger = store.read()
     if ledger.unsettled:
         raise RuntimeError(task.tr("请先完成或取消家园待办再重新绑定。"))
-    if ledger.updated:
+    if ledger.updated or ledger.tab_updated:
         with store.edit() as current:
-            current.stale = True
+            current.mark_stale()

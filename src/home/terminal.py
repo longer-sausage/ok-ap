@@ -1,22 +1,24 @@
-"""Durable terminal ledger. Only a complete backpack scan can change stock or credit a request."""
+"""Durable v3 terminal ledger uniting item and equipment crafting with tab-level freshness."""
 
 import json
 import math
 import os
 import time
 from collections import Counter
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import RLock
+from typing import Literal
 from uuid import uuid4
 
 from PySide6.QtCore import QLockFile
 
 from src.core.user_data import HOME_TERMINAL_FILE
 from src.data.home_buildings import HomeBuilding
-from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
+from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID, FORGING_RECIPES
 from src.data.home_orders import (
     BACKPACK_ITEMS,
     FOOD_PRIORITIES,
@@ -25,21 +27,60 @@ from src.data.home_orders import (
     output_ids,
     stock_count,
 )
+from src.data.home_recipes import FORGING_RECIPES_BY_ID
 from src.home.planner import (
     PARTICLES,
+    REGULAR_TABS,
+    ExecutionPlan,
     Order,
     Plan,
+    PlannedJob,
+    RequestSpec,
+    TabKey,
+    bag_tab_items,
+    build_execution_plan,
+    equip_tab_key,
+    item_output_tabs,
+    item_tab_key,
     max_equipment_quantity,
     max_item_quantity,
+    max_ready_equipment_quantity,
+    max_ready_item_quantity,
     plan_equipment,
+    plan_equipment_direct,
+    plan_forging,
+    plan_item_direct,
     plan_items,
+    recipe_input_tabs,
 )
 
+LEDGER_VERSION = 3
 MAX_QUANTITY = 99999
 MIN_EQUIP_QUANTITY = 1
 MAX_EQUIP_QUANTITY = 999
 MIN_EQUIP_TARGET = MIN_EQUIP_QUANTITY
 MAX_EQUIP_TARGET = MAX_EQUIP_QUANTITY
+
+_VALID_BAG_TABS = frozenset(tab for kind, tab in REGULAR_TABS if kind == "bag")
+_VALID_EQUIP_SLOTS = frozenset({1, 2, 3, 4, 5})
+
+
+def _encode_tab(tab: TabKey) -> str:
+    return f"{tab[0]}:{tab[1]}"
+
+
+def _decode_tab(raw: str) -> TabKey:
+    if not isinstance(raw, str) or ":" not in raw:
+        raise ValueError(f"Invalid tab key: {raw!r}")
+    kind, num_s = raw.split(":", 1)
+    if not num_s.isdecimal():
+        raise ValueError(f"Invalid tab key: {raw!r}")
+    num = int(num_s)
+    if kind == "bag" and num in _VALID_BAG_TABS:
+        return ("bag", num)
+    if kind == "equip" and num in _VALID_EQUIP_SLOTS:
+        return ("equip", num)
+    raise ValueError(f"Invalid tab key: {raw!r}")
 
 
 @dataclass(slots=True)
@@ -51,78 +92,101 @@ class Rule:
 
 
 @dataclass(slots=True)
-class Request:
-    item: int
+class CraftRequest:
+    target: int
     quantity: int
-    source: str
+    source: str = "manual"
+    kind: Literal["item", "equip"] = "item"
     done: int = 0
+    verify_output: bool = True
     kiln: bool = False
-
     owner: str = ""
-    # Exact products can only spend stock above this request's starting quantity.
     baseline: int | None = None
-    # Requests placed while inventory needs a refresh lock their baseline on the next full scan.
     awaiting_baseline: bool = False
+    locked_recipes: list[str] = field(default_factory=list)
+    status: str = ""
+    recipe: str = ""
+    id: str = field(default_factory=lambda: uuid4().hex)
 
     @property
-    def remaining(self):
-        return self.quantity - self.done
-
-
-@dataclass(slots=True)
-class EquipRequest:
-    item: int
-    quantity: int
-    done: int = 0
-    baseline: int | None = None
-    current: int = 0
-    checked: bool = False
-    started: int = 0
-    in_flight: int = 0
-    recipe: str = ""
-    status: str = ""
+    def item(self) -> int:
+        return self.target
 
     @property
     def remaining(self) -> int:
         return max(0, self.quantity - self.done)
 
-    @property
-    def needs_review(self) -> bool:
-        return self.status == "批次待核对"
+    def to_spec(self) -> RequestSpec:
+        return RequestSpec(
+            id=self.id,
+            kind=self.kind,
+            target=self.target,
+            remaining=self.remaining,
+            verify_output=self.verify_output,
+            kiln=self.kiln,
+            awaiting_baseline=self.awaiting_baseline,
+            baseline=self.baseline,
+            locked_recipes=tuple(self.locked_recipes),
+            source=self.source,
+        )
 
 
 @dataclass(slots=True)
-class Slot:
+class UncertainBatch:
+    recipe_kind: Literal["item", "forge"]
+    target: int
+    recipe_id: int
     building: str
-    index: int
-    item: int
     quantity: int
-    started: float
-    baseline: float
-    observed: int = 0
+    request_ids: list[str] = field(default_factory=list)
+    verify_output: bool = True
+    created_at: float = 0.0
     id: str = field(default_factory=lambda: uuid4().hex)
 
 
 @dataclass(slots=True)
+class RunningBatch:
+    recipe_kind: Literal["item", "forge"]
+    target: int
+    recipe_id: int
+    building: str
+    slot: int
+    quantity: int
+    started_at: float
+    eta_at: float
+    visible_buildings: int = 1
+    request_ids: list[str] = field(default_factory=list)
+    verify_output: bool = True
+    verify_tabs: list[TabKey] = field(default_factory=list)
+    consumed_snapshot: dict[int, int] = field(default_factory=dict)
+    id: str = field(default_factory=lambda: uuid4().hex)
+
+
+@dataclass(frozen=True, slots=True)
+class ScanOutcome:
+    output_progressed: bool
+    materials_consumed: bool
+    remaining_running: int
+
+
+@dataclass(slots=True)
 class TerminalState:
-    updated: float = 0
+    updated: float = 0.0
     stale: bool = False
+    tab_updated: dict[TabKey, float] = field(default_factory=dict)
     stock: Counter[int] = field(default_factory=Counter)
+    equip_stock: dict[int, int] = field(default_factory=dict)
     delta: Counter[int] = field(default_factory=Counter)
-    # Keep the latest scan visible even between partial collections.
+    # Keep the pre-wave stock baseline visible across partial collections.
     wave_stock: Counter[int] | None = None
     # Per physical stack, initial stock plus units already spent on closed requests.
     request_base: Counter[int] = field(default_factory=Counter)
     rules: dict[int, Rule] = field(default_factory=dict)
-    requests: list[Request] = field(default_factory=list)
-    running: Counter[int] = field(default_factory=Counter)
-    # Per product, the building types used and how many matching cards were visible at start.
-    running_buildings: dict[int, dict[str, int]] = field(default_factory=dict)
-    uncertain: Counter[int] = field(default_factory=Counter)
+    requests: list[CraftRequest] = field(default_factory=list)
+    running: list[RunningBatch] = field(default_factory=list)
+    uncertain: list[UncertainBatch] = field(default_factory=list)
     delivery: Counter[int] = field(default_factory=Counter)
-
-    slots: list[Slot] = field(default_factory=list)
-    next_check: float = 0
+    next_check: float = 0.0
     issued: list[int] = field(default_factory=list)
     account: str = ""
     saved_rules: dict[str, dict[int, Rule]] = field(default_factory=dict)
@@ -130,27 +194,64 @@ class TerminalState:
     delivery_orders: list[Order] = field(default_factory=list)
     # None means no further board production is armed, even if stock is still reserved.
     delivery_kiln: bool | None = None
-    equip_stock: dict[int, int] = field(default_factory=dict)
-    equip_requests: list[EquipRequest] = field(default_factory=list)
 
     @property
-    def has_item_work(self):
-        """Restock suppression lasts through ordinary production, including blocked requests."""
-        return bool(self.pending or self.running or self.slots or self.uncertain)
+    def pending(self) -> list[CraftRequest]:
+        return [r for r in self.requests if r.remaining > 0]
 
     @property
-    def unsettled(self):
+    def item_requests(self) -> list[CraftRequest]:
+        return [r for r in self.pending if r.kind == "item"]
+
+    @property
+    def equip_requests(self) -> list[CraftRequest]:
+        return [r for r in self.pending if r.kind == "equip"]
+
+    @property
+    def has_item_work(self) -> bool:
+        """Restock suppression lasts through ordinary item production, including blocked requests."""
         return bool(
-            self.has_item_work or self.delivery or self.delivery_orders or self.deliver_after or self.equip_requests
+            self.item_requests
+            or any(b.recipe_kind == "item" for b in self.running)
+            or any(u.recipe_kind == "item" for u in self.uncertain)
         )
 
-    def bind_empty(self, account):
-        """Only a pristine ledger may acquire an owner without confirmation."""
-        if self != TerminalState() or not account:
+    @property
+    def has_work(self) -> bool:
+        return bool(self.pending or self.running or self.uncertain)
+
+    @property
+    def unsettled(self) -> bool:
+        return bool(self.has_work or self.delivery or self.delivery_orders or self.deliver_after)
+
+    @property
+    def needs_review(self) -> bool:
+        return bool(self.uncertain)
+
+    @property
+    def has_full_regular_stock(self) -> bool:
+        return bool(self.updated and not self.stale and self.tab_updated.keys() >= REGULAR_TABS)
+
+    def is_tab_fresh(self, tab: TabKey) -> bool:
+        return self.tab_updated.get(tab, 0.0) > 0.0
+
+    def mark_stale(self) -> None:
+        self.stale = True
+        self.tab_updated.clear()
+
+    def mark_tabs_stale(self, tabs: Iterable[TabKey]) -> None:
+        for tab in tabs:
+            self.tab_updated.pop(tab, None)
+            if tab in REGULAR_TABS:
+                self.stale = True
+
+    def bind_empty(self, account: str) -> None:
+        """Only a pristine ledger (including freshly reset legacy stale state) may acquire an owner."""
+        if self not in (TerminalState(), TerminalState(stale=True)) or not account:
             raise ValueError("Home ledger already in use")
         self.account = account
 
-    def rebind(self, account):
+    def rebind(self, account: str) -> None:
         if account == self.account:
             return
         if self.unsettled:
@@ -159,179 +260,561 @@ class TerminalState:
             self.saved_rules[self.account] = self.rules
         self.rules = self.saved_rules.pop(account, {})
         self.account = account
-        self.updated = 0
+        self.updated = 0.0
         self.stale = True
+        self.tab_updated.clear()
         self.stock.clear()
+        self.equip_stock.clear()
         self.delta.clear()
         self.wave_stock = None
         self.request_base.clear()
-        self.running_buildings.clear()
         self.delivery_kiln = None
         self.requests.clear()
-        self.equip_stock.clear()
-        self.equip_requests.clear()
+        self.running.clear()
+        self.uncertain.clear()
         self.issued.clear()
-        self.next_check = 0
+        self.next_check = 0.0
 
-    def queue_order(self, member, item, quantity, *, kiln=False):
+    def queue_order(
+        self,
+        member: str,
+        item: int,
+        quantity: int,
+        *,
+        kiln: bool = False,
+        verify_output: bool = True,
+    ) -> bool:
         if any(r.owner == member for r in self.pending):
             return False
-        self.request(item, quantity, "queue", kiln=kiln)
-        self.requests[-1].owner = member
+        kind: Literal["item", "equip"] = "equip" if item in EQUIPMENT_TARGETS_BY_ID else "item"
+        self.request(
+            item,
+            quantity,
+            "queue",
+            kind=kind,
+            kiln=kiln if (kind == "item" and verify_output) else False,
+            verify_output=verify_output,
+            owner=member,
+        )
         return True
 
-    @property
-    def pending(self):
-        return [r for r in self.requests if r.remaining]
-
-    @property
-    def needs_refresh(self):
-        legacy_batch = self.running and not self.slots and self.wave_stock is None
-        return not self.updated or self.stale or bool(self.uncertain or legacy_batch)
-
-    def request(self, item, quantity, source="manual", *, kiln=False):
-        if (
-            item not in TERMINAL_RECIPES
-            or (source == "board" and item in FOOD_PRIORITIES)
-            or type(quantity) is not int
-            or quantity <= 0
-        ):
+    def request(
+        self,
+        target: int,
+        quantity: int,
+        source: str = "manual",
+        *,
+        kind: Literal["item", "equip"] | None = None,
+        verify_output: bool = True,
+        kiln: bool = False,
+        owner: str = "",
+    ) -> CraftRequest:
+        if type(quantity) is not int or quantity <= 0:
             raise ValueError("Invalid crafting request")
-        awaiting = (not self.updated or self.stale or bool(self.uncertain)) and source != "board"
-        baseline = None if (awaiting or item in FOOD_PRIORITIES) else self.stock[item]
-        self.requests.append(Request(item, quantity, source, kiln=kiln, baseline=baseline, awaiting_baseline=awaiting))
+        if source in ("board", "rule") and not verify_output:
+            raise ValueError("Board and rule requests require output verification")
+        resolved_kind: Literal["item", "equip"] = (
+            ("equip" if target in EQUIPMENT_TARGETS_BY_ID else "item") if kind is None else kind
+        )
+        if resolved_kind == "item":
+            if (
+                target not in TERMINAL_RECIPES
+                or quantity > MAX_QUANTITY
+                or (source == "board" and target in FOOD_PRIORITIES)
+            ):
+                raise ValueError("Invalid crafting request")
+            if not verify_output:
+                req = CraftRequest(
+                    target=target,
+                    quantity=quantity,
+                    source=source,
+                    kind="item",
+                    verify_output=False,
+                    kiln=False,
+                    owner=owner,
+                )
+            else:
+                output_tabs = item_output_tabs(target)
+                fresh = all(self.is_tab_fresh(t) for t in output_tabs) and not self.uncertain
+                awaiting = (not fresh) and source != "board"
+                baseline = None if (awaiting or target in FOOD_PRIORITIES) else self.stock[target]
+                req = CraftRequest(
+                    target=target,
+                    quantity=quantity,
+                    source=source,
+                    kind="item",
+                    verify_output=True,
+                    kiln=kiln,
+                    owner=owner,
+                    baseline=baseline,
+                    awaiting_baseline=awaiting,
+                )
+            self.requests.append(req)
+            return req
 
-    def request_equipment(self, item: int, quantity: int) -> None:
-        if (
-            type(item) is not int
-            or item not in EQUIPMENT_TARGETS_BY_ID
-            or type(quantity) is not int
-            or not (MIN_EQUIP_QUANTITY <= quantity <= MAX_EQUIP_QUANTITY)
+        if resolved_kind == "equip":
+            if (
+                type(target) is not int
+                or target not in EQUIPMENT_TARGETS_BY_ID
+                or not (MIN_EQUIP_QUANTITY <= quantity <= MAX_EQUIP_QUANTITY)
+                or source in ("board", "rule")
+            ):
+                raise ValueError("Invalid equipment request")
+            if not verify_output:
+                req = CraftRequest(
+                    target=target,
+                    quantity=quantity,
+                    source=source,
+                    kind="equip",
+                    verify_output=False,
+                    kiln=False,
+                    owner=owner,
+                )
+            else:
+                fresh = self.is_tab_fresh(equip_tab_key(target)) and target in self.equip_stock and not self.uncertain
+                awaiting = not fresh
+                baseline = None if awaiting else self.equip_stock[target]
+                req = CraftRequest(
+                    target=target,
+                    quantity=quantity,
+                    source=source,
+                    kind="equip",
+                    verify_output=True,
+                    kiln=False,
+                    owner=owner,
+                    baseline=baseline,
+                    awaiting_baseline=awaiting,
+                )
+            self.requests.append(req)
+            return req
+
+        raise ValueError(f"Unknown request kind: {resolved_kind!r}")
+
+    def request_equipment(
+        self,
+        item: int,
+        quantity: int,
+        *,
+        verify_output: bool = True,
+    ) -> CraftRequest:
+        """Append a manual equipment crafting request (unified additive semantics with items)."""
+        return self.request(item, quantity, "manual", kind="equip", verify_output=verify_output)
+
+    def _retained_request_base_keys(self) -> set[int]:
+        keys: set[int] = set()
+        for req in self.requests:
+            if not req.verify_output:
+                continue
+            if req.kind == "equip":
+                keys.add(req.target)
+            else:
+                keys.update(output_ids(req.target))
+        return keys
+
+    def cancel_request(self, request_id: str) -> bool:
+        """Cancel one pending request and prune batches/reservations belonging exclusively to it."""
+        target_req = next((r for r in self.requests if r.id == request_id), None)
+        if target_req is None:
+            return False
+
+        self.requests = [r for r in self.requests if r.id != request_id]
+
+        if target_req.source == "board":
+            if self.delivery_orders:
+                removed_qty = sum(o.quantity for o in self.delivery_orders if o.item == target_req.target)
+                self.delivery_orders = [o for o in self.delivery_orders if o.item != target_req.target]
+                if removed_qty:
+                    self.delivery -= Counter({target_req.target: removed_qty})
+                self.deliver_after = len(self.delivery_orders) if self.deliver_after else 0
+            else:
+                self.delivery.pop(target_req.target, None)
+            if not self.delivery:
+                self.delivery_kiln = None
+        elif (
+            target_req.kind == "item"
+            and target_req.verify_output
+            and target_req.target in self.delivery
+            and self.delivery_kiln is not None
+            and (self.deliver_after or not self.delivery_orders)
         ):
-            raise ValueError("Invalid equipment request")
-        known = self.equip_stock.get(item)
-        for req in self.equip_requests:
-            if req.item == item:
-                if req.needs_review:
-                    raise ValueError("Unconfirmed forge batch")
-                req.quantity = quantity
-                if req.done >= quantity:
-                    req.done = 0
-                    req.baseline = None
-                req.status = ""
-                req.in_flight = 0
-                if known is not None:
-                    req.current = known
-                    req.checked = True
-                return
-        self.equip_requests.append(
-            EquipRequest(
-                item=item,
-                quantity=quantity,
-                baseline=None,
-                current=known if known is not None else 0,
-                checked=known is not None,
+            self._reconcile_board()
+
+        if target_req.verify_output and target_req.done > 0:
+            if target_req.kind == "equip":
+                if any(r.kind == "equip" and r.verify_output and r.target == target_req.target for r in self.requests):
+                    key = target_req.target
+                    cur_base = (
+                        self.request_base[key]
+                        if key in self.request_base
+                        else (
+                            target_req.baseline
+                            if target_req.baseline is not None
+                            else max(0, self.equip_stock.get(key, 0) - target_req.done)
+                        )
+                    )
+                    self.request_base[key] = cur_base + target_req.done
+                    consumed_end = (target_req.baseline or 0) + target_req.done
+                    for r in self.requests:
+                        if r.kind == "equip" and r.verify_output and r.target == key and r.baseline is not None:
+                            r.baseline = max(r.baseline, consumed_end)
+            else:
+                target_outputs = set(output_ids(target_req.target))
+                has_family_sibling = any(
+                    r.kind == "item" and r.verify_output and not target_outputs.isdisjoint(output_ids(r.target))
+                    for r in self.requests
+                )
+                if has_family_sibling:
+                    if target_req.target in FOOD_PRIORITIES:
+                        open_exact_done: Counter[int] = Counter()
+                        for r in self.requests:
+                            if r.kind == "item" and r.verify_output and r.target in target_outputs:
+                                open_exact_done[r.target] += r.done
+                        left = target_req.done
+                        for key in output_ids(target_req.target):
+                            cur_base = self.request_base.get(key, self.stock[key])
+                            avail = max(0, self.stock[key] - cur_base - open_exact_done[key])
+                            take = min(left, avail)
+                            if take:
+                                self.request_base[key] = cur_base + take
+                                left -= take
+                                if not left:
+                                    break
+                    else:
+                        key = target_req.target
+                        cur_base = (
+                            self.request_base[key]
+                            if key in self.request_base
+                            else (
+                                target_req.baseline
+                                if target_req.baseline is not None
+                                else max(0, self.stock[key] - target_req.done)
+                            )
+                        )
+                        self.request_base[key] = cur_base + target_req.done
+                        consumed_end = (target_req.baseline or 0) + target_req.done
+                        for r in self.requests:
+                            if r.kind == "item" and r.verify_output and r.target == key and r.baseline is not None:
+                                r.baseline = max(r.baseline, consumed_end)
+
+        retained = self._retained_request_base_keys()
+        self.request_base = Counter({k: v for k, v in self.request_base.items() if k in retained})
+
+        pending_ids = {r.id for r in self.requests}
+        needed_items, needed_equips = self._still_needed_verified()
+
+        kept_running: list[RunningBatch] = []
+        for batch in self.running:
+            had_rids = bool(batch.request_ids)
+            batch.request_ids = [rid for rid in batch.request_ids if rid != request_id]
+            if not batch.verify_output:
+                if any(rid in pending_ids for rid in batch.request_ids):
+                    kept_running.append(batch)
+                continue
+            still_needed = (
+                batch.target in needed_items if batch.recipe_kind == "item" else batch.target in needed_equips
             )
+            if still_needed and (not had_rids or any(rid in pending_ids for rid in batch.request_ids)):
+                kept_running.append(batch)
+        self.running = kept_running
+
+        removed_uncertain: list[UncertainBatch] = []
+        kept_uncertain: list[UncertainBatch] = []
+        for u in self.uncertain:
+            had_rids = bool(u.request_ids)
+            u.request_ids = [rid for rid in u.request_ids if rid != request_id]
+            if not u.verify_output:
+                if any(rid in pending_ids for rid in u.request_ids):
+                    kept_uncertain.append(u)
+                else:
+                    removed_uncertain.append(u)
+                continue
+            still_needed = u.target in needed_items if u.recipe_kind == "item" else u.target in needed_equips
+            if still_needed and (not had_rids or any(rid in pending_ids for rid in u.request_ids)):
+                kept_uncertain.append(u)
+            else:
+                removed_uncertain.append(u)
+        self.uncertain = kept_uncertain
+
+        if removed_uncertain:
+            affected: set[TabKey] = set()
+            for u in removed_uncertain:
+                if u.recipe_kind == "forge":
+                    affected.add(equip_tab_key(u.target))
+                    affected.update(recipe_input_tabs(FORGING_RECIPES_BY_ID[u.recipe_id]))
+                else:
+                    affected.update(item_output_tabs(u.target))
+                    affected.update(recipe_input_tabs(TERMINAL_RECIPES[u.target]))
+            if affected:
+                self.mark_tabs_stale(affected)
+
+        active_rids = {rid for b in self.running for rid in b.request_ids} | {
+            rid for u in self.uncertain for rid in u.request_ids
+        }
+        for req in self.requests:
+            if req.status in ("制作中", "批次待核对") and req.id not in active_rids:
+                req.status = ""
+
+        self.next_check = self._compute_next_check(time.time())
+        if not self.running and not self.uncertain:
+            self.wave_stock = None
+        if not self.has_item_work:
+            self.issued.clear()
+        return True
+
+    def running_count(self, kind: Literal["item", "equip"], target: int, *, verified_only: bool = False) -> int:
+        rkind = "forge" if kind == "equip" else "item"
+        return sum(
+            b.quantity
+            for b in self.running
+            if b.recipe_kind == rkind and b.target == target and (not verified_only or b.verify_output)
         )
 
-    def remove_equipment_request(self, item: int) -> None:
-        self.equip_requests = [r for r in self.equip_requests if r.item != item]
+    def uncertain_count(self, kind: Literal["item", "equip"], target: int) -> int:
+        rkind = "forge" if kind == "equip" else "item"
+        return sum(u.quantity for u in self.uncertain if u.recipe_kind == rkind and u.target == target)
 
-    def reserve_start(self, item: int, count: int) -> None:
-        """Freeze the physical inventory before the first click of a wave."""
-        if self.wave_stock is None:
+    def running_buildings_required(self) -> dict[HomeBuilding, int]:
+        required: dict[HomeBuilding, int] = {}
+        for batch in self.running:
+            building = HomeBuilding(batch.building)
+            required[building] = max(required.get(building, 0), batch.visible_buildings)
+        return required
+
+    def estimated_check(self) -> float:
+        """Jobs on one building are serial; distinct buildings work in parallel (verified batches only)."""
+        ends: dict[str, float] = {}
+        for batch in self.running:
+            if not batch.verify_output:
+                continue
+            duration = max(0.0, batch.eta_at - batch.started_at)
+            ends[batch.building] = max(ends.get(batch.building, 0.0), batch.started_at) + duration
+        return max(ends.values(), default=0.0)
+
+    def _compute_next_check(self, now: float) -> float:
+        """Compute next wake time: verified waves cap at +300s; direct cooldowns wake at earliest slot release."""
+        verified = [b for b in self.running if b.verify_output]
+        if verified:
+            return min(self.estimated_check(), now + 300)
+        unverified = [b for b in self.running if not b.verify_output]
+        if unverified:
+            return min(b.eta_at for b in unverified)
+        return 0.0
+
+    def reserve_start(self, job: PlannedJob, building: HomeBuilding, count: int) -> UncertainBatch:
+        """Freeze the pre-click inventory and persist an unconfirmed start before clicking Start."""
+        if job.verify_output and self.wave_stock is None:
             self.wave_stock = self.stock.copy()
-        # Inventory can fall between placing a request and actually starting it.
-        # Preserve partial progress but never charge a new start for an earlier loss.
-        if item in FOOD_PRIORITIES:
-            ids = output_ids(item)
-            available = Counter({key: self.stock[key] for key in ids})
+        if job.verify_output and job.recipe_kind == "item":
+            item = job.target
+            if item in FOOD_PRIORITIES:
+                ids = output_ids(item)
+                available = Counter({key: self.stock[key] for key in ids})
+                for req in self.requests:
+                    if req.kind == "item" and req.verify_output and req.target in ids:
+                        available[req.target] -= req.done
+                if available.total() < sum(self.request_base.get(key, available[key]) for key in ids):
+                    for key in ids:
+                        self.request_base[key] = available[key]
+            else:
+                for req in self.requests:
+                    if req.kind == "item" and req.verify_output and req.target == item and req.baseline is not None:
+                        req.baseline = min(req.baseline, self.stock[item])
+                if item in self.request_base and not any(
+                    r.kind == "item"
+                    and r.verify_output
+                    and r.target in FOOD_PRIORITIES
+                    and item in output_ids(r.target)
+                    for r in self.requests
+                ):
+                    self.request_base[item] = min(self.request_base[item], self.stock[item])
+        elif job.verify_output and job.recipe_kind == "forge" and job.target in self.equip_stock:
+            equip_id = job.target
+            current_count = self.equip_stock[equip_id]
             for req in self.requests:
-                if req.item in ids:
-                    available[req.item] -= req.done
-            if available.total() < sum(self.request_base.get(key, available[key]) for key in ids):
-                for key in ids:
-                    self.request_base[key] = available[key]
-        else:
-            # Rebasing one grade must not turn an earlier grade exchange into a net gain.
+                if req.kind == "equip" and req.verify_output and req.target == equip_id and req.baseline is not None:
+                    req.baseline = min(req.baseline, current_count)
+            if equip_id in self.request_base:
+                self.request_base[equip_id] = min(self.request_base[equip_id], current_count)
+
+        entry = UncertainBatch(
+            recipe_kind=job.recipe_kind,
+            target=job.target,
+            recipe_id=job.recipe_id,
+            building=building.value,
+            quantity=count,
+            request_ids=list(job.request_ids),
+            verify_output=job.verify_output,
+            created_at=time.time(),
+        )
+        self.uncertain.append(entry)
+        for req in self.requests:
+            if req.id in job.request_ids:
+                req.status = "批次待核对"
+                if job.recipe_key:
+                    req.recipe = job.recipe_key
+        return entry
+
+    def confirm_start(
+        self,
+        uncertain_id: str,
+        *,
+        job: PlannedJob,
+        building: HomeBuilding,
+        slot: int,
+        count: int,
+        visible_buildings: int = 1,
+        started_at: float | None = None,
+    ) -> RunningBatch | None:
+        """Promote a confirmed start out of ``uncertain`` and update running / direct progress."""
+        self.uncertain = [u for u in self.uncertain if u.id != uncertain_id]
+        now = time.time() if started_at is None else started_at
+
+        duration = job.seconds_per_unit * count
+        eta = now + duration
+
+        if not job.verify_output:
+            # Clicking Start immediately spends raw inputs without a follow-up verification scan.
+            input_tabs = recipe_input_tabs(job.recipe)
+            if input_tabs:
+                self.mark_tabs_stale(input_tabs)
+            still_remaining = False
             for req in self.requests:
-                if req.item == item and req.baseline is not None:
-                    req.baseline = min(req.baseline, self.stock[item])
-            if item in self.request_base and not any(
-                r.item in FOOD_PRIORITIES and item in output_ids(r.item) for r in self.requests
-            ):
-                self.request_base[item] = min(self.request_base[item], self.stock[item])
-        self.uncertain[item] += count
+                if req.id in job.request_ids and not req.verify_output:
+                    req.done = min(req.quantity, req.done + count)
+                    req.status = "制作中" if req.remaining > 0 else ""
+                    if job.recipe_key:
+                        req.recipe = job.recipe_key
+                    if req.remaining > 0:
+                        still_remaining = True
+            self.requests = self.pending
+            pending_ids = {r.id for r in self.requests}
+            # Drop cooldown batches whose unverified requests have already finished queuing.
+            self.running = [
+                b for b in self.running if b.verify_output or any(rid in pending_ids for rid in b.request_ids)
+            ]
+            # Only record a slot-cooldown batch when more runs are waiting for building slots,
+            # not when delivery reservations already capped this request.
+            if not still_remaining or job.delivery_capped:
+                if not self.running and not self.uncertain:
+                    self.wave_stock = None
+                    self.next_check = 0.0
+                elif self.running:
+                    self.next_check = self._compute_next_check(now)
+                return None
+            batch = RunningBatch(
+                recipe_kind=job.recipe_kind,
+                target=job.target,
+                recipe_id=job.recipe_id,
+                building=building.value,
+                slot=slot,
+                quantity=count,
+                started_at=now,
+                eta_at=eta,
+                visible_buildings=max(1, visible_buildings),
+                request_ids=list(job.request_ids),
+                verify_output=False,
+                verify_tabs=[],
+                consumed_snapshot={},
+            )
+            self.running.append(batch)
+            self.next_check = self._compute_next_check(now)
+            return batch
 
-    def _scan_baseline(self) -> Counter[int]:
-        """Recover a displaced board baseline only when the reservations corroborate it."""
-        if self.wave_stock is not None:
-            return self.wave_stock
-        if not self.running or self.slots or self.next_check or self.uncertain or not self.deliver_after:
-            return self.stock
-        # Older revisits saved the new stock and dropped the slots even when
-        # a gain was rejected. An uncredited card must identify the pre-scan
-        # stock independently. Already settled cards have no pending request.
-        requested = Counter()
-        for request in self.pending:
-            if request.source != "board" or request.done:
-                return self.stock
-            requested[request.item] += request.quantity
-        if not any(self.delta[k] > 0 for k in requested):
-            return self.stock
-        before = self.stock.copy()
-        before.subtract(self.delta)
-        if any(n < 0 for n in before.values()) or any(self.delivery[k] - before[k] != n for k, n in requested.items()):
-            return self.stock
-        return +before
+        # Verified batch: capture pre-start raw counts so revisit can prove materials were consumed.
+        consumed_snapshot: dict[int, int] = {}
+        for key, _ in job.inputs:
+            if key == PARTICLES:
+                for pid in PARTICLE_IDS:
+                    consumed_snapshot[pid] = self.stock.get(pid, 0)
+            elif key in BACKPACK_ITEMS:
+                consumed_snapshot[key] = self.stock.get(key, 0)
+        if job.recipe_kind == "forge":
+            for s in job.recipe.ingredients:
+                for opt in s.options:
+                    if opt.item.item_id in BACKPACK_ITEMS:
+                        consumed_snapshot[opt.item.item_id] = self.stock.get(opt.item.item_id, 0)
 
-    def _credit_requests(self, before: Counter[int], current: Counter[int]) -> None:
-        """Recompute open requests from stock, without counting a dip and recovery twice."""
+        batch = RunningBatch(
+            recipe_kind=job.recipe_kind,
+            target=job.target,
+            recipe_id=job.recipe_id,
+            building=building.value,
+            slot=slot,
+            quantity=count,
+            started_at=now,
+            eta_at=eta,
+            visible_buildings=max(1, visible_buildings),
+            request_ids=list(job.request_ids),
+            verify_output=True,
+            verify_tabs=sorted(job.verify_tabs),
+            consumed_snapshot=consumed_snapshot,
+        )
+        self.running.append(batch)
+        self.next_check = min(self.estimated_check(), now + 300)
+        for req in self.requests:
+            if req.id in job.request_ids:
+                req.status = "制作中"
+                if job.recipe_key:
+                    req.recipe = job.recipe_key
+        return batch
+
+    def clear_uncertain(self) -> None:
+        """Clear manual-review blocks after the user confirms the in-game queues."""
+        affected: set[TabKey] = set()
+        for u in self.uncertain:
+            if u.recipe_kind == "forge":
+                affected.add(equip_tab_key(u.target))
+                affected.update(recipe_input_tabs(FORGING_RECIPES_BY_ID[u.recipe_id]))
+            else:
+                affected.update(item_output_tabs(u.target))
+                affected.update(recipe_input_tabs(TERMINAL_RECIPES[u.target]))
+        self.uncertain.clear()
+        for req in self.requests:
+            if req.status == "批次待核对":
+                req.status = ""
+        if affected:
+            self.mark_tabs_stale(affected)
+
+    def _credit_item_requests(
+        self,
+        before: Counter[int],
+        current: Counter[int],
+        scanned_tabs: set[TabKey],
+    ) -> None:
+        """Recompute verified item requests whose output tabs were scanned, without double-counting dips."""
         base = before.copy()
         for key, count in self.request_base.items():
             base[key] = count
-        # Files predating request_base stored only the last quantity and partial credit.
-        for req in self.requests:
-            ids = output_ids(req.item)
-            if req.done and self.request_base.keys().isdisjoint(ids):
-                left = req.done
-                for key in ids:
-                    used = min(left, base[key])
-                    base[key] -= used
-                    left -= used
 
-        # Allocate exact grades first, then the remaining net gain of the whole recipe.
-        # Only closed requests permanently spend units. Partial ones are recalculated
-        # against the same starting counts on the next scan, including after a restart.
         available = current.copy()
         available.subtract(base)
-        # Keep older flexible receipts below a newly added exact request's boundary.
-        # Consecutive exact requests must also exclude one another's receipts after a restart.
-        allocated = Counter()
+        allocated: Counter[int] = Counter()
         open_exact_done: Counter[int] = Counter()
         open_exact_keys: set[int] = set()
+
+        def eligible(req: CraftRequest) -> bool:
+            return req.kind == "item" and req.verify_output and item_output_tabs(req.target) <= scanned_tabs
+
         for req in self.requests:
-            key = req.item
-            if key in FOOD_PRIORITIES or req.awaiting_baseline:
+            if not eligible(req) or req.target in FOOD_PRIORITIES or req.awaiting_baseline:
                 continue
-            # Legacy rows have only their last observed quantity and partial progress.
+            key = req.target
             start = max(before[key] - req.done, base[key]) if req.baseline is None else req.baseline
             req.baseline = max(start, allocated[key])
             req.done = min(req.quantity, max(0, current[key] - req.baseline))
             allocated[key] = req.baseline + req.done
-            # A new exact receipt can offset a previous loss in this grade. Debit it
-            # even when this stack's net change is still negative for an older request.
             available[key] -= req.done
             if not req.remaining:
                 base[key] += req.done
             else:
                 open_exact_done[key] += req.done
                 open_exact_keys.add(key)
+
         locked_exact_keys: set[int] = set()
         for req in self.requests:
-            key = req.item
-            if key in FOOD_PRIORITIES or not req.awaiting_baseline:
+            if not eligible(req) or req.target in FOOD_PRIORITIES or not req.awaiting_baseline:
                 continue
+            key = req.target
             req.awaiting_baseline = False
             req.baseline = max(current[key], allocated[key])
             req.done = 0
@@ -340,83 +823,330 @@ class TerminalState:
 
         open_priority_ids: set[int] = set()
         for req in self.requests:
-            if req.item not in FOOD_PRIORITIES or req.awaiting_baseline:
+            if not eligible(req) or req.target not in FOOD_PRIORITIES or req.awaiting_baseline:
                 continue
-            req.done = min(req.quantity, max(0, stock_count(available, req.item)))
+            req.done = min(req.quantity, max(0, stock_count(available, req.target)))
             left = req.done
-            for key in output_ids(req.item):
+            for key in output_ids(req.target):
                 used = min(left, max(0, available[key]))
                 available[key] -= used
                 if not req.remaining:
                     base[key] += used
                 left -= used
             if req.remaining:
-                open_priority_ids.update(output_ids(req.item))
+                open_priority_ids.update(output_ids(req.target))
+
         for key in locked_exact_keys:
             if key not in open_priority_ids:
                 if key in open_exact_keys:
                     base[key] = max(base[key], current[key] - open_exact_done[key])
                 else:
                     base[key] = current[key]
+
         for req in self.requests:
-            if req.item not in FOOD_PRIORITIES or not req.awaiting_baseline:
+            if not eligible(req) or req.target not in FOOD_PRIORITIES or not req.awaiting_baseline:
                 continue
             req.awaiting_baseline = False
             req.done = 0
-            ids = output_ids(req.item)
+            ids = output_ids(req.target)
             if open_priority_ids.isdisjoint(ids):
                 for key in ids:
                     base[key] = current[key] - open_exact_done[key]
+
         self.requests = self.pending
-        self.request_base = Counter({key: base[key] for req in self.requests for key in output_ids(req.item)})
+        new_base: Counter[int] = Counter()
+        for req in self.requests:
+            if not req.verify_output:
+                continue
+            if req.kind == "equip":
+                if req.target in self.request_base:
+                    new_base[req.target] = self.request_base[req.target]
+                continue
+            if item_output_tabs(req.target) <= scanned_tabs:
+                for key in output_ids(req.target):
+                    new_base[key] = base[key]
+            else:
+                for key in output_ids(req.target):
+                    if key in self.request_base:
+                        new_base[key] = self.request_base[key]
+        self.request_base = new_base
 
-    def _outstanding(self, keys) -> Counter[int]:
-        """Which previously started items are still needed by the current requests?"""
-        if not keys or not self.requests:
-            return Counter()
-        # Include intermediates even when their ingredients have already been spent.
-        # A finished end product drops its entire dependency chain.
+    def _credit_equip_requests(self, equip_counts: dict[int, int]) -> None:
+        """Recompute verified equipment requests with FIFO allocation, mirroring exact item crediting."""
+        for equip_id, count in equip_counts.items():
+            before_count = self.equip_stock.get(equip_id, count)
+            self.equip_stock[equip_id] = count
+            base = self.request_base.get(equip_id, before_count)
+            allocated = 0
+            open_done = 0
+            has_open = False
+            for req in self.requests:
+                if req.kind != "equip" or not req.verify_output or req.target != equip_id or req.awaiting_baseline:
+                    continue
+                start = max(before_count - req.done, base) if req.baseline is None else req.baseline
+                req.baseline = max(start, allocated)
+                req.done = min(req.quantity, max(0, count - req.baseline))
+                allocated = req.baseline + req.done
+                if not req.remaining:
+                    base += req.done
+                else:
+                    open_done += req.done
+                    has_open = True
+            locked = False
+            for req in self.requests:
+                if req.kind != "equip" or not req.verify_output or req.target != equip_id or not req.awaiting_baseline:
+                    continue
+                req.awaiting_baseline = False
+                req.baseline = max(count, allocated)
+                req.done = 0
+                allocated = req.baseline
+                locked = True
+            if locked:
+                base = max(base, count - open_done) if has_open else count
+            self.request_base[equip_id] = base
+
+    def _still_needed_verified(self) -> tuple[set[int], set[int]]:
+        """Return ``(needed_item_keys, needed_equip_ids)`` for open verified requests in FIFO order."""
+        needed_items: set[int] = set()
+        needed_equips: set[int] = set()
+        verified = sorted((r for r in self.pending if r.verify_output), key=lambda r: 0 if r.source == "board" else 1)
+        if not verified:
+            return needed_items, needed_equips
+
         available = self.stock - self.delivery
-        needed = Counter()
-        for kiln in {r.kiln for r in self.requests}:
-            orders = [Order(r.item, r.remaining) for r in self.requests if r.kiln == kiln]
-            plan = plan_items(orders, available, kiln=kiln)
-            needed.update(plan.production)
-            available -= plan.used
-        return Counter({k: needed[k] for k in keys if needed[k]})
+        available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS)
+        equip_by_id = {r.id: r for r in verified if r.kind == "equip"}
+        pre_equip_stock: dict[str, Counter[int]] = {}
+        ready_equips: set[str] = set()
 
-    def snapshot(self, counts, *, verified_only=False) -> Counter[int]:
-        """Commit every complete scan. Legacy verified_only callers use the same accounting."""
-        if any(k not in BACKPACK_ITEMS or type(v) is not int or v < 0 for k, v in counts.items()):
+        idx = 0
+        while idx < len(verified):
+            req = verified[idx]
+            if req.kind == "item":
+                run_end = idx + 1
+                while run_end < len(verified) and verified[run_end].kind == "item":
+                    run_end += 1
+                run = verified[idx:run_end]
+                idx = run_end
+                for kiln in {r.kiln for r in run}:
+                    orders = [Order(r.target, r.remaining) for r in run if r.kiln == kiln]
+                    plan = plan_items(orders, available, kiln=kiln)
+                    needed_items.update(plan.production.keys())
+                    available -= plan.used
+                continue
+
+            idx += 1
+            needed_equips.add(req.target)
+            pre_equip_stock[req.id] = available.copy()
+            target = EQUIPMENT_TARGETS_BY_ID[req.target]
+            recipe = None
+            if req.recipe and req.recipe not in req.locked_recipes:
+                recipe = FORGING_RECIPES.get(req.recipe)
+            if recipe is None:
+                cand = next((c for c in target.candidates if c.recipe_key not in req.locked_recipes), None)
+                recipe = cand.recipe if cand is not None else None
+            if recipe is not None:
+                plan = plan_forging(recipe, req.remaining, available)
+                needed_items.update(plan.production.keys())
+                if not plan.missing and not plan.production:
+                    ready_equips.add(req.id)
+                available -= plan.used
+                spent_particles = sum(plan.used.get(pid, 0) for pid in PARTICLE_IDS)
+                available[PARTICLES] = max(0, available[PARTICLES] - spent_particles)
+
+        # Keep active intermediate batches linked to still-pending equipment requests until their stock is ready,
+        # even when fallback candidates or spent raw ore would make plan_forging prefer another slot option.
+        for active_batch in (*self.running, *self.uncertain):
+            if not active_batch.verify_output or active_batch.recipe_kind != "item":
+                continue
+            item_id = active_batch.target
+            if item_id in needed_items:
+                continue
+            for rid in active_batch.request_ids:
+                req = equip_by_id.get(rid)
+                if req is None or rid in ready_equips:
+                    continue
+                req_stock = pre_equip_stock.get(rid, available)
+                target = EQUIPMENT_TARGETS_BY_ID[req.target]
+                recipes_to_check = []
+                if req.recipe and req.recipe not in req.locked_recipes and req.recipe in FORGING_RECIPES:
+                    recipes_to_check.append(FORGING_RECIPES[req.recipe])
+                else:
+                    recipes_to_check.extend(
+                        c.recipe for c in target.candidates if c.recipe_key not in req.locked_recipes
+                    )
+                for recipe in recipes_to_check:
+                    req_per_craft = next(
+                        (
+                            opt.count
+                            for slot in recipe.ingredients
+                            for opt in slot.options
+                            if opt.item.item_id == item_id
+                        ),
+                        0,
+                    )
+                    if req_per_craft > 0 and req_stock[item_id] < req_per_craft:
+                        needed_items.add(item_id)
+                        break
+        return needed_items, needed_equips
+
+    def apply_tab_scan(
+        self,
+        tabs: Iterable[TabKey],
+        bag_counts: dict[int, int] | Counter[int] | None = None,
+        equip_counts: dict[int, int] | None = None,
+        *,
+        full_regular: bool = False,
+        now: float | None = None,
+    ) -> ScanOutcome:
+        """Apply a full or partial tab scan to the ledger without corrupting unscanned tabs."""
+        scanned_tabs = set(REGULAR_TABS) if full_regular else set(tabs)
+        bag_counts = bag_counts or {}
+        equip_counts = equip_counts or {}
+        if any(k not in BACKPACK_ITEMS or type(v) is not int or v < 0 for k, v in bag_counts.items()):
             raise ValueError("Invalid inventory")
-        current = Counter(counts)
-        before = self._scan_baseline() if self.updated else current
-        delta = current.copy()
-        delta.subtract(before)
-        self.delta = Counter({k: v for k, v in delta.items() if v})
-        # A request added after an earlier partial scan cannot spend that scan's gains.
-        self._credit_requests(self.stock if self.updated and self.wave_stock is not None else before, current)
-        self.stock = current
-        self.updated = time.time()
-        self.stale = False
+        if any(k not in EQUIPMENT_TARGETS_BY_ID or type(v) is not int or v < 0 for k, v in equip_counts.items()):
+            raise ValueError("Invalid equipment inventory")
+
+        stamp = time.time() if now is None else now
+        new_stock = self.stock.copy()
+        scanned_bag_items: set[int] = set()
+        for kind, tab_id in scanned_tabs:
+            if kind != "bag":
+                continue
+            tab_items = bag_tab_items(tab_id)
+            scanned_bag_items.update(tab_items)
+            for key in tab_items:
+                new_stock.pop(key, None)
+            for key, value in bag_counts.items():
+                if key in tab_items and value > 0:
+                    new_stock[key] = value
+
+        # Check material consumption against probabilistic forge batches before overwriting stock,
+        # and ratchet each snapshot down so a stalled wave cannot report consumption twice.
+        materials_consumed = False
+        for batch in self.running:
+            if batch.recipe_kind != "forge":
+                continue
+            for item_id, snap_qty in list(batch.consumed_snapshot.items()):
+                if item_id in scanned_bag_items:
+                    cur_qty = new_stock.get(item_id, 0)
+                    if cur_qty < snap_qty:
+                        materials_consumed = True
+                        batch.consumed_snapshot[item_id] = cur_qty
+
+        before_wave = self.wave_stock if self.wave_stock is not None else self.stock
+        if full_regular:
+            delta = new_stock.copy()
+            delta.subtract(before_wave if self.updated else new_stock)
+            self.delta = Counter({k: v for k, v in delta.items() if v})
+        elif scanned_bag_items:
+            for key in scanned_bag_items:
+                had_prior = self.updated > 0 or self.wave_stock is not None or self.is_tab_fresh(item_tab_key(key))
+                prev = before_wave.get(key, 0) if had_prior else new_stock.get(key, 0)
+                diff = new_stock.get(key, 0) - prev
+                if diff:
+                    self.delta[key] = diff
+                else:
+                    self.delta.pop(key, None)
+
+        orig_requests = list(self.requests)
+        prev_done = {r.id: r.done for r in orig_requests}
+        credit_before = self.stock if self.wave_stock is not None else before_wave
+        if scanned_bag_items:
+            self._credit_item_requests(credit_before, new_stock, scanned_tabs)
+
+        if equip_counts:
+            self._credit_equip_requests(equip_counts)
+
+        output_progressed = any(r.done > prev_done.get(r.id, 0) for r in orig_requests)
+        self.requests = self.pending
+        retained = self._retained_request_base_keys()
+        self.request_base = Counter({k: v for k, v in self.request_base.items() if k in retained})
+
+        self.stock = new_stock
+        scanned_equip_slots = {EQUIPMENT_TARGETS_BY_ID[eid].slot for eid in equip_counts}
+        for tab in scanned_tabs:
+            if tab[0] == "equip" and tab[1] not in scanned_equip_slots:
+                continue
+            self.tab_updated[tab] = stamp
+        if full_regular or self.tab_updated.keys() >= REGULAR_TABS:
+            self.updated = stamp
+            self.stale = False
+
         if self.delivery_kiln is not None and (self.deliver_after or not self.delivery_orders):
-            self._reconcile_board()
-        self.slots.clear()
-        self.next_check = 0
+            board_tabs = {tab for key in self.delivery for tab in item_output_tabs(key)}
+            if board_tabs <= self.tab_updated.keys():
+                self._reconcile_board()
 
-        # Retain a duplicate-start guard for unmet demand, never an expected receipt.
-        outstanding = self._outstanding(self.running.keys() | self.uncertain.keys())
-        self.running = Counter({k: outstanding[k] for k in self.running if outstanding[k]})
-        self.running_buildings = {k: v for k, v in self.running_buildings.items() if k in self.running}
-        self.uncertain = Counter({k: outstanding[k] for k in self.uncertain if outstanding[k]})
-        self.wave_stock = before if self.running or self.uncertain else None
-        return self.running.copy()
+        needed_items, needed_equips = self._still_needed_verified()
+        pending_ids = {r.id for r in self.requests}
 
-    def replenish(self, issued: set[int]):
-        """Run at most once per item per operation, even across multiple dependency scans."""
-        if not self.updated or self.stale:
+        kept_running: list[RunningBatch] = []
+        for batch in self.running:
+            if not batch.verify_output:
+                if any(rid in pending_ids for rid in batch.request_ids) and stamp < batch.eta_at:
+                    kept_running.append(batch)
+                continue
+            if batch.recipe_kind == "item":
+                if batch.target in needed_items:
+                    kept_running.append(batch)
+            else:
+                if batch.target in needed_equips:
+                    kept_running.append(batch)
+        self.running = kept_running
+        if any(not b.verify_output for b in self.running):
+            self.next_check = self._compute_next_check(stamp)
+        else:
+            self.next_check = 0.0
+
+        kept_uncertain: list[UncertainBatch] = []
+        for u in self.uncertain:
+            if not u.verify_output:
+                if any(rid in pending_ids for rid in u.request_ids):
+                    kept_uncertain.append(u)
+                continue
+            if u.recipe_kind == "item":
+                if u.target in needed_items:
+                    kept_uncertain.append(u)
+            else:
+                if u.target in needed_equips:
+                    kept_uncertain.append(u)
+        self.uncertain = kept_uncertain
+
+        # Reset transient "制作中" status on requests no longer attached to running/uncertain batches.
+        active_rids = {rid for b in self.running for rid in b.request_ids} | {
+            rid for u in self.uncertain for rid in u.request_ids
+        }
+        for req in self.requests:
+            if req.status == "制作中" and req.id not in active_rids:
+                req.status = ""
+
+        self.wave_stock = before_wave if (self.running or self.uncertain) else None
+        return ScanOutcome(
+            output_progressed=output_progressed,
+            materials_consumed=materials_consumed,
+            remaining_running=len(self.running),
+        )
+
+    def apply_full_scan(self, counts: dict[int, int] | Counter[int], *, now: float | None = None) -> ScanOutcome:
+        """Commit a complete regular backpack scan (all 5 categories + elemental particles)."""
+        return self.apply_tab_scan(REGULAR_TABS, bag_counts=counts, full_regular=True, now=now)
+
+    def snapshot(self, counts: dict[int, int] | Counter[int]) -> list[RunningBatch]:
+        """Convenience alias for a full regular scan returning remaining running batches."""
+        self.apply_full_scan(counts)
+        return list(self.running)
+
+    def replenish(self, issued: set[int]) -> None:
+        """Run at most once per item per operation, only when full regular stock is fresh."""
+        if not self.has_full_regular_stock:
             return
-        busy = {r.item for r in self.pending} | self.running.keys() | self.uncertain.keys()
+        busy = (
+            {r.target for r in self.item_requests}
+            | {b.target for b in self.running if b.recipe_kind == "item"}
+            | {u.target for u in self.uncertain if u.recipe_kind == "item"}
+        )
         for item, rule in self.rules.items():
             if (
                 rule.enabled
@@ -424,14 +1154,14 @@ class TerminalState:
                 and item not in busy
                 and stock_count(self.stock, item) < rule.threshold
             ):
-                self.request(item, rule.quantity, "rule", kiln=rule.kiln)
+                self.request(item, rule.quantity, "rule", kiln=rule.kiln, verify_output=True)
                 issued.add(item)
 
-    def order(self, targets, *, kiln, followup=()):
-        """Reserve the board's full demand but issue only the uncovered quantities."""
+    def order(self, targets, *, kiln: bool, followup=()) -> None:
+        """Reserve the board's full demand and issue verified requests for uncovered quantities."""
         if any(key not in BACKPACK_ITEMS for key in targets):
             raise ValueError("Invalid delivery item")
-        if self.running or self.uncertain or self.slots:
+        if any(b.recipe_kind == "item" for b in self.running) or self.uncertain:
             raise ValueError("Reconcile active batches before replacing board orders")
         self.delivery = Counter(targets)
         self.delivery_orders = list(followup)
@@ -439,109 +1169,97 @@ class TerminalState:
         self.delivery_kiln = kiln if self.delivery else None
         self._reconcile_board(replace=True)
 
-    def _reconcile_board(self, *, replace=False):
-        """Board cards require an absolute stock level. Other owners request additional units."""
-        requested = Counter()
-        for req in self.pending:
-            if req.source != "board":
-                requested[req.item] += req.remaining
+    def _reconcile_board(self, *, replace: bool = False) -> None:
+        requested: Counter[int] = Counter()
+        for req in self.item_requests:
+            if req.source != "board" and req.verify_output:
+                requested[req.target] += req.remaining
         missing = self.delivery - self.stock - requested
 
-        kept = []
+        kept: list[CraftRequest] = []
         for req in self.pending:
-            if req.source == "board":
-                remaining = 0 if replace else missing.pop(req.item, 0)
+            if req.kind == "item" and req.source == "board":
+                remaining = 0 if replace else missing.pop(req.target, 0)
                 if remaining <= 0:
-                    # A removed card has already spent its partial credit, even if a
-                    # manual request or a flexible grade still shares the same stack.
-                    if req.item in self.request_base:
-                        self.request_base[req.item] += req.done
+                    if req.target in self.request_base:
+                        self.request_base[req.target] += req.done
                     continue
                 req.quantity = req.done + remaining
             kept.append(req)
         self.requests = kept
-        retained = {key for req in kept for key in output_ids(req.item)}
+        retained = self._retained_request_base_keys()
         self.request_base = Counter({k: v for k, v in self.request_base.items() if k in retained})
-        # Without auto-delivery, reaching the target ends production. A later inventory
-        # drop may be a manual submission and must not reactivate the old reservation.
         if not self.deliver_after and self.delivery <= self.stock:
             self.delivery_kiln = None
         if self.delivery_kiln is not None:
             for key, count in missing.items():
                 if key in TERMINAL_RECIPES:
-                    self.request(key, count, "board", kiln=self.delivery_kiln)
+                    self.request(key, count, "board", kiln=self.delivery_kiln, verify_output=True)
 
     @property
-    def ready_to_deliver(self):
-        return bool(
+    def ready_to_deliver(self) -> bool:
+        if not (
             self.deliver_after
-            and not self.stale
-            and not self.running
+            and not any(b.recipe_kind == "item" for b in self.running)
             and not self.uncertain
             and self.delivery <= self.stock
-        )
+        ):
+            return False
+        if self.has_full_regular_stock:
+            return True
+        delivery_tabs = {tab for key in self.delivery for tab in item_output_tabs(key)}
+        return bool(delivery_tabs) and all(self.is_tab_fresh(tab) for tab in delivery_tabs)
 
-    def confirm_delivery(self, order):
-        """Only a counted submission can release one matching card's reservation."""
+    def confirm_delivery(self, order: Order) -> None:
+        """Release one matching card's reservation after the board counter confirms it."""
         self.delivery_orders.remove(order)
         self.deliver_after = 0
         self.delivery_kiln = None
         self.delivery -= Counter({order.item: order.quantity})
-        self.stale = True
+        self.mark_stale()
 
-    def schedule(self, particles=None):
-        # Only a planning copy is debited. Keep the scanned amounts intact for the next delta.
-        available = self.stock - self.delivery
-        available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS) if particles is None else particles
-        plan = Plan()
-        # Plan whole groups when possible so flexible ingredients never take a
-        # mandatory stack. A blocked request must not starve independent work.
-        # The per-request fallback must give fixed ingredients the same
-        # precedence as the combined plan, even if another request is blocked.
-        pending = sorted(self.pending, key=lambda r: r.item in FOOD_PRIORITIES)
-        groups = [(r.kiln, [Order(r.item, r.remaining)]) for r in pending]
-        if pending and len({r.kiln for r in pending}) == 1:
-            combined = plan_items([o for _, orders in groups for o in orders], available, kiln=pending[0].kiln)
-            if not combined.missing:
-                return combined
-        for kiln, orders in groups:
-            part = plan_items(orders, available, kiln=kiln)
-            plan.targets.update(part.targets)
-            plan.missing.update(part.missing)
-            if part.missing:
-                continue
-            plan.used.update(part.used)
-            plan.jobs.extend(part.jobs)
-            available.subtract(part.used)
-        return plan
+    def plan_execution(
+        self,
+        *,
+        particles: int | None = None,
+        include_equipment: bool = True,
+        check_freshness: bool = True,
+        forge_wave_limit: int | None = 4,
+    ) -> ExecutionPlan:
+        specs = [r.to_spec() for r in self.pending]
+        return build_execution_plan(
+            specs,
+            self.stock,
+            self.delivery,
+            tab_fresh=self.is_tab_fresh if check_freshness else (lambda _: True),
+            particles=particles,
+            include_equipment=include_equipment,
+            forge_wave_limit=forge_wave_limit,
+            check_freshness=check_freshness,
+            delivery_needs_fresh=bool(self.deliver_after or self.delivery_kiln is not None),
+        )
 
     def _available_stock(
         self,
         *,
-        exclude_equip: int | None = None,
+        exclude_request_id: str | None = None,
         for_equipment: bool = False,
-        include_equip: bool = True,
     ) -> Counter[int]:
-        scheduled = self.schedule()
-        available = self.stock - self.delivery - scheduled.used
-        particle_pool = max(0, sum(available[pid] for pid in PARTICLE_IDS) - scheduled.used[PARTICLES])
-        if include_equip:
-            for req in self.equip_requests:
-                if req.item == exclude_equip or req.remaining <= 0:
-                    continue
-                scoped = available.copy()
-                for pid in PARTICLE_IDS:
-                    scoped[pid] = min(scoped[pid], particle_pool)
-                crafts = min(req.remaining, max_equipment_quantity(req.item, scoped, limit=req.remaining))
-                if crafts <= 0:
-                    continue
-                part = plan_equipment(req.item, crafts, scoped)
-                consumed = part.kept + part.used
-                available.subtract(consumed)
-                for key in list(available):
-                    if available[key] <= 0:
-                        del available[key]
-                particle_pool = max(0, particle_pool - sum(consumed[pid] for pid in PARTICLE_IDS))
+        specs = [r.to_spec() for r in self.pending if r.id != exclude_request_id]
+        planned = build_execution_plan(
+            specs,
+            self.stock,
+            self.delivery,
+            tab_fresh=lambda _: True,
+            include_equipment=True,
+            forge_wave_limit=None,
+            check_freshness=False,
+        )
+        available = self.stock - self.delivery - planned.used
+        particle_pool = max(
+            0,
+            sum(available[pid] for pid in PARTICLE_IDS) - planned.used.get(PARTICLES, 0),
+        )
         if for_equipment:
             for pid in PARTICLE_IDS:
                 available[pid] = min(available[pid], particle_pool)
@@ -549,46 +1267,76 @@ class TerminalState:
             available[PARTICLES] = particle_pool
         return available
 
-    def preview(self, item, quantity, *, kiln=False):
-        return plan_items([Order(item, quantity)], self._available_stock(), kiln=kiln)
+    def preview(
+        self,
+        target: int,
+        quantity: int,
+        *,
+        kind: Literal["item", "equip"] = "item",
+        verify_output: bool = True,
+        kiln: bool = False,
+        exclude_request_id: str | None = None,
+    ) -> Plan:
+        available = self._available_stock(
+            exclude_request_id=exclude_request_id,
+            for_equipment=(kind == "equip"),
+        )
+        if kind == "equip":
+            if verify_output:
+                return plan_equipment(target, quantity, available)
+            return plan_equipment_direct(target, quantity, available)
+        if verify_output:
+            return plan_items([Order(target, quantity)], available, kiln=kiln)
+        return plan_item_direct(target, quantity, available)
 
-    def preview_equipment(self, item: int, quantity: int, *, exclude_item: int | None = None) -> Plan:
-        available = self._available_stock(exclude_equip=exclude_item, for_equipment=True)
-        return plan_equipment(item, quantity, available)
+    def max_craftable(
+        self,
+        target: int,
+        *,
+        kind: Literal["item", "equip"] = "item",
+        verify_output: bool = True,
+        kiln: bool = False,
+        exclude_request_id: str | None = None,
+    ) -> int:
+        available = self._available_stock(
+            exclude_request_id=exclude_request_id,
+            for_equipment=(kind == "equip"),
+        )
+        if kind == "equip":
+            if verify_output:
+                return max_equipment_quantity(target, available, limit=MAX_EQUIP_QUANTITY)
+            return max_ready_equipment_quantity(target, available, limit=MAX_EQUIP_QUANTITY)
+        if verify_output:
+            return max_item_quantity(target, available, kiln=kiln, limit=MAX_QUANTITY)
+        return max_ready_item_quantity(target, available, limit=MAX_QUANTITY)
 
-    def max_craftable(self, item: int, *, kiln: bool = False) -> int:
-        return max_item_quantity(item, self._available_stock(), kiln=kiln, limit=MAX_QUANTITY)
-
-    def max_forgeable(self, item: int, *, exclude_item: int | None = None) -> int:
-        available = self._available_stock(exclude_equip=exclude_item, for_equipment=True)
-        return max_equipment_quantity(item, available, limit=MAX_EQUIP_QUANTITY)
-
-    def cancel_pending(self):
+    def cancel_pending(self) -> None:
         self.requests.clear()
-        self.equip_requests.clear()
         self.request_base.clear()
         self.wave_stock = None
         self.running.clear()
-        self.running_buildings.clear()
         self.uncertain.clear()
         self.delivery.clear()
         self.delivery_orders.clear()
         self.deliver_after = 0
         self.delivery_kiln = None
         self.issued.clear()
-        self.slots.clear()
-        self.next_check = 0
-        self.stale = True
+        self.next_check = 0.0
+        self.mark_stale()
 
 
-def _counts(values):
+def _counts(values) -> Counter[int]:
     if not isinstance(values, dict):
         raise ValueError("Invalid inventory counts")
     return Counter({int(k): v for k, v in values.items()})
 
 
-def _valid_amount(n):
+def _valid_amount(n) -> bool:
     return type(n) is int and 0 < n <= MAX_QUANTITY
+
+
+def _valid_ts(v) -> bool:
+    return type(v) in (int, float) and math.isfinite(v) and v >= 0
 
 
 class TerminalStore:
@@ -604,182 +1352,226 @@ class TerminalStore:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
             except FileNotFoundError:
                 return TerminalState()
-            if not isinstance(data, dict) or data.get("version") not in (1, 2):
+            if not isinstance(data, dict):
                 raise ValueError("Invalid terminal file")
-            raw_equip_stock = data.get("equip_stock", {})
-            raw_equip_requests = data.get("equip_requests", [])
-            raw_buildings = data.get("running_buildings", {})
-            if not isinstance(raw_buildings, dict):
-                raise ValueError("Invalid running buildings")
-            if not isinstance(raw_equip_stock, dict) or not isinstance(raw_equip_requests, list):
-                raise ValueError("Invalid terminal data")
+            version = data.get("version")
+            if version in (1, 2):
+                # Clean break from legacy v1/v2 ledgers: prompt the user to refresh once.
+                return TerminalState(stale=True)
+            if version != LEDGER_VERSION:
+                raise ValueError("Invalid terminal file")
+
             try:
-                equip_stock = {int(k): v for k, v in raw_equip_stock.items()}
-                equip_requests = [EquipRequest(**r) for r in raw_equip_requests if isinstance(r, dict)]
-            except (TypeError, ValueError) as error:
+                tab_updated = {_decode_tab(k): v for k, v in data.get("tab_updated", {}).items()}
+                equip_stock = {int(k): v for k, v in data.get("equip_stock", {}).items()}
+                requests = [CraftRequest(**r) for r in data["requests"]]
+                running = [
+                    RunningBatch(
+                        recipe_kind=row["recipe_kind"],
+                        target=row["target"],
+                        recipe_id=row["recipe_id"],
+                        building=row["building"],
+                        slot=row["slot"],
+                        quantity=row["quantity"],
+                        started_at=row["started_at"],
+                        eta_at=row["eta_at"],
+                        visible_buildings=row.get("visible_buildings", 1),
+                        request_ids=row.get("request_ids", []),
+                        verify_output=row.get("verify_output", True),
+                        verify_tabs=[_decode_tab(t) for t in row.get("verify_tabs", [])],
+                        consumed_snapshot={int(k): v for k, v in row.get("consumed_snapshot", {}).items()},
+                        id=row.get("id", uuid4().hex),
+                    )
+                    for row in data.get("running", [])
+                ]
+                uncertain = [UncertainBatch(**row) for row in data.get("uncertain", [])]
+                rules = {int(key): Rule(**value) for key, value in data.get("rules", {}).items()}
+                saved_rules = {
+                    owner: {int(key): Rule(**value) for key, value in owner_rules.items()}
+                    for owner, owner_rules in data.get("saved_rules", {}).items()
+                }
+                delivery_orders = [Order(**row) for row in data.get("delivery_orders", [])]
+                state = TerminalState(
+                    updated=data["updated"],
+                    stale=data["stale"],
+                    tab_updated=tab_updated,
+                    stock=_counts(data["stock"]),
+                    equip_stock=equip_stock,
+                    delta=_counts(data["delta"]),
+                    wave_stock=_counts(data["wave_stock"]) if data.get("wave_stock") is not None else None,
+                    request_base=_counts(data.get("request_base", {})),
+                    rules=rules,
+                    requests=requests,
+                    running=running,
+                    uncertain=uncertain,
+                    delivery=_counts(data["delivery"]),
+                    next_check=data.get("next_check", 0.0),
+                    issued=data.get("issued", []),
+                    account=data.get("account", ""),
+                    saved_rules=saved_rules,
+                    deliver_after=data.get("deliver_after", 0),
+                    delivery_orders=delivery_orders,
+                    delivery_kiln=data.get("delivery_kiln"),
+                )
+            except (TypeError, ValueError, KeyError, AttributeError) as error:
                 raise ValueError("Invalid terminal data") from error
-            if len(equip_requests) != len(raw_equip_requests) or len(equip_stock) != len(raw_equip_stock):
-                raise ValueError("Invalid terminal data")
-            state = TerminalState(
-                updated=data["updated"],
-                wave_stock=_counts(data["wave_stock"]) if data.get("wave_stock") is not None else None,
-                request_base=_counts(data.get("request_base", {})),
-                running_buildings={int(k): v for k, v in raw_buildings.items()},
-                slots=[Slot(**row) for row in data.get("slots", [])],
-                next_check=data.get("next_check", 0),
-                issued=data.get("issued", []),
-                account=data.get("account", ""),
-                saved_rules={
-                    owner: {int(key): Rule(**value) for key, value in rules.items()}
-                    for owner, rules in data.get("saved_rules", {}).items()
-                },
-                deliver_after=data.get("deliver_after", 0),
-                delivery_orders=[Order(**row) for row in data.get("delivery_orders", [])],
-                delivery_kiln=data.get("delivery_kiln"),
-                equip_stock=equip_stock,
-                equip_requests=equip_requests,
-                stale=data["stale"],
-                rules={int(key): Rule(**value) for key, value in data["rules"].items()},
-                requests=[Request(**r) for r in data["requests"]],
-                **{key: _counts(data[key]) for key in ("stock", "delta", "running", "uncertain", "delivery")},
-            )
-            try:
-                # The GUI formats this value using the local system clock.
-                time.localtime(state.updated)
-            except (OSError, OverflowError, TypeError, ValueError) as error:
-                raise ValueError("Invalid terminal timestamp") from error
-            reserved = Counter()
-            for order in state.delivery_orders:
-                if type(order.item) is not int or order.item not in BACKPACK_ITEMS or not _valid_amount(order.quantity):
-                    raise ValueError("Invalid delivery order")
-                reserved[order.item] += order.quantity
-            if (
-                type(state.updated) not in (float, int)
-                or state.updated < 0
-                or type(state.stale) is not bool
-                or type(state.deliver_after) is not int
-                or (state.delivery_kiln is not None and type(state.delivery_kiln) is not bool)
-                or state.deliver_after < 0
-                or len(state.delivery_orders) > 15
-                or (state.delivery_orders and reserved != state.delivery)
-                or ("delivery_orders" in data and state.deliver_after not in (0, len(state.delivery_orders)))
-                or not isinstance(state.account, str)
-                or state.account in state.saved_rules
-                or len({row.id for row in state.slots}) != len(state.slots)
-                or any(
-                    not isinstance(row.id, str) or not row.id or row.baseline != state.updated for row in state.slots
-                )
-                or not isinstance(state.issued, list)
-                or any(k not in TERMINAL_RECIPES for k in state.issued)
-                or type(state.next_check) not in (int, float)
-                or not math.isfinite(state.next_check)
-                or state.next_check < 0
-                or any(
-                    row.item not in TERMINAL_RECIPES
-                    or not _valid_amount(row.quantity)
-                    or type(row.observed) is not int
-                    or row.observed < 0
-                    or type(row.index) is not int
-                    or not 0 <= row.index < 4
-                    or HomeBuilding(row.building) not in TERMINAL_RECIPES[row.item].buildings
-                    or not all(
-                        type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in (row.started, row.baseline)
-                    )
-                    for row in state.slots
-                )
-                or any(
-                    k not in TERMINAL_RECIPES
-                    or not _valid_amount(v.threshold)
-                    or not _valid_amount(v.quantity)
-                    or type(v.enabled) is not bool
-                    or type(v.kiln) is not bool
-                    for rules in (state.rules, *state.saved_rules.values())
-                    for k, v in rules.items()
-                )
-                or any(
-                    r.item not in TERMINAL_RECIPES
-                    or (r.source == "board" and r.item in FOOD_PRIORITIES)
-                    or type(r.quantity) is not int
-                    or type(r.done) is not int
-                    or type(r.kiln) is not bool
-                    or type(r.awaiting_baseline) is not bool
-                    or (
-                        r.baseline is not None
-                        and (type(r.baseline) is not int or r.baseline < 0 or r.item in FOOD_PRIORITIES)
-                    )
-                    or r.quantity <= 0
-                    or not 0 <= r.done <= r.quantity
-                    or not isinstance(r.owner, str)
-                    or r.source not in ("board", "manual", "rule", "queue", "equip")
-                    for r in state.requests
-                )
-                or any(k not in BACKPACK_ITEMS or type(v) is not int for k, v in state.delta.items())
-                or any(
-                    k not in allowed or type(v) is not int or v < 0
-                    for table, allowed in (
-                        (state.stock, BACKPACK_ITEMS),
-                        (state.wave_stock or {}, BACKPACK_ITEMS),
-                        (state.request_base, BACKPACK_ITEMS),
-                        (state.delivery, BACKPACK_ITEMS),
-                        (state.running, TERMINAL_RECIPES),
-                        (state.uncertain, TERMINAL_RECIPES),
-                    )
-                    for k, v in table.items()
-                )
-                or any(
-                    type(k) is not int or k not in EQUIPMENT_TARGETS_BY_ID or type(v) is not int or v < 0
-                    for k, v in state.equip_stock.items()
-                )
-                or len({r.item for r in state.equip_requests}) != len(state.equip_requests)
-                or any(
-                    type(r.item) is not int
-                    or r.item not in EQUIPMENT_TARGETS_BY_ID
-                    or type(r.quantity) is not int
-                    or not (MIN_EQUIP_QUANTITY <= r.quantity <= MAX_EQUIP_QUANTITY)
-                    or type(r.done) is not int
-                    or not (0 <= r.done <= r.quantity)
-                    or not (r.baseline is None or (type(r.baseline) is int and r.baseline >= 0))
-                    or type(r.current) is not int
-                    or r.current < 0
-                    or type(r.checked) is not bool
-                    or type(r.started) is not int
-                    or r.started < 0
-                    or type(r.in_flight) is not int
-                    or not (0 <= r.in_flight <= 4)
-                    or not isinstance(r.recipe, str)
-                    or not isinstance(r.status, str)
-                    for r in state.equip_requests
-                )
-            ):
-                raise ValueError("Invalid terminal data")
-            for item, buildings in state.running_buildings.items():
-                if (
-                    item not in state.running
-                    or not isinstance(buildings, dict)
-                    or not buildings
-                    or any(
-                        b not in TERMINAL_RECIPES[item].buildings or not _valid_amount(n) for b, n in buildings.items()
-                    )
-                ):
-                    raise ValueError("Invalid running buildings")
-            # Older files also stored completed requests. Drop them after validation.
+            self._validate(state)
             state.requests = state.pending
-            # Older ledgers only identify the active building until the first full scan.
-            for slot in state.slots:
-                state.running.setdefault(slot.item, slot.quantity)
-                state.running_buildings.setdefault(slot.item, {}).setdefault(slot.building, 1)
-            if not state.has_item_work:
-                # Old ledgers could retain issued rules after the last external receipt.
-                state.issued.clear()
-            if not state.delivery_orders:
-                # Legacy v2 only recorded a count. Keep the reservation for a
-                # manual board scan, never spend it on unidentified cards.
-                state.deliver_after = 0
-            if "delivery_kiln" not in data:
-                state.delivery_kiln = next(
-                    (r.kiln for r in state.requests if r.source == "board"), False if state.deliver_after else None
-                )
             return state
+
+    @staticmethod
+    def _validate(state: TerminalState) -> None:
+        try:
+            time.localtime(state.updated)
+        except (OSError, OverflowError, TypeError, ValueError) as error:
+            raise ValueError("Invalid terminal timestamp") from error
+
+        reserved: Counter[int] = Counter()
+        for order in state.delivery_orders:
+            if type(order.item) is not int or order.item not in BACKPACK_ITEMS or not _valid_amount(order.quantity):
+                raise ValueError("Invalid delivery order")
+            reserved[order.item] += order.quantity
+
+        if (
+            not _valid_ts(state.updated)
+            or type(state.stale) is not bool
+            or any(not _valid_ts(ts) for ts in state.tab_updated.values())
+            or not _valid_ts(state.next_check)
+            or type(state.deliver_after) is not int
+            or state.deliver_after < 0
+            or (state.delivery_kiln is not None and type(state.delivery_kiln) is not bool)
+            or len(state.delivery_orders) > 15
+            or (state.delivery_orders and reserved != state.delivery)
+            or state.deliver_after not in (0, len(state.delivery_orders))
+            or not isinstance(state.account, str)
+            or state.account in state.saved_rules
+            or not isinstance(state.issued, list)
+            or any(k not in TERMINAL_RECIPES for k in state.issued)
+            or any(
+                k not in TERMINAL_RECIPES
+                or not _valid_amount(v.threshold)
+                or not _valid_amount(v.quantity)
+                or type(v.enabled) is not bool
+                or type(v.kiln) is not bool
+                for rules in (state.rules, *state.saved_rules.values())
+                for k, v in rules.items()
+            )
+            or len({r.id for r in state.requests}) != len(state.requests)
+            or any(
+                not isinstance(r.id, str)
+                or not r.id
+                or r.kind not in ("item", "equip")
+                or type(r.quantity) is not int
+                or type(r.done) is not int
+                or type(r.verify_output) is not bool
+                or type(r.kiln) is not bool
+                or type(r.awaiting_baseline) is not bool
+                or not isinstance(r.owner, str)
+                or not isinstance(r.status, str)
+                or not isinstance(r.recipe, str)
+                or not isinstance(r.locked_recipes, list)
+                or any(not isinstance(k, str) for k in r.locked_recipes)
+                or r.source not in ("board", "manual", "rule", "queue")
+                or (r.source in ("board", "rule") and not r.verify_output)
+                or not 0 <= r.done <= r.quantity
+                or (r.kind == "item" and (r.target not in TERMINAL_RECIPES or not _valid_amount(r.quantity)))
+                or (r.kind == "item" and r.source == "board" and r.target in FOOD_PRIORITIES)
+                or (
+                    r.kind == "equip"
+                    and (
+                        r.target not in EQUIPMENT_TARGETS_BY_ID
+                        or not (MIN_EQUIP_QUANTITY <= r.quantity <= MAX_EQUIP_QUANTITY)
+                        or r.source in ("board", "rule")
+                    )
+                )
+                or (
+                    r.baseline is not None
+                    and (
+                        type(r.baseline) is not int
+                        or r.baseline < 0
+                        or (r.kind == "item" and r.target in FOOD_PRIORITIES)
+                    )
+                )
+                for r in state.requests
+            )
+            or len({b.id for b in state.running}) != len(state.running)
+            or any(
+                not isinstance(b.id, str)
+                or not b.id
+                or b.recipe_kind not in ("item", "forge")
+                or type(b.recipe_id) is not int
+                or not isinstance(b.request_ids, list)
+                or any(not isinstance(rid, str) for rid in b.request_ids)
+                or not _valid_amount(b.quantity)
+                or type(b.slot) is not int
+                or not 0 <= b.slot < 4
+                or type(b.visible_buildings) is not int
+                or b.visible_buildings <= 0
+                or type(b.verify_output) is not bool
+                or not _valid_ts(b.started_at)
+                or not _valid_ts(b.eta_at)
+                or (
+                    b.recipe_kind == "item"
+                    and (
+                        b.target not in TERMINAL_RECIPES
+                        or HomeBuilding(b.building) not in TERMINAL_RECIPES[b.target].buildings
+                    )
+                )
+                or (
+                    b.recipe_kind == "forge"
+                    and (
+                        b.target not in EQUIPMENT_TARGETS_BY_ID
+                        or b.recipe_id not in FORGING_RECIPES_BY_ID
+                        or HomeBuilding(b.building) != HomeBuilding.FORGE
+                    )
+                )
+                or any(k not in BACKPACK_ITEMS or type(v) is not int or v < 0 for k, v in b.consumed_snapshot.items())
+                for b in state.running
+            )
+            or len({u.id for u in state.uncertain}) != len(state.uncertain)
+            or any(
+                not isinstance(u.id, str)
+                or not u.id
+                or u.recipe_kind not in ("item", "forge")
+                or type(u.recipe_id) is not int
+                or not isinstance(u.request_ids, list)
+                or any(not isinstance(rid, str) for rid in u.request_ids)
+                or not _valid_amount(u.quantity)
+                or type(u.verify_output) is not bool
+                or not _valid_ts(u.created_at)
+                or (
+                    u.recipe_kind == "item"
+                    and (
+                        u.target not in TERMINAL_RECIPES
+                        or HomeBuilding(u.building) not in TERMINAL_RECIPES[u.target].buildings
+                    )
+                )
+                or (
+                    u.recipe_kind == "forge"
+                    and (
+                        u.target not in EQUIPMENT_TARGETS_BY_ID
+                        or u.recipe_id not in FORGING_RECIPES_BY_ID
+                        or HomeBuilding(u.building) != HomeBuilding.FORGE
+                    )
+                )
+                for u in state.uncertain
+            )
+            or any(k not in BACKPACK_ITEMS or type(v) is not int for k, v in state.delta.items())
+            or any(
+                k not in BACKPACK_ITEMS or type(v) is not int or v < 0
+                for table in (state.stock, state.wave_stock or {}, state.delivery)
+                for k, v in table.items()
+            )
+            or any(
+                (k not in BACKPACK_ITEMS and k not in EQUIPMENT_TARGETS_BY_ID) or type(v) is not int or v < 0
+                for k, v in state.request_base.items()
+            )
+            or any(
+                type(k) is not int or k not in EQUIPMENT_TARGETS_BY_ID or type(v) is not int or v < 0
+                for k, v in state.equip_stock.items()
+            )
+        ):
+            raise ValueError("Invalid terminal data")
 
     @contextmanager
     def _write_lock(self):
@@ -801,31 +1593,35 @@ class TerminalStore:
             yield state
             self.path.parent.mkdir(exist_ok=True, parents=True)
             data = {
-                "version": 2,
+                "version": LEDGER_VERSION,
                 "account": state.account,
                 "saved_rules": {
                     owner: {k: asdict(v) for k, v in rules.items()} for owner, rules in state.saved_rules.items()
                 },
                 "issued": state.issued,
-                "slots": [asdict(row) for row in state.slots],
                 "next_check": state.next_check,
                 "deliver_after": state.deliver_after,
                 "delivery_orders": [asdict(order) for order in state.delivery_orders],
                 "delivery_kiln": state.delivery_kiln,
                 "updated": state.updated,
                 "stale": state.stale,
+                "tab_updated": {_encode_tab(tab): ts for tab, ts in state.tab_updated.items()},
                 "rules": {k: asdict(v) for k, v in state.rules.items()},
                 "requests": [asdict(r) for r in state.requests],
+                "running": [
+                    {
+                        **asdict(b),
+                        "verify_tabs": [_encode_tab(tab) for tab in b.verify_tabs],
+                    }
+                    for b in state.running
+                ],
+                "uncertain": [asdict(u) for u in state.uncertain],
                 "stock": state.stock,
+                "equip_stock": state.equip_stock,
                 "delta": state.delta,
                 "wave_stock": state.wave_stock,
                 "request_base": state.request_base,
-                "running": state.running,
-                "running_buildings": state.running_buildings,
-                "uncertain": state.uncertain,
                 "delivery": state.delivery,
-                "equip_stock": state.equip_stock,
-                "equip_requests": [asdict(r) for r in state.equip_requests],
             }
             temp = None
             try:

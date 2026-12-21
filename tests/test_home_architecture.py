@@ -25,7 +25,16 @@ class HomeDependencyTests(unittest.TestCase):
             forbidden = ["src.tasks", "src.gui"]
             if path.parent == HOME:
                 forbidden.append("src.home.orders")
-            if path.name in ("buildings.py", "production.py", "inventory.py", "workshop.py", "harvest.py", "forge.py"):
+            if path.name in (
+                "buildings.py",
+                "production.py",
+                "inventory.py",
+                "workshop.py",
+                "harvest.py",
+                "forge.py",
+                "crafter.py",
+                "verifier.py",
+            ):
                 forbidden.extend(("src.home.scheduler", "src.home.terminal"))
             for name in imports(path):
                 with self.subTest(path=path.name, dependency=name):

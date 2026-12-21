@@ -1,7 +1,7 @@
 """Update the home terminal from a fresh collection and backpack scan."""
 
 from src.core.base_game_task import BaseGameTask
-from src.home.scheduler import TerminalRunner
+from src.home.scheduler import TerminalScheduler
 from src.icons import Icons
 from src.tasks.account_session import check_terminal_account
 
@@ -38,9 +38,9 @@ class HomeInventoryTask(BaseGameTask):
         if self.requested_store is not None and not self.has_account_binding:
             store, self.requested_store = self.requested_store, None
             with self.use_account(self.account_scope, options=self.queue_config_overrides):
-                completed = self._update(TerminalRunner(self, store))
+                completed = self._update(TerminalScheduler(self, store))
         else:
-            completed = self._update(TerminalRunner(self, ctx.host.home_store) if ctx else TerminalRunner(self))
+            completed = self._update(TerminalScheduler(self, ctx.host.home_store) if ctx else TerminalScheduler(self))
         # A cancelled launch also goes idle. Only a successful run can reopen a plan.
         if completed and not self.has_account_binding:
             self.completed_runs += 1
@@ -57,7 +57,7 @@ class HomeInventoryTask(BaseGameTask):
                     return False
                 # A run can stop normally with requests blocked by missing materials.
                 state = runner.store.read()
-                return not (state.has_item_work or state.equip_requests)
+                return not state.has_work
             finally:
                 self.crafting = False
         return True
@@ -84,5 +84,5 @@ class HomeProductionTask(BaseGameTask):
             raise ValueError(self.tr("请从超级队列或家园终端启动。"))
         self._logged_in = False
         self.ensure_main()
-        if TerminalRunner(self, store).run():
+        if TerminalScheduler(self, store).run():
             self.completed_runs += 1
