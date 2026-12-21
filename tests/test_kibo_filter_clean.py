@@ -1,0 +1,731 @@
+"""奇波管理「筛选清理」模式与工作模式合并的回归测试。
+
+筛选清理已合并进 KiboHutLockTask，由「工作模式」下拉切换，与属性模式互斥。
+"""
+
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+
+from src.config import config as app_config
+from src.tasks.onetime.kibo_hut_lock_task import (
+    BOTH_TYPES,
+    FILTER_CONFIRM_KEY,
+    FILTER_NAME_KEY,
+    FILTER_TYPE_KEY,
+    FILTER_UNLOCK_KEY,
+    FILTER_TYPES,
+    KiboHutLockTask,
+    MODE_ATTR,
+    MODE_CLEAN,
+    MODE_EVOLVE,
+    WORK_MODE_KEY,
+    WORK_MODES,
+    bottom_row_centers,
+    detect_badge_centers,
+    flash_from_pixels,
+    grid_changed,
+    grid_settled,
+    slot_has_kibo,
+    slot_has_number_badge,
+)
+
+
+def _synthetic_badge_frame(centers, width=800, height=450):
+    """构造含若干数字牌的合成帧（浅色草地 + 深色横条 + 白色数字）。"""
+    img = np.full((height, width, 3), (170, 200, 190), dtype=np.uint8)  # BGR 浅草地
+    for cx, cy in centers:
+        x1, x2 = int(cx - 18), int(cx + 18)
+        y1, y2 = int(cy - 6), int(cy + 6)
+        img[y1:y2, x1:x2] = (35, 35, 35)  # 低饱和深色条
+        # 画几个离散的小白块模拟数字（闭运算可填补的小空洞，与实机一致）。
+        for d in range(4):
+            dx = x1 + 4 + d * 7
+            img[y1 + 3:y2 - 3, dx:dx + 3] = (240, 240, 240)
+    return img
+
+
+def _gold_icon() -> np.ndarray:
+    """模拟金色闪光星图标（BGR），首位有金色像素。"""
+    img = np.zeros((55, 40, 3), dtype=np.uint8)
+    img[:, :] = (120, 130, 130)
+    img[8:48, 6:36] = (40, 190, 220)  # BGR 金色：H≈22 S 高 V 高
+    return img
+
+
+def _purple_icon() -> np.ndarray:
+    """模拟无闪光星（淡紫异色兔头/蓝紫星彩），无金色像素。"""
+    img = np.zeros((55, 40, 3), dtype=np.uint8)
+    img[:, :] = (120, 130, 130)
+    img[8:48, 6:36] = (200, 150, 90)  # 蓝紫，不在金色 H 区间
+    return img
+
+
+def _task() -> KiboHutLockTask:
+    return KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+
+
+class TestFlashDetection(unittest.TestCase):
+    def test_gold_first_icon_is_flash(self):
+        self.assertTrue(flash_from_pixels(_gold_icon()))
+
+    def test_purple_first_icon_is_not_flash(self):
+        self.assertFalse(flash_from_pixels(_purple_icon()))
+
+    def test_plain_background_is_not_flash(self):
+        img = np.full((55, 40, 3), (120, 130, 130), dtype=np.uint8)
+        self.assertFalse(flash_from_pixels(img))
+
+    def test_none_and_wrong_shape_are_safe(self):
+        self.assertFalse(flash_from_pixels(None))
+        self.assertFalse(flash_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+
+    def test_gold_threshold_is_robust(self):
+        img = np.full((55, 40, 3), (120, 130, 130), dtype=np.uint8)
+        img[0:4, 0:4] = (40, 190, 220)
+        self.assertFalse(flash_from_pixels(img))
+
+
+class TestGridDiff(unittest.TestCase):
+    def test_identical_frames_mean_no_change(self):
+        a = np.full((100, 100, 3), 60, dtype=np.uint8)
+        self.assertFalse(grid_changed(a, a.copy()))
+
+    def test_scrolled_content_detects_change(self):
+        a = np.zeros((200, 200, 3), dtype=np.uint8)
+        b = np.zeros((200, 200, 3), dtype=np.uint8)
+        a[20:180, 20:180] = 180
+        b[20:180, 20:180] = 20
+        self.assertTrue(grid_changed(a, b))
+
+    def test_small_animation_does_not_count_as_scroll(self):
+        a = np.full((200, 200, 3), 60, dtype=np.uint8)
+        b = a.copy()
+        b[100:102, 100:102] = 70
+        self.assertFalse(grid_changed(a, b))
+
+    def test_none_frames_are_treated_as_changed(self):
+        self.assertTrue(grid_changed(None, None))
+        self.assertTrue(grid_changed(np.zeros((10, 10, 3), dtype=np.uint8), None))
+
+
+class TestSlotOccupied(unittest.TestCase):
+    """点击前识别格子是否有奇波，避免固定坐标点空气。"""
+
+    def _slot(self, dark_ratio: float) -> np.ndarray:
+        """构造深色像素占比约 dark_ratio 的格子帧。"""
+        img = np.full((40, 40, 3), 200, dtype=np.uint8)  # 浅色背景 V=200
+        n = int(40 * 40 * dark_ratio)
+        # 前 n 个像素三通道都设为 30 -> V≈30（深色描边）
+        flat = img.reshape(-1, 3)
+        flat[:n] = 30
+        return img
+
+    def test_empty_slot_is_not_occupied(self):
+        # 实机空格严格 0% 深色像素。
+        self.assertFalse(slot_has_kibo(self._slot(0.0)))
+
+    def test_occupied_slot_detected(self):
+        # 实机有奇波最低 1.5%、多数 8-25%。
+        self.assertTrue(slot_has_kibo(self._slot(0.08)))
+        self.assertTrue(slot_has_kibo(self._slot(0.015)))
+
+    def test_threshold_separates_empty_and_occupied(self):
+        self.assertFalse(slot_has_kibo(self._slot(0.005)))
+        self.assertTrue(slot_has_kibo(self._slot(0.02)))
+
+    def test_none_and_wrong_shape_are_safe(self):
+        self.assertFalse(slot_has_kibo(None))
+        self.assertFalse(slot_has_kibo(np.zeros((10, 10), dtype=np.uint8)))
+
+    def test_bright_grass_is_not_occupied(self):
+        # 草地高饱和但明亮（V 高），深色占比为 0，不应误判为占用。
+        grass = np.full((40, 40, 3), (40, 200, 180), dtype=np.uint8)
+        self.assertFalse(slot_has_kibo(grass))
+
+
+class TestNumberBadge(unittest.TestCase):
+    """数字牌判占用：深色圆角条 + 白色数字，空格/草地都没有。"""
+
+    @staticmethod
+    def _badge(with_number: bool = True) -> np.ndarray:
+        # 浅色背景（草地 高饱和绿）
+        img = np.full((40, 60, 3), (40, 200, 180), dtype=np.uint8)
+        # 深色圆角条（V<110）
+        img[12:30, 5:55] = (30, 30, 30)
+        if with_number:
+            # 白色数字：V>190 且低饱和
+            img[16:26, 10:50] = (240, 240, 240)
+        return img
+
+    def test_badge_with_number_is_occupied(self):
+        self.assertTrue(slot_has_number_badge(self._badge(True)))
+
+    def test_dark_badge_is_occupied(self):
+        # 深色数字牌本身即占用信号（实机数字牌深色占比 15-23%）。
+        self.assertTrue(slot_has_number_badge(self._badge(False)))
+
+    def test_plain_grass_is_not_occupied(self):
+        grass = np.full((40, 60, 3), (40, 200, 180), dtype=np.uint8)
+        self.assertFalse(slot_has_number_badge(grass))
+
+    def test_white_only_without_dark_bar_is_not_occupied(self):
+        img = np.full((40, 60, 3), (40, 200, 180), dtype=np.uint8)
+        img[16:26, 10:50] = (240, 240, 240)
+        self.assertFalse(slot_has_number_badge(img))
+
+    def test_none_and_wrong_shape_are_safe(self):
+        self.assertFalse(slot_has_number_badge(None))
+        self.assertFalse(slot_has_number_badge(np.zeros((10, 10), dtype=np.uint8)))
+
+
+class TestBottomRowCenters(unittest.TestCase):
+    """只扫最下面 N 行：防漏扫的核心（新露出的行必在扫描范围内）。"""
+
+    @staticmethod
+    def _centers(rows):
+        """每个行 y 放 6 个数字牌（六列）。"""
+        return [(x, y) for y in rows for x in (67, 137, 208, 278, 348, 419)]
+
+    def test_keeps_only_bottom_two_rows(self):
+        """6 行时只保留最下面两行。"""
+        centers = self._centers([90, 158, 226, 294, 362, 430])
+        out = bottom_row_centers(centers, 2)
+        self.assertEqual(len(out), 12)
+        self.assertEqual({round(y) for _, y in out}, {362, 430})
+
+    def test_scroll_half_row_new_row_is_included(self):
+        """半排露出：上一屏行上移后仍取最下两行，新露出的行必被覆盖。"""
+        prev = self._centers([90, 158, 226, 294, 362])
+        cur = self._centers([40, 108, 176, 244, 312, 380])  # 380 为新露出
+        out_prev = bottom_row_centers(prev, 2)
+        out_cur = bottom_row_centers(cur, 2)
+        self.assertEqual({round(y) for _, y in out_prev}, {294, 362})
+        self.assertEqual({round(y) for _, y in out_cur}, {312, 380})
+        # 新露出的 380 行进入当前扫描范围，不会被漏掉。
+        self.assertIn(380, {round(y) for _, y in out_cur})
+
+    def test_phase_jitter_does_not_split_row(self):
+        """相位抖动（同 y 相邻 1-2px）不应把一行拆成两组而漏扫。"""
+        centers = [(67, 90), (137, 91), (208, 90), (67, 158), (137, 159)]
+        out = bottom_row_centers(centers, 1)
+        self.assertEqual(len(out), 2)  # 只取 y~158 那一行
+
+    def test_none_scans_all(self):
+        """scan_rows=None 时全扫（首屏行为）。"""
+        centers = self._centers([90, 158, 226])
+        self.assertEqual(bottom_row_centers(centers, None), centers)
+
+    def test_empty_is_safe(self):
+        self.assertEqual(bottom_row_centers([], 2), [])
+
+
+class TestGridSettled(unittest.TestCase):
+    def test_identical_frames_are_settled(self):
+        a = np.full((100, 100, 3), 60, dtype=np.uint8)
+        self.assertTrue(grid_settled(a, a.copy()))
+
+    def test_scrolling_frames_are_not_settled(self):
+        a = np.zeros((200, 200, 3), dtype=np.uint8)
+        b = np.zeros((200, 200, 3), dtype=np.uint8)
+        a[20:180, 20:180] = 180
+        b[20:180, 20:180] = 20
+        self.assertFalse(grid_settled(a, b))
+
+    def test_none_frames_are_not_settled(self):
+        self.assertFalse(grid_settled(None, None))
+        self.assertFalse(grid_settled(np.zeros((10, 10, 3), dtype=np.uint8), None))
+
+
+class TestCleanGridRows(unittest.TestCase):
+    """筛选清理须覆盖实机的 6 行网格，不能漏掉最后一行。"""
+
+    def test_clean_rows_cover_all_six(self):
+        from src.tasks.onetime.kibo_hut_lock_task import _CLEAN_GRID_ROWS
+        self.assertEqual(len(_CLEAN_GRID_ROWS), 6)
+
+
+class TestBadgeDetection(unittest.TestCase):
+    """从实时帧动态检测数字牌：不受固定行、滚动平移、矮奇波影响。"""
+
+    def test_detects_all_badges(self):
+        centers = [(67, 90), (137, 90), (208, 90), (67, 158), (137, 158)]
+        frame = _synthetic_badge_frame(centers)
+        detected = detect_badge_centers(frame)
+        self.assertEqual(len(detected), len(centers))
+        for cx, cy in centers:
+            self.assertTrue(
+                any(abs(x - cx) < 4 and abs(y - cy) < 4 for x, y in detected),
+                f"未检测到数字牌 ({cx},{cy})，实际={detected}",
+            )
+
+    def test_scroll_shift_moves_detected_positions(self):
+        """网格整体平移任意距离后，检测结果同步移动（固定坐标会点错）。"""
+        centers = [(67, 90), (137, 90), (208, 158), (278, 158)]
+        frame = _synthetic_badge_frame(centers)
+        shift = 31  # 非整行距离的平移
+        scrolled = np.roll(frame, -shift, axis=0)
+        detected = detect_badge_centers(scrolled)
+        self.assertEqual(len(detected), len(centers))
+        for cx, cy in centers:
+            self.assertTrue(
+                any(abs(x - cx) < 4 and abs(y - (cy - shift)) < 5 for x, y in detected),
+                f"平移后未检测到 ({cx},{cy - shift})，实际={detected}",
+            )
+
+    def test_no_badges_returns_empty(self):
+        frame = _synthetic_badge_frame([])
+        self.assertEqual(detect_badge_centers(frame), [])
+
+    def test_short_kibo_badge_is_detected(self):
+        """矮奇波立绘很小，但数字牌存在就能检测到（可点击）。"""
+        # 只放一个位于底行附近、间距合法的数字牌。
+        frame = _synthetic_badge_frame([(67, 294)])
+        detected = detect_badge_centers(frame)
+        self.assertTrue(any(abs(x - 67) < 4 and abs(y - 294) < 4 for x, y in detected))
+
+    def test_none_and_wrong_shape_are_safe(self):
+        self.assertEqual(detect_badge_centers(None), [])
+        self.assertEqual(detect_badge_centers(np.zeros((10, 10), dtype=np.uint8)), [])
+
+
+class TestScanCleanScreen(unittest.TestCase):
+    """_scan_clean_screen 用动态数字牌检测 + 详情名字校验点击生效。"""
+
+    def _task(self):
+        task = _task_helper()
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.sleep = mock.Mock()
+        task.log_info = mock.Mock()
+        task._is_flash = mock.Mock(return_value=False)
+        task._set_locked = mock.Mock(return_value=False)
+        task.click_relative = mock.Mock(return_value=True)
+        task.next_frame = mock.Mock()
+        return task
+
+    def test_empty_screen_is_not_clicked(self):
+        """没有数字牌时不应点击任何坐标（不点空气）。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([])
+        task._read_detail_name = mock.Mock(return_value="上一只")
+        task._scan_clean_screen(0.35)
+        self.assertEqual(task.click_relative.call_count, 0)
+
+    def test_only_detected_badge_is_clicked(self):
+        """只点击检测到的数字牌对应的奇波。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(side_effect=["上一只", "异色菇噜噜", "异色菇噜噜"])
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(0.35)
+        self.assertEqual(changed, 1)
+        self.assertEqual(task.click_relative.call_count, 1)
+
+    def test_first_slot_accepts_current_name_without_retry(self):
+        """首格：进入筛选时详情已显示第一只，名字不变也应一次点中，不反复偏移。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(return_value="当前这只")  # 始终不变
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(0.35)
+        # 第一只不再被漏判：点一次即处理，且只点一次（不反复偏移 8 次）。
+        self.assertEqual(task.click_relative.call_count, 1)
+        task._set_locked.assert_called_once()
+        self.assertEqual(changed, 1)
+
+    def test_nonfirst_slot_name_unchanged_retries_offsets(self):
+        """非首格点空气（名字始终不变）时，在卡片附近上下偏移重试多个候选点。"""
+        task = self._task()
+        # 两个数字牌：首格名字变，非首格名字始终不变 -> 后者触发偏移重试。
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90), (137, 90)])
+        state = {"n": 0}
+        def name_reader(_frame):
+            state["n"] += 1
+            # 首格读1次后名字变"第一只"；之后非首格读名字恒为"第一只"。
+            return "起始" if state["n"] == 1 else "第一只"
+        task._read_detail_name = mock.Mock(side_effect=name_reader)
+        before = task.click_relative.call_count
+        task._scan_clean_screen(0.35)
+        self.assertGreater(task.click_relative.call_count - before, 1)
+
+    def test_seen_set_deduplicates(self):
+        """已处理过的名字不会重复触发锁定/解锁。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        calls = {"n": 0}
+
+        def name_reader(_frame):
+            calls["n"] += 1
+            return "上一只" if calls["n"] == 1 else "已知"
+
+        task._read_detail_name = mock.Mock(side_effect=name_reader)
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(0.35, {"已知"})
+        self.assertEqual(changed, 0)
+        task._set_locked.assert_not_called()
+
+    def test_scans_only_bottom_rows(self):
+        """传 scan_rows=2 时只点最下两行，避免每屏从头重扫（但仍防漏）。"""
+        task = self._task()
+        centers = [(67, 90), (137, 90),
+                   (67, 158), (137, 158),
+                   (67, 226), (137, 226),
+                   (67, 294), (137, 294)]
+        frame = _synthetic_badge_frame(centers, height=480)
+        task.next_frame.return_value = frame
+        names = iter(["上一只"] + [f"奇波{i}" for i in range(20)])
+        task._read_detail_name = mock.Mock(side_effect=lambda _f: next(names))
+        stats = {}
+        task._scan_clean_screen(0.35, set(), 2, stats)
+        detected = detect_badge_centers(frame)
+        bottom = bottom_row_centers(detected, 2)
+        # 只点最下两行的格子，明显少于全部检测到的格子。
+        self.assertLess(task.click_relative.call_count, len(detected))
+        self.assertGreaterEqual(task.click_relative.call_count, len(bottom))
+        self.assertEqual(stats["detected"], len(detected))
+
+    def test_no_rows_arg_scans_all(self):
+        """未传 scan_rows 时全扫（首屏行为）：所有检测到的行都点。"""
+        task = self._task()
+        centers = [(67, 90), (137, 90), (208, 90)]
+        task.next_frame.return_value = _synthetic_badge_frame(centers)
+        counter = {"n": 0}
+        def name_reader(_frame):
+            counter["n"] += 1
+            return f"奇波{counter['n']}"
+        task._read_detail_name = mock.Mock(side_effect=name_reader)
+        task._scan_clean_screen(0.35)
+        detected = detect_badge_centers(task.next_frame.return_value)
+        self.assertGreaterEqual(task.click_relative.call_count, len(detected))
+
+    def test_stats_report_clicked_names(self):
+        """stats 回填 detected/clicked，供主循环判断本屏是否找到奇波。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(side_effect=["上一只", "异色菇噜噜", "异色菇噜噜"])
+        stats = {}
+        task._scan_clean_screen(0.35, set(), None, stats)
+        self.assertEqual(stats["detected"], 1)
+        self.assertEqual(stats["clicked"], 1)
+
+    def test_protected_name_forces_lock(self):
+        """名字保护名单命中时强制上锁（即使单独星彩本应解锁、即使原本解锁）。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(side_effect=["上一只", "星彩浮蝶", "星彩浮蝶"])
+        task._is_flash = mock.Mock(return_value=False)  # 单独星彩，本应解锁
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(
+            0.35, set(), None, None, protected_names=["浮蝶"]
+        )
+        self.assertEqual(changed, 1)
+        # 命中保护名单 -> 强制上锁(target=True)，而不是解锁(False)或跳过。
+        task._set_locked.assert_called_once_with(mock.ANY, True)
+
+    def test_protected_name_lock_noop_when_already_locked(self):
+        """命中保护名单但已锁定时，_set_locked 返回 False，不计入 changed。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(side_effect=["上一只", "异色小浮蝶", "异色小浮蝶"])
+        task._set_locked = mock.Mock(return_value=False)  # 已锁定，无需改动
+        changed = task._scan_clean_screen(
+            0.35, set(), None, None, protected_names=["小浮蝶"]
+        )
+        self.assertEqual(changed, 0)
+        task._set_locked.assert_called_once_with(mock.ANY, True)
+
+    def test_nonprotected_name_still_unlocks(self):
+        """不在保护名单的单独异色/星彩仍正常解锁。"""
+        task = self._task()
+        task.next_frame.return_value = _synthetic_badge_frame([(67, 90)])
+        task._read_detail_name = mock.Mock(side_effect=["上一只", "星彩炎豹", "星彩炎豹"])
+        task._is_flash = mock.Mock(return_value=False)
+        task._set_locked = mock.Mock(return_value=True)
+        changed = task._scan_clean_screen(
+            0.35, set(), None, None, protected_names=["浮蝶"]
+        )
+        self.assertEqual(changed, 1)
+        task._set_locked.assert_called_once_with(mock.ANY, False)
+
+
+# 避免与下方 _task() 命名冲突
+_task_helper = _task
+
+
+class TestWorkModeConfig(unittest.TestCase):
+    def setUp(self):
+        # 构造时 tr 就返回原 key，config_description 里才会存中文文案本身。
+        with mock.patch.object(
+            KiboHutLockTask, "tr", lambda self, key: key
+        ):
+            self.task = _task()
+
+    def test_work_mode_is_first_config_key(self):
+        keys = list(self.task.default_config.keys())
+        self.assertEqual(keys[0], WORK_MODE_KEY)
+
+    def test_work_mode_defaults_to_attr_and_has_three_modes(self):
+        self.assertEqual(self.task.default_config[WORK_MODE_KEY], MODE_ATTR)
+        self.assertEqual(self.task.config_type[WORK_MODE_KEY]["options"], list(WORK_MODES))
+        self.assertEqual(WORK_MODES, (MODE_ATTR, MODE_CLEAN, MODE_EVOLVE))
+
+    def test_work_mode_gates_two_config_groups(self):
+        rule = self.task.config_type[WORK_MODE_KEY]["sub_configs"]
+        self.assertIn("扫描页数", rule[MODE_ATTR])
+        self.assertNotIn("扫描页数", rule[MODE_CLEAN], "筛选清理模式不需要扫描页数")
+        self.assertIn(FILTER_TYPE_KEY, rule[MODE_CLEAN])
+        self.assertNotIn(FILTER_TYPE_KEY, rule[MODE_ATTR])
+
+    def test_clean_configs_are_isolated_from_attr_configs(self):
+        # 筛选清理的解锁开关与风险确认使用独立 key，避免两种模式串台。
+        self.assertIn(FILTER_UNLOCK_KEY, self.task.default_config)
+        self.assertIn(FILTER_CONFIRM_KEY, self.task.default_config)
+        self.assertEqual(
+            self.task.config_type[FILTER_UNLOCK_KEY]["sub_configs"],
+            {True: [FILTER_CONFIRM_KEY]},
+        )
+        self.assertNotIn("清理类型", self.task.config_type.get(WORK_MODE_KEY, {}).get("sub_configs", {}).get(MODE_ATTR, []))
+
+    def test_name_protection_is_clean_only(self):
+        """名字保护名单是筛选清理模式专用，不在属性模式显示。"""
+        rule = self.task.config_type[WORK_MODE_KEY]["sub_configs"]
+        self.assertIn(FILTER_NAME_KEY, rule[MODE_CLEAN])
+        self.assertNotIn(FILTER_NAME_KEY, rule[MODE_ATTR])
+        self.assertEqual(self.task.config_type[FILTER_NAME_KEY]["type"], "line_edit")
+        self.assertEqual(self.task.default_config[FILTER_NAME_KEY], "")
+
+    def test_clean_name_key_differs_from_attr_name_key(self):
+        """名字保护 key 与属性模式的按名字上锁分开，避免串台。"""
+        self.assertNotEqual(FILTER_NAME_KEY, "按名字上锁（逗号分隔）")
+
+    def test_filter_type_dropdown(self):
+        self.assertEqual(self.task.default_config[FILTER_TYPE_KEY], "异色")
+        self.assertEqual(
+            self.task.config_type[FILTER_TYPE_KEY]["options"], list(FILTER_TYPES)
+        )
+        self.assertIn(BOTH_TYPES, FILTER_TYPES)
+
+    def test_work_mode_description(self):
+        # 工作模式只做中性说明，不再用警示文案；解锁开关仍保留"自动上锁闪光"。
+        desc = self.task.config_description[WORK_MODE_KEY]
+        self.assertEqual(desc, "可根据需求选择不同工作模式。")
+        self.assertNotIn("谨慎", desc)
+        self.assertIn("上锁闪光", self.task.config_description[FILTER_UNLOCK_KEY])
+
+    def test_filter_confirm_description(self):
+        # 二次确认文案须说明这是解锁星彩/闪光专用，且需两个开关同时开启。
+        desc = self.task.config_description[FILTER_CONFIRM_KEY]
+        self.assertIn("解锁星彩/闪光奇波", desc)
+        self.assertIn("需同时开启才可正常使用", desc)
+
+    def test_descriptions_are_short(self):
+        i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
+        entries = json.loads(i18n_path.read_text(encoding="utf-8"))
+        short_keys = [
+            WORK_MODE_KEY,
+            "可根据需求选择不同工作模式。",
+            FILTER_TYPE_KEY,
+            FILTER_UNLOCK_KEY,
+            FILTER_CONFIRM_KEY,
+        ]
+        for key in short_keys:
+            with self.subTest(key=key):
+                self.assertIn(key, entries)
+                self.assertLessEqual(len(key), 30, f"描述过长会竖排: {key}")
+
+    def test_clean_task_deregistered(self):
+        self.assertNotIn(
+            ["src.tasks.onetime.kibo_filter_clean_task", "KiboFilterCleanTask"],
+            app_config["onetime_tasks"],
+        )
+        self.assertIn(
+            ["src.tasks.onetime.kibo_hut_lock_task", "KiboHutLockTask"],
+            app_config["onetime_tasks"],
+        )
+
+
+class TestRunDispatch(unittest.TestCase):
+    def test_run_dispatches_to_clean_mode(self):
+        task = _task()
+        task.config_str = mock.Mock(return_value=MODE_CLEAN)
+        task._run_clean = mock.Mock()
+        task._run_attr_lock = mock.Mock()
+        task.run()
+        task._run_clean.assert_called_once()
+        task._run_attr_lock.assert_not_called()
+
+    def test_run_dispatches_to_attr_mode(self):
+        task = _task()
+        task.config_str = mock.Mock(return_value=MODE_ATTR)
+        task._run_clean = mock.Mock()
+        task._run_attr_lock = mock.Mock()
+        task.run()
+        task._run_attr_lock.assert_called_once()
+        task._run_clean.assert_not_called()
+
+
+class TestCleanRunGuard(unittest.TestCase):
+    def test_run_returns_without_double_confirm(self):
+        task = _task()
+        task.config_int = mock.Mock(return_value=0)
+        task.log_info = mock.Mock()
+        task._try_enter_hut = mock.Mock()
+        task._run_clean()
+        task._try_enter_hut.assert_not_called()
+
+    def test_run_requires_both_clean_switches(self):
+        task = _task()
+        # 只开解锁、不开风险确认：不应进入小屋。
+        task.config_int = mock.Mock(side_effect=lambda k, d=0: {
+            FILTER_UNLOCK_KEY: 1, FILTER_CONFIRM_KEY: 0,
+        }.get(k, d))
+        task.log_info = mock.Mock()
+        task._try_enter_hut = mock.Mock()
+        task._run_clean()
+        task._try_enter_hut.assert_not_called()
+
+
+class TestCleanRunTypesAndExit(unittest.TestCase):
+    """组合类型展开 + 结束时按 ESC 返回普通界面。"""
+
+    def _ready_task(self, filter_type):
+        task = _task()
+        task.config_int = mock.Mock(return_value=1)
+        task.config_str = mock.Mock(side_effect=lambda k, d="": {
+            FILTER_TYPE_KEY: filter_type,
+        }.get(k, d))
+        task.config_float = mock.Mock(return_value=0.35)
+        task.log_info = mock.Mock()
+        task._try_enter_hut = mock.Mock(return_value=True)
+        task._clean_type = mock.Mock(return_value=1)
+        task.send_key = mock.Mock()
+        task.sleep = mock.Mock()
+        task.info_set = mock.Mock()
+        return task
+
+    def test_both_types_expands_to_two(self):
+        """选「异色和星彩」时应分别清理异色、星彩，不把组合本身当类型。"""
+        task = self._ready_task(BOTH_TYPES)
+        task._run_clean()
+        self.assertEqual(
+            [c.args[0] for c in task._clean_type.call_args_list],
+            ["异色", "星彩"],
+        )
+
+    def test_single_type_runs_once(self):
+        task = self._ready_task("星彩")
+        task._run_clean()
+        self.assertEqual(
+            [c.args[0] for c in task._clean_type.call_args_list],
+            ["星彩"],
+        )
+
+    def test_esc_sent_after_cleanup(self):
+        task = self._ready_task(BOTH_TYPES)
+        task._run_clean()
+        task.send_key.assert_called_once_with("esc", down_time=0.09)
+
+    def test_esc_sent_even_on_exception(self):
+        """中途异常时也要按 ESC 退出筛选，避免卡在筛选面板。"""
+        task = self._ready_task(BOTH_TYPES)
+        task._clean_type = mock.Mock(side_effect=RuntimeError("boom"))
+        with self.assertRaises(RuntimeError):
+            task._run_clean()
+        task.send_key.assert_called_once_with("esc", down_time=0.09)
+
+
+class TestCleanTypeScanCoverage(unittest.TestCase):
+    """_clean_type 主循环：首屏全扫 + 后续扫最下两排 + 半排卡住再滑复检。"""
+
+    def _task(self):
+        task = _task()
+        task.log_info = mock.Mock()
+        task._open_filter = mock.Mock(return_value=True)
+        task._find_and_click = mock.Mock(return_value=True)
+        task._filter_active = mock.Mock(return_value=True)
+        task._close_filter = mock.Mock()
+        task._wait_grid_settled = mock.Mock()
+        task.scroll_relative = mock.Mock()
+        task._scan_clean_screen = mock.Mock(return_value=0)
+        return task
+
+    def test_first_screen_full_then_bottom_two(self):
+        """首屏 scan_rows=None（全扫），之后每屏 scan_rows=2（最下两排）。"""
+        task = self._task()
+        # 帧序列：before/after 变化 -> 继续；再 before/after 不变 -> 到底。
+        frames = iter([f"f{i}" for i in range(40)])
+        task._grid_frame = mock.Mock(side_effect=lambda: next(frames))
+        # 第1轮有变化，第2轮起无变化：grid_changed 用 side_effect 控制。
+        task._scan_clean_screen = mock.Mock(return_value=0)
+        with mock.patch.object(
+            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
+            "grid_changed",
+            side_effect=[True, False, False],
+        ):
+            task._clean_type("异色", 0.35)
+        scan_rows = [c.args[2] for c in task._scan_clean_screen.call_args_list]
+        self.assertEqual(scan_rows[0], None)  # 首屏全扫
+        self.assertTrue(all(r == 2 for r in scan_rows[1:]))  # 后续最下两排
+
+    def test_half_row_stall_triggers_extra_scroll(self):
+        """半排卡住（第一次 after 无变化、复检有变化）时应再滑一次继续识别。"""
+        task = self._task()
+        frames = iter([f"f{i}" for i in range(40)])
+        task._grid_frame = mock.Mock(side_effect=lambda: next(frames))
+        # grid_changed 调用序列：
+        #   轮1 after vs before -> True（正常滚动）
+        #   轮2 after vs before -> False（看似卡住）
+        #   轮2 probe vs after  -> True（复检发现还能滑，继续）
+        #   轮3 after vs before -> False
+        #   轮3 probe vs after  -> False（到底）
+        with mock.patch.object(
+            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
+            "grid_changed",
+            side_effect=[True, False, True, False, False],
+        ):
+            task._clean_type("异色", 0.35)
+        # 每轮至少 1 次滚动；卡住那轮额外 1 次复检滚动。
+        # 3 轮基础 3 次 + 2 次复检 = 5 次。
+        self.assertEqual(task.scroll_relative.call_count, 5)
+
+
+class TestOpenFilterScrollsUp(unittest.TestCase):
+    def test_scrolls_up_when_all_huts_not_visible(self):
+        """面板停在中屏看不到「所有小屋」时，应向上滑面板再找，而非直接失败。"""
+        task = _task()
+        task.click_relative = mock.Mock(return_value=True)
+        task.click = mock.Mock()
+        task.sleep = mock.Mock()
+        task.log_info = mock.Mock()
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        # 前两帧 OCR 找不到，第三帧找到「所有小屋」。
+        task.next_frame = mock.Mock(side_effect=[mock.MagicMock() for _ in range(3)])
+        task.ocr = mock.Mock(side_effect=[[], [], [mock.MagicMock()]])
+        task.scroll_relative = mock.Mock()
+        self.assertTrue(task._open_filter())
+        self.assertTrue(task.scroll_relative.called)
+        # 向上滑：scroll_dir 必须 > 0。
+        for call in task.scroll_relative.call_args_list:
+            self.assertGreater(call.args[2], 0)
+
+    def test_no_scroll_when_all_huts_visible(self):
+        task = _task()
+        task.click_relative = mock.Mock(return_value=True)
+        task.click = mock.Mock()
+        task.sleep = mock.Mock()
+        task.log_info = mock.Mock()
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.next_frame = mock.Mock(return_value=mock.MagicMock())
+        task.ocr = mock.Mock(return_value=[mock.MagicMock()])
+        task.scroll_relative = mock.Mock()
+        self.assertTrue(task._open_filter())
+        task.scroll_relative.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

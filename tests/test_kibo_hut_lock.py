@@ -1,0 +1,804 @@
+"""奇波管理任务的纯逻辑与配置回归测试。"""
+
+import unittest
+from unittest import mock
+
+import cv2
+import numpy as np
+
+from src.config import config as app_config
+from src.tasks.onetime.kibo_hut_lock_task import (
+    GRADE_OPTIONS,
+    NAME_CONFIG_KEY,
+    RARE_PRESET_KEY,
+    RARE_PRESET_NAMES,
+    STAT_KEYS,
+    WEEKLY_BOSS_KEY,
+    WEEKLY_BOSS_NAMES,
+    KiboHutLockTask,
+    grade_from_pixels,
+    is_rare_from_pixels,
+    locked_from_pixels,
+    matches_requirement,
+    name_matches,
+    normalize_name,
+    parse_grade,
+    parse_name_targets,
+    parse_page,
+)
+
+
+class TestGradeParsing(unittest.TestCase):
+    def test_parse_grade(self):
+        cases = {
+            "A16,850": "A",
+            "S1.970": "S",
+            "SS29,687": "SS",
+            "SSS1,032": "SSS",
+            "D220": "D",
+            "C21.0%": "C",
+            "": None,
+            "战斗信息": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse_grade(text), expected)
+
+    def test_parse_page(self):
+        self.assertEqual(parse_page("01奇波小屋"), 1)
+        self.assertEqual(parse_page("20奇波小屋"), 20)
+        self.assertIsNone(parse_page("奇波小屋"))
+
+    def test_parse_page_when_hut_is_renamed(self):
+        """回归：小屋名字可被玩家任意改名，页码必须只读开头两位数字。"""
+        # 名字改成数字、文字、空，或在名字里含数字，都不能影响页码。
+        cases = {
+            "16 123": 16,          # 名字改成 "123"
+            "08 奇波小屋": 8,       # 名字保持默认
+            "08123": 8,            # OCR 去掉空格，32 位数字连写
+            "15奇波小屋": 15,
+            "20仓库": 20,           # 名字改成别处
+            "07": 7,               # 名字留空
+            "47msUID": 47,         # 调试叠字噪声仍取开头数字
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse_page(text), expected)
+
+    def test_old_lock_icon_prefix_no_longer_used(self):
+        """回归：旧页码框把锁定图标 OCR 成 '8' 拼出 '815...'，解析取前两位得到 81。"""
+        # 现在页码框从图标右侧起且 det=False，输入里不应再有该前缀。
+        self.assertEqual(parse_page("15奇波小屋"), 15)
+        self.assertNotEqual(parse_page("815奇波小屋"), 15)  # 证实旧输入确实会被误读
+
+
+
+class TestGradeFromPixels(unittest.TestCase):
+    @staticmethod
+    def _glyph(hues, width, digits=0):
+        """构造花体区域：金色花体带深棕描边，右侧可附纯金色数值像素。"""
+        pixels = np.zeros((20, width + digits, 3), dtype=np.uint8)
+        # 花体描边（深棕 BGR 40,80,120），满足 outline 检测条件
+        pixels[:, :width] = (40, 80, 120)
+        # 花体内部填充，按指定色相
+        for h in hues:
+            bgr = cv2.cvtColor(np.uint8([[[h, 200, 200]]]), cv2.COLOR_HSV2BGR)[0, 0]
+            pixels[3:17, :width] = bgr
+        # 数值：纯金色，无深棕描边
+        if digits:
+            pixels[5:15, width:] = (30, 160, 220)
+        return pixels
+
+    def test_gold_single_s(self):
+        pixels = self._glyph([20], 6)  # 单花体，窄描边
+        self.assertEqual(grade_from_pixels("S", pixels, 1)[0], "S")
+
+    def test_gold_double_s(self):
+        pixels = self._glyph([20], 11)  # 双花体，宽描边
+        self.assertEqual(grade_from_pixels("S", pixels, 1)[0], "SS")
+
+    def test_purple_is_sss(self):
+        pixels = self._glyph([150, 160], 12)  # 紫/粉花体
+        self.assertEqual(grade_from_pixels("S", pixels, 1)[0], "SSS")
+
+    def test_digits_do_not_inflate_single_s(self):
+        """回归：单花体紧贴纯金色数值时，不得因数值金色误判为 SS。"""
+        pixels = self._glyph([20], 6, digits=12)
+        self.assertEqual(grade_from_pixels("S", pixels, 1)[0], "S")
+
+    def test_non_s_grade_bypasses_pixels(self):
+        pixels = self._glyph([150], 12)
+        self.assertEqual(grade_from_pixels("A", pixels, 1)[0], "A")
+
+    def test_digits_only_ocr_falls_back_to_outline(self):
+        """回归：OCR 漏读花体只返回数字时，用描边宽度兜底判级。"""
+        pixels = self._glyph([20], 11, digits=12)  # 双花体+数值
+        self.assertEqual(grade_from_pixels("209", pixels, 1)[0], "SS")
+        pixels_single = self._glyph([20], 6, digits=12)  # 单花体+数值
+        self.assertEqual(grade_from_pixels("427", pixels_single, 1)[0], "S")
+
+
+class TestRequirement(unittest.TestCase):
+    def test_any_stat_reaching_grade_locks(self):
+        grades = {"生命": "A", "攻击": "S", "防御": "A"}
+        requirement = dict.fromkeys(STAT_KEYS, "S")
+        self.assertTrue(matches_requirement(grades, requirement))
+
+    def test_higher_grade_satisfies_lower_threshold(self):
+        self.assertTrue(matches_requirement({"攻击": "SSS"}, {"攻击": "S"}))
+        self.assertTrue(matches_requirement({"攻击": "SS"}, {"攻击": "SS"}))
+
+    def test_lower_grade_does_not_satisfy(self):
+        self.assertFalse(matches_requirement({"攻击": "A"}, {"攻击": "SS"}))
+        self.assertFalse(matches_requirement({"攻击": "S"}, {"攻击": "SSS"}))
+
+    def test_off_never_satisfies(self):
+        self.assertFalse(matches_requirement({"攻击": "SSS"}, {"攻击": "关闭"}))
+        self.assertFalse(matches_requirement({}, {}))
+
+
+class TestLockIcon(unittest.TestCase):
+    @staticmethod
+    def _pixels(color, size=(24, 24)):
+        pixels = np.zeros((*size, 3), dtype=np.uint8)
+        pixels[:] = color
+        return pixels
+
+    def test_gold_icon_is_locked(self):
+        # BGR: gold lock has high R/G and low B.
+        self.assertTrue(locked_from_pixels(self._pixels((40, 180, 255))))
+
+    def test_gray_icon_is_unlocked(self):
+        self.assertFalse(locked_from_pixels(self._pixels((160, 160, 160))))
+
+    def test_unexpected_shape_is_unlocked(self):
+        self.assertFalse(locked_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+
+
+class TestSetLocked(unittest.TestCase):
+    """回归：next_frame() 返回 numpy 帧数组时不得当作布尔值判断。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def test_next_frame_array_does_not_raise(self):
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_is_locked", return_value=True),
+        ):
+            # 已锁定 + target=True，应直接返回 False，不抛 ValueError
+            self.assertFalse(self.task._set_locked(self.frame, True))
+
+    def test_next_frame_none_uses_original_frame(self):
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=None),
+            mock.patch.object(self.task, "_is_locked", return_value=True),
+        ):
+            self.assertFalse(self.task._set_locked(self.frame, True))
+
+
+class TestGotoNextPage(unittest.TestCase):
+    """回归：翻页必须等页码到位，不能连续按键翻过头直到报错。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def test_stops_when_target_page_reached(self):
+        pages = [2, 2, 3]
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_read_page", side_effect=pages),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "active_time", return_value=0),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 3),
+            mock.patch.object(self.task, "send_key") as send_key,
+        ):
+            self.assertTrue(self.task._goto_next_page(3))
+        self.assertEqual(send_key.call_count, 1)
+
+    def test_returns_false_when_page_jumps_past_target(self):
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_read_page", side_effect=[2, 4]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "active_time", return_value=0),
+            mock.patch.object(self.task, "loop", return_value=[self.frame] * 2),
+            mock.patch.object(self.task, "send_key") as send_key,
+        ):
+            self.assertFalse(self.task._goto_next_page(3))
+        # 页码已变化（2->4）即停止，不继续盲按。
+        self.assertEqual(send_key.call_count, 0)
+
+
+class TestTryEnterHut(unittest.TestCase):
+    """回归：不在小屋界面时先按 P，改键后按住 Alt 点击右上角图标兜底。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def test_already_in_hut_does_nothing(self):
+        with (
+            mock.patch.object(self.task, "loop", return_value=[self.frame]),
+            mock.patch.object(self.task, "_is_in_hut", return_value=True),
+            mock.patch.object(self.task, "send_key") as send_key,
+            mock.patch.object(self.task, "send_key_down") as key_down,
+            mock.patch.object(self.task, "click_relative") as click,
+        ):
+            self.assertTrue(self.task._try_enter_hut())
+        send_key.assert_not_called()
+        key_down.assert_not_called()
+        click.assert_not_called()
+
+    def test_initial_confirm_window_is_long_enough_for_window_restore(self):
+        """回归：启动瞬间窗口未恢复可见读不到页码，确认窗口必须够长。
+
+        若初始确认窗口太短（如 2 秒，短于 ok-ap 激活窗口所需时间），会误判
+        "不在小屋"并按 P，把已打开的小屋关掉。这里断言首次确认 loop 的超时
+        至少 5 秒，覆盖窗口恢复 + OCR 时间。
+        """
+        with (
+            mock.patch.object(self.task, "loop", return_value=[self.frame]) as loop,
+            mock.patch.object(self.task, "_is_in_hut", return_value=True),
+            mock.patch.object(self.task, "send_key"),
+        ):
+            self.assertTrue(self.task._try_enter_hut())
+        first_timeout = loop.call_args_list[0].args[0]
+        self.assertGreaterEqual(first_timeout, 5)
+
+    def test_enters_by_p(self):
+        # 首次确认未在小屋；按 P 后循环里能读到页码。
+        in_hut = [False, True]
+        with (
+            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame]]),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "send_key") as send_key,
+            mock.patch.object(self.task, "send_key_down") as key_down,
+        ):
+            self.assertTrue(self.task._try_enter_hut())
+        send_key.assert_called_once_with("p", down_time=0.09)
+        key_down.assert_not_called()
+
+    def test_enters_by_alt_icon_when_key_remapped(self):
+        # 按 P 无效；按住 Alt 点击图标后进入。
+        in_hut = [False, False, True]
+        with (
+            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame], [self.frame]]),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "send_key") as send_key,
+            mock.patch.object(self.task, "send_key_down") as key_down,
+            mock.patch.object(self.task, "send_key_up") as key_up,
+            mock.patch.object(self.task, "click_relative") as click,
+            mock.patch.object(self.task, "sleep"),
+        ):
+            self.assertTrue(self.task._try_enter_hut())
+        send_key.assert_called_once_with("p", down_time=0.09)
+        key_down.assert_called_once_with("alt")
+        key_up.assert_called_once_with("alt")
+        click.assert_called_once()
+        # 点击坐标为正比相对坐标，且不依赖红点。
+        x, y = click.call_args.args
+        self.assertAlmostEqual(x, 742 / 800)
+        self.assertAlmostEqual(y, 20 / 450)
+
+    def test_alt_is_released_even_if_click_fails(self):
+        in_hut = [False, False, False]
+        with (
+            mock.patch.object(self.task, "loop", side_effect=[[self.frame], [self.frame], [self.frame]]),
+            mock.patch.object(self.task, "_is_in_hut", side_effect=in_hut),
+            mock.patch.object(self.task, "send_key"),
+            mock.patch.object(self.task, "send_key_down") as key_down,
+            mock.patch.object(self.task, "send_key_up") as key_up,
+            mock.patch.object(self.task, "click_relative", side_effect=RuntimeError("boom")),
+            mock.patch.object(self.task, "sleep"),
+        ):
+            self.assertFalse(self.task._try_enter_hut())
+        key_down.assert_called_once_with("alt")
+        key_up.assert_called_once_with("alt")
+
+    def test_is_in_hut_false_on_loading(self):
+        with mock.patch.object(self.task, "is_loading_screen", return_value=True):
+            self.assertFalse(self.task._is_in_hut(self.frame))
+
+
+class TestRunStartup(unittest.TestCase):
+    """回归：启动检测只读页码，不要求六维，避免点选奇波后卡在启动。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    def test_start_does_not_wait_for_grades(self):
+        # 页码可读=2，六维永远读不到；run 应照常进入扫描（而非卡在启动检测）。
+        self.task.config_str = mock.Mock(return_value="SS")
+        self.task.config_int = mock.Mock(return_value=1)  # 只扫 1 页，避免翻页
+        self.task.config_float = mock.Mock(return_value=0.1)
+        self.task.info_set = mock.Mock()
+        self.task.log_info = mock.Mock()
+        with (
+            mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+            mock.patch.object(self.task, "loop", return_value=[self.frame]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "_read_page", return_value=1),
+            mock.patch.object(self.task, "_read_grades", return_value=None),
+            mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+        ):
+            self.task.run()
+        self.assertEqual(scan.call_count, len((67, 137, 208, 278, 348, 419)) * len((59, 133, 208, 282, 356)))
+
+
+class TestRareIcon(unittest.TestCase):
+    """奇特图标识别：普通奇波图标行为空，异色/闪光/星彩任一即判奇特。"""
+
+    @staticmethod
+    def _blank():
+        # 实机普通奇波图标行是纯背景灰绿 BGR(187,195,189)，HSV 饱和度约 10。
+        return np.full((40, 80, 3), (187, 195, 189), dtype=np.uint8)
+
+    def test_plain_kibo_is_not_rare(self):
+        self.assertFalse(is_rare_from_pixels(self._blank()))
+
+    def test_gold_flash_is_rare(self):
+        pixels = self._blank()
+        pixels[5:35, 5:35] = (40, 180, 240)  # 金色闪光星
+        self.assertTrue(is_rare_from_pixels(pixels))
+
+    def test_pale_purple_shiny_is_rare(self):
+        """回归：异色淡紫兔子头饱和度低（实测均值约77），不能被漏检。"""
+        pixels = self._blank()
+        # 淡紫蓝 BGR，饱和度约 80（H≈120）
+        hsv = np.uint8([[[120, 80, 200]]])
+        bgr = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]
+        pixels[5:35, 5:35] = bgr
+        self.assertTrue(is_rare_from_pixels(pixels))
+
+    def test_blue_star_is_rare(self):
+        pixels = self._blank()
+        pixels[5:35, 5:35] = (230, 200, 140)  # 蓝紫黄渐变星彩
+        self.assertTrue(is_rare_from_pixels(pixels))
+
+    def test_combined_flash_shiny_is_rare(self):
+        """防呆需覆盖组合：闪光星+异色兔头同时出现仍判奇特（闪光异色）。"""
+        pixels = self._blank()
+        pixels[5:35, 5:18] = (40, 180, 240)  # 金色闪光星
+        hsv = np.uint8([[[120, 80, 200]]])
+        pixels[5:35, 20:35] = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)[0, 0]  # 淡紫异色
+        self.assertTrue(is_rare_from_pixels(pixels))
+
+    def test_combined_flash_star_is_rare(self):
+        """防呆需覆盖组合：闪光星+星彩同时出现仍判奇特（闪光星彩）。"""
+        pixels = self._blank()
+        pixels[5:35, 5:18] = (40, 180, 240)  # 金色闪光星
+        pixels[5:35, 20:35] = (230, 200, 140)  # 蓝紫星彩
+        self.assertTrue(is_rare_from_pixels(pixels))
+
+    def test_invalid_pixels_not_rare(self):
+        self.assertFalse(is_rare_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+        self.assertFalse(is_rare_from_pixels(None))
+
+
+class TestUnlockLogic(unittest.TestCase):
+    """解锁分支：奇特永不解锁、双重确认缺失不解锁、普通未达标确认后解锁。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+
+    def _run_scan(self, grades, rare, unlock_enabled):
+        req = dict.fromkeys(STAT_KEYS, "S")
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=rare),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked") as set_locked,
+        ):
+            self.task._scan_slot(100, 100, req, 0.35, unlock_enabled)
+        return set_locked
+
+    def test_rare_under_grade_never_unlocked(self):
+        """奇特奇波未达标：即便开启解锁也不解锁，而是防呆上锁。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        set_locked = self._run_scan(grades, rare=True, unlock_enabled=True)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])  # target=True 上锁
+
+    def test_rare_under_grade_locked_even_without_unlock_switch(self):
+        """防呆上锁与解锁开关无关：未开启解锁时未达标奇特奇波也强制上锁。"""
+        grades = dict.fromkeys(STAT_KEYS, "D")
+        set_locked = self._run_scan(grades, rare=True, unlock_enabled=False)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])
+
+    def test_rare_at_grade_still_locked(self):
+        grades = dict.fromkeys(STAT_KEYS, "S")
+        set_locked = self._run_scan(grades, rare=True, unlock_enabled=True)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])
+
+    def test_plain_under_grade_no_confirm_no_unlock(self):
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        set_locked = self._run_scan(grades, rare=False, unlock_enabled=False)
+        set_locked.assert_not_called()
+
+    def test_plain_under_grade_confirmed_unlocked(self):
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        set_locked = self._run_scan(grades, rare=False, unlock_enabled=True)
+        set_locked.assert_called_once()
+        self.assertFalse(set_locked.call_args.args[1])
+
+    def test_unlock_requires_both_config_switches(self):
+        # 双重确认：两个开关同时开启才返回 True。
+        for unlock, confirm, expected in [(0, 0, False), (1, 0, False), (0, 1, False), (1, 1, True)]:
+            with self.subTest(unlock=unlock, confirm=confirm):
+                self.task.config_str = mock.Mock(return_value="S")
+                self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {
+                    "扫描页数": 1, "⚠️解锁未达标奇波": unlock, "⚠️我已了解解锁风险": confirm
+                }.get(k, d))
+                self.task.config_float = mock.Mock(return_value=0.1)
+                self.task.info_set = mock.Mock()
+                with (
+                    mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+                    mock.patch.object(self.task, "loop", return_value=[mock.MagicMock()]),
+                    mock.patch.object(self.task, "is_loading_screen", return_value=False),
+                    mock.patch.object(self.task, "_read_page", return_value=1),
+                    mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+                    mock.patch.object(self.task, "log_info"),
+                ):
+                    self.task.run()
+                self.assertEqual(scan.call_args.args[4], expected)
+
+
+class TestScanSlot(unittest.TestCase):
+    """回归：每只奇波只读一次六维，六维相同不得跳过，失败也要记日志。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+        self.frame = np.zeros((10, 10, 3), dtype=np.uint8)
+
+    @staticmethod
+    def _result(grades=None):
+        grades = grades or dict.fromkeys(STAT_KEYS, "C")
+        details = {stat: (grade, f"{grade}123") for stat, grade in grades.items()}
+        return (mock.MagicMock(), grades, details)
+
+    def test_identical_grades_locked_in_single_ocr_pass(self):
+        """相邻两只六维完全相同：不得因内容相同而重试/跳过，仍要判定锁定。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        requirement = dict.fromkeys(STAT_KEYS, "C")
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True) as click,
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=self._result(grades)) as wait,
+            mock.patch.object(self.task, "_is_rare", return_value=False),
+            mock.patch.object(self.task, "log_info") as log_info,
+            mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
+        ):
+            locked = self.task._scan_slot(100, 100, requirement, 0.35)
+        self.assertTrue(locked)
+        self.assertEqual(click.call_count, 1)
+        self.assertEqual(wait.call_count, 1)
+        set_locked.assert_called_once()
+        # 每只奇波都记录了原始六维和判定结果。
+        self.assertTrue(any("判定等级" in str(c) for c in log_info.call_args_list))
+
+    def test_read_failure_retries_once_then_logs(self):
+        """连续两次读取失败：至多点击两次，且必须留下跳过日志。"""
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True) as click,
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=None),
+            mock.patch.object(self.task, "log_info") as log_info,
+        ):
+            locked = self.task._scan_slot(100, 100, dict.fromkeys(STAT_KEYS, "S"), 0.35)
+        self.assertFalse(locked)
+        self.assertEqual(click.call_count, 2)
+        self.assertTrue(any("读取失败" in str(c) for c in log_info.call_args_list))
+
+    def test_read_grade_info_ocr_called_once_per_box(self):
+        """回归：一次 _read_grade_info 对六个框各 OCR 一次，不再读两遍。"""
+        def fake_box(_coords):
+            box = mock.MagicMock()
+            box.crop_frame.return_value = np.zeros((10, 10, 3), dtype=np.uint8)
+            return box
+
+        def fake_ocr(**_kwargs):
+            item = mock.MagicMock()
+            item.name = "C123"
+            return [item]
+
+        with (
+            mock.patch.object(self.task, "_box", side_effect=fake_box),
+            mock.patch.object(self.task, "ocr", side_effect=fake_ocr) as ocr,
+        ):
+            grades, details = self.task._read_grade_info(self.frame)
+        self.assertEqual(ocr.call_count, len(STAT_KEYS))
+        self.assertEqual(len(grades), len(STAT_KEYS))
+        self.assertEqual(len(details), len(STAT_KEYS))
+
+
+class TestNameParsing(unittest.TestCase):
+    """名字解析：中文/英文逗号分隔、繁简归一、英文大小写、前缀子串匹配。"""
+
+    def test_split_by_both_commas(self):
+        self.assertEqual(
+            parse_name_targets("森彩灵蝶,阿玛尔蒂亚，柯瑞夏"),
+            [normalize_name("森彩灵蝶"), normalize_name("阿玛尔蒂亚"), normalize_name("柯瑞夏")],
+        )
+
+    def test_empty_and_blank_items_dropped(self):
+        self.assertEqual(parse_name_targets(""), [])
+        self.assertEqual(parse_name_targets("  ， ,  "), [])
+
+    def test_traditional_and_simplified_match(self):
+        """繁体玩家填「阿瑪爾蒂亞」，简中 OCR「阿玛尔蒂亚」应视为同一只。"""
+        targets = parse_name_targets("阿瑪爾蒂亞")
+        self.assertTrue(name_matches("阿玛尔蒂亚", targets))
+        self.assertTrue(name_matches("阿瑪爾蒂亞", targets))  # 简填繁显也匹配
+
+    def test_english_case_and_space_insensitive(self):
+        targets = parse_name_targets("Star Light,MOON")
+        self.assertTrue(name_matches("star light", targets))
+        self.assertTrue(name_matches("STARLIGHT", targets))
+        self.assertTrue(name_matches("moon", targets))
+
+    def test_prefix_matches(self):
+        """填基础名，命中带前缀的显示名（星彩/异色）。"""
+        targets = parse_name_targets("森彩灵蝶")
+        self.assertTrue(name_matches("森彩灵蝶", targets))
+        self.assertTrue(name_matches("星彩森彩灵蝶", targets))
+        self.assertTrue(name_matches("异色森彩灵蝶", targets))
+        self.assertFalse(name_matches("森彩灵", targets))
+        self.assertFalse(name_matches("其他奇波", targets))
+
+    def test_noise_symbols_stripped(self):
+        self.assertEqual(normalize_name("星彩雷灵仔 ✎ ♀"), normalize_name("星彩雷灵仔"))
+
+
+class TestNameLocking(unittest.TestCase):
+    """名字命中：不论属性达标与否都上锁，已锁定保持，且永不解锁。"""
+
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+
+    def _run_scan(self, grades, name, targets, unlock_enabled=True, rare=False):
+        req = dict.fromkeys(STAT_KEYS, "SSS")  # 最高阈值，确保属性不达标
+        details = {s: (g, g) for s, g in grades.items()}
+        result = (mock.MagicMock(), grades, details)
+        with (
+            mock.patch.object(self.task, "click_relative", return_value=True),
+            mock.patch.object(self.task, "sleep"),
+            mock.patch.object(self.task, "_wait_detail", return_value=result),
+            mock.patch.object(self.task, "_is_rare", return_value=rare),
+            mock.patch.object(self.task, "_read_name", return_value=name),
+            mock.patch.object(self.task, "log_info"),
+            mock.patch.object(self.task, "_set_locked", return_value=True) as set_locked,
+        ):
+            self.task._scan_slot(
+                100, 100, req, 0.35, unlock_enabled, name_targets=targets
+            )
+        return set_locked
+
+    def test_under_grade_name_hit_locks(self):
+        grades = dict.fromkeys(STAT_KEYS, "C")  # 属性不达标
+        targets = parse_name_targets("森彩灵蝶")
+        set_locked = self._run_scan(grades, "星彩森彩灵蝶", targets)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])  # 上锁
+
+    def test_name_hit_never_unlocked_even_with_unlock_on(self):
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        targets = parse_name_targets("森彩灵蝶")
+        set_locked = self._run_scan(grades, "森彩灵蝶", targets, unlock_enabled=True)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])  # True=上锁，不是解锁
+
+    def test_name_hit_rare_still_locks(self):
+        """奇特奇波名字命中也应上锁（锁定不受奇特保护影响）。"""
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        targets = parse_name_targets("阿玛尔蒂亚")
+        set_locked = self._run_scan(grades, "星彩阿玛尔蒂亚", targets, rare=True)
+        set_locked.assert_called_once()
+        self.assertTrue(set_locked.call_args.args[1])
+
+    def test_name_miss_under_grade_can_unlock(self):
+        grades = dict.fromkeys(STAT_KEYS, "C")
+        targets = parse_name_targets("森彩灵蝶")
+        set_locked = self._run_scan(grades, "别的奇波", targets, unlock_enabled=True)
+        set_locked.assert_called_once()
+        self.assertFalse(set_locked.call_args.args[1])  # 普通未达标走解锁
+
+    def test_weekly_boss_preset_names(self):
+        self.assertIn("阿玛尔蒂亚", WEEKLY_BOSS_NAMES)
+        self.assertIn("柯瑞夏", WEEKLY_BOSS_NAMES)
+        targets = [normalize_name(n) for n in WEEKLY_BOSS_NAMES]
+        self.assertTrue(name_matches("阿玛尔蒂亚", targets))
+        self.assertTrue(name_matches("柯瑞夏", targets))
+        self.assertFalse(name_matches("森彩灵蝶", targets))
+
+    def test_rare_preset_names(self):
+        self.assertIn("绒心布里尼", RARE_PRESET_NAMES)
+        self.assertIn("星云伊欧", RARE_PRESET_NAMES)
+        targets = [normalize_name(n) for n in RARE_PRESET_NAMES]
+        self.assertTrue(name_matches("绒心布里尼", targets))
+        self.assertTrue(name_matches("星云伊欧", targets))
+        self.assertFalse(name_matches("阿玛尔蒂亚", targets))
+
+    def test_run_builds_targets_from_name_and_presets(self):
+        """run() 把用户输入名字、周本预设与珍迹预设合并传给 _scan_slot。"""
+        self.task.config_str = mock.Mock(
+            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d
+        )
+        self.task.config_int = mock.Mock(
+            side_effect=lambda k, d=0: {
+                "扫描页数": 1,
+                WEEKLY_BOSS_KEY: 1,
+                RARE_PRESET_KEY: 1,
+                "⚠️解锁未达标奇波": 0,
+                "⚠️我已了解解锁风险": 0,
+            }.get(k, d)
+        )
+        self.task.config_float = mock.Mock(return_value=0.1)
+        self.task.info_set = mock.Mock()
+        with (
+            mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+            mock.patch.object(self.task, "loop", return_value=[mock.MagicMock()]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "_read_page", return_value=1),
+            mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+            mock.patch.object(self.task, "log_info"),
+        ):
+            self.task.run()
+        passed = scan.call_args.args[5]
+        self.assertIn(normalize_name("森彩灵蝶"), passed)
+        for name in (*WEEKLY_BOSS_NAMES, *RARE_PRESET_NAMES):
+            self.assertIn(normalize_name(name), passed)
+
+    def test_presets_off_do_not_add_targets(self):
+        """两个预设都关闭时，名字目标只含用户输入。"""
+        self.task.config_str = mock.Mock(
+            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else d
+        )
+        self.task.config_int = mock.Mock(
+            side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d)
+        )
+        self.task.config_float = mock.Mock(return_value=0.1)
+        self.task.info_set = mock.Mock()
+        with (
+            mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+            mock.patch.object(self.task, "loop", return_value=[mock.MagicMock()]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "_read_page", return_value=1),
+            mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+            mock.patch.object(self.task, "log_info"),
+        ):
+            self.task.run()
+        passed = scan.call_args.args[5]
+        self.assertEqual(passed, [normalize_name("森彩灵蝶")])
+
+    def test_name_only_without_grade_can_run(self):
+        """只配名字、不配任何属性等级，也应能运行（不被提前返回）。"""
+        self.task.config_str = mock.Mock(
+            side_effect=lambda k, d="": "森彩灵蝶" if k == NAME_CONFIG_KEY else "关闭"
+        )
+        self.task.config_int = mock.Mock(side_effect=lambda k, d=0: {"扫描页数": 1}.get(k, d))
+        self.task.config_float = mock.Mock(return_value=0.1)
+        self.task.info_set = mock.Mock()
+        with (
+            mock.patch.object(self.task, "_try_enter_hut", return_value=True),
+            mock.patch.object(self.task, "loop", return_value=[mock.MagicMock()]),
+            mock.patch.object(self.task, "is_loading_screen", return_value=False),
+            mock.patch.object(self.task, "_read_page", return_value=1),
+            mock.patch.object(self.task, "_scan_slot", return_value=False) as scan,
+            mock.patch.object(self.task, "log_info"),
+        ):
+            self.task.run()
+        self.assertGreater(scan.call_count, 0)
+
+
+class TestTaskConfig(unittest.TestCase):
+    def setUp(self):
+        self.task = KiboHutLockTask(mock.MagicMock(), mock.MagicMock())
+
+    def test_task_name_and_description_multiline(self):
+        """任务名「奇波管理」；顶部说明按用户要求为三模式多行文案。"""
+        import json
+        from pathlib import Path
+
+        self.task.tr = lambda text: text
+        self.task.name = self.task.tr("奇波管理")
+        self.assertEqual(self.task.name, "奇波管理")
+
+        i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
+        entries = json.loads(i18n_path.read_text(encoding="utf-8"))
+        key = (
+            "管理奇波专用，不会放生奇波，现有三种工作模式：\n"
+            "属性管理：根据自己设置的属性来锁定奇波，奇特奇波会强制上锁\n"
+            "筛选清理：专门用于解锁没有闪光的异色/星彩奇波\n"
+            "奇波进化：消除红点专用，点击进化当前可进化的奇波"
+        )
+        self.assertIn(key, entries)
+        desc = entries[key]["zh_CN"]
+        self.assertIn("不会放生奇波", desc)
+        for line in ("属性管理：", "筛选清理：", "奇波进化："):
+            self.assertIn(line, desc)
+
+    def test_all_six_stats_are_configurable(self):
+        for stat in STAT_KEYS:
+            with self.subTest(stat=stat):
+                self.assertIn(stat, self.task.default_config)
+                self.assertEqual(
+                    self.task.config_type[stat]["options"], list(GRADE_OPTIONS)
+                )
+
+    def test_page_limit_defaults_to_20_and_supports_80(self):
+        self.assertEqual(self.task.default_config["扫描页数"], 20)
+        self.assertEqual(self.task.config_type["扫描页数"]["max"], 80)
+
+    def test_unlock_is_gated_by_double_confirm(self):
+        # ALLOW_UNLOCK 只是总闸；真正解锁还需 run() 里两个配置开关同时开启。
+        self.assertTrue(self.task.ALLOW_UNLOCK)
+        for key in ("⚠️解锁未达标奇波", "⚠️我已了解解锁风险"):
+            self.assertIn(key, self.task.default_config)
+            self.assertFalse(self.task.default_config[key])
+
+    def test_name_config_defaults_and_types(self):
+        self.assertEqual(self.task.default_config[NAME_CONFIG_KEY], "")
+        self.assertEqual(self.task.config_type[NAME_CONFIG_KEY]["type"], "line_edit")
+        self.assertFalse(self.task.default_config[WEEKLY_BOSS_KEY])
+        self.assertFalse(self.task.default_config[RARE_PRESET_KEY])
+
+    def test_config_descriptions_are_short(self):
+        """回归：配置项描述必须简短，否则窄窗口下被挤成竖排（见用户反馈截图）。
+
+        任务用 mock 的 app 构造时 tr() 返回 MagicMock，故直接读 i18n 源文件里
+        的中文原文校验长度（这才是界面实际显示的描述）。
+        """
+        import json
+        from pathlib import Path
+
+        i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
+        entries = json.loads(i18n_path.read_text(encoding="utf-8"))
+        # 这几条是配置项描述（窄栏显示），必须短；任务顶部说明不受此限。
+        short_keys = [
+            "奇波管理",
+            "按属性或名字管理奇波。",
+            "达到就锁定。",
+            "从当前页扫到该页，最多 80 页。",
+            "点击后等待详情刷新的秒数。",
+            "名字逗号分隔，扫到即上锁。",
+            "上锁阿玛尔蒂亚、柯瑞夏。",
+            "上锁绒心布里尼、星云伊欧。",
+            "危险：解锁未达标的普通奇波！",
+        ]
+        for key in short_keys:
+            with self.subTest(key=key):
+                self.assertIn(key, entries, "描述文案需同步到 i18n 源文件")
+                self.assertLessEqual(len(key), 40, f"描述过长会竖排: {key}")
+
+    def test_unlock_confirm_description_synced(self):
+        """属性模式解锁二次确认的长文案需同步到 i18n 源文件（窄栏可换行，不受短描述 40 字限制）。"""
+        import json
+        from pathlib import Path
+
+        i18n_path = Path(__file__).resolve().parents[1] / "i18n_src" / "kibo_hut.json"
+        entries = json.loads(i18n_path.read_text(encoding="utf-8"))
+        self.assertIn(
+            "二次确认：我已知晓解锁属性未达标的奇波的风险，需同时开启才可正常使用解锁功能",
+            entries,
+        )
+        self.assertNotIn("二次确认：我已知晓风险，需同时开启。", entries)
+
+    def test_task_registered_in_config(self):
+        self.assertIn(
+            ["src.tasks.onetime.kibo_hut_lock_task", "KiboHutLockTask"],
+            app_config["onetime_tasks"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
