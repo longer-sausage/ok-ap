@@ -740,21 +740,6 @@ def max_forging_quantity(recipe: ForgingRecipe, stock, *, limit: int = 999) -> i
     return _binary_max(lambda n: not plan_forging(recipe, n, available).missing, upper)
 
 
-def forging_direct_intermediates(recipe: ForgingRecipe, quantity: int, stock) -> Counter[int]:
-    """Return direct craftable ingredients of ``recipe`` that must be crafted for ``quantity`` feasible crafts."""
-    plan = plan_forging(recipe, quantity, stock)
-    if plan.missing:
-        return Counter()
-    direct_craftable = {
-        opt.item.item_id
-        for slot in recipe.ingredients
-        for opt in slot.options
-        if opt.item.item_type == 3 and opt.item.item_id in TERMINAL_RECIPES
-    }
-    production = plan.production
-    return Counter({item_id: production[item_id] for item_id in direct_craftable if production[item_id] > 0})
-
-
 def plan_equipment(item: int, quantity: int, stock, *, skip_recipes: Collection[str] = ()) -> Plan:
     """Plan materials for ``quantity`` crafts of ``item`` using its best non-skipped forging recipe."""
     cand = select_forging_candidate(item, skip_recipes=skip_recipes)

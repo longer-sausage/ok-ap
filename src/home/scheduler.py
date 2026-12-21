@@ -3,6 +3,7 @@
 import math
 import time
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
 from src.data.home_buildings import HomeBuilding
@@ -61,7 +62,15 @@ class TerminalScheduler:
         self.page = 0
         self.current: BuildingCrafter | None = None
 
-    def _index_buildings(self, buildings: set[HomeBuilding], *, exhaustive: bool = False) -> Counter[HomeBuilding]:
+    def _index_buildings(
+        self,
+        buildings: set[HomeBuilding],
+        *,
+        exhaustive: bool = False,
+        ready: Callable[[], bool] | None = None,
+    ) -> Counter[HomeBuilding]:
+        if not buildings:
+            return Counter()
         self.locations.clear()
         self.page = 0
         self.nav.ensure_list()
@@ -95,52 +104,18 @@ class TerminalScheduler:
                             continue
                         seen[building].append((x, y))
                     self.locations[building].append((page, target))
-            if not exhaustive and all(b in self.locations for b in buildings):
+            if not exhaustive and (ready() if ready is not None else all(b in self.locations for b in buildings)):
                 break
         self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in self.locations.items()} }")
         return visible
 
     def _index(self, jobs: list[PlannedJob], *, exhaustive: bool = False) -> Counter[HomeBuilding]:
         needed = {b for job in jobs for b in job.buildings}
-        if not needed:
-            return Counter()
-        self.locations.clear()
-        self.page = 0
-        self.nav.ensure_list()
-        visible: Counter[HomeBuilding] = Counter()
-        cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
-        previous = None
-        seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
-        offset = 0
-        for page in range(self.nav.MAX_SCROLLS):
-            if page and self.nav.scroll(down=True):
-                break
-            self.page = page
-            frame = self.nav.list_frame()
-            if cloud:
-                if previous is not None:
-                    distance = building_scroll_distance(previous, frame)
-                    if distance is None:
-                        seen.clear()
-                        offset = 0
-                    else:
-                        offset += distance
-                previous = frame.copy()
-            for building in needed:
-                cards = self.nav.cards(building, frame)
-                visible[building] = max(visible[building], len(cards))
-                for target in cards.values():
-                    if cloud:
-                        x, y = target.center()
-                        y += offset
-                        if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building]):
-                            continue
-                        seen[building].append((x, y))
-                    self.locations[building].append((page, target))
-            if not exhaustive and all(any(b in self.locations for b in j.buildings) for j in jobs):
-                break
-        self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in self.locations.items()} }")
-        return visible
+        return self._index_buildings(
+            needed,
+            exhaustive=exhaustive,
+            ready=lambda: all(any(b in self.locations for b in j.buildings) for j in jobs),
+        )
 
     def _close(self) -> None:
         if self.current:
