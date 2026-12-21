@@ -192,6 +192,32 @@ class TestSetLocked(unittest.TestCase):
         ):
             self.assertFalse(self.task._set_locked(self.frame, True))
 
+    def test_guard_rejects_write_without_click(self):
+        """审查回归(TOCTOU)：写入前守卫拒绝时绝不点击锁图标。"""
+        guard = mock.Mock(return_value=False)
+        # 当前已锁定(True)、目标解锁(False)：需写入；守卫拒绝 -> 不点击。
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_is_locked", return_value=True),
+            mock.patch.object(self.task, "click_relative", return_value=True) as click,
+        ):
+            self.assertFalse(self.task._set_locked(self.frame, False, guard=guard))
+        guard.assert_called_once()
+        click.assert_not_called()
+
+    def test_guard_accepts_write_then_clicks(self):
+        """守卫通过时正常点击，并在确认锁态后返回 True。"""
+        guard = mock.Mock(return_value=True)
+        # 首次 _is_locked=True(需写入)，点击后 loop 内 _is_locked=False(已解锁)。
+        with (
+            mock.patch.object(self.task, "next_frame", return_value=self.frame),
+            mock.patch.object(self.task, "_is_locked", side_effect=[True, False]),
+            mock.patch.object(self.task, "click_relative", return_value=True) as click,
+            mock.patch.object(self.task, "loop", return_value=[self.frame]),
+        ):
+            self.assertTrue(self.task._set_locked(self.frame, False, guard=guard))
+        click.assert_called_once()
+
 
 class TestGotoNextPage(unittest.TestCase):
     """回归：翻页必须等页码到位，不能连续按键翻过头直到报错。"""
@@ -355,7 +381,9 @@ class TestAttributeCounter(unittest.TestCase):
         task.info_set = mock.Mock()
         task.log_info = mock.Mock()
         task.tr = lambda text: text
-        actions = iter([SLOT_LOCKED, SLOT_UNLOCKED, SLOT_UNCHANGED])
+        # 用不同的上锁/解锁计数（2 上锁、1 解锁），确保两个键分别上报：
+        # 若都写到同一键，按具体键的断言必然失败。
+        actions = iter([SLOT_LOCKED, SLOT_LOCKED, SLOT_UNLOCKED, SLOT_UNCHANGED])
         with (
             mock.patch.object(task, "_try_enter_hut", return_value=True),
             mock.patch.object(task, "loop", return_value=[mock.MagicMock()]),
@@ -364,10 +392,9 @@ class TestAttributeCounter(unittest.TestCase):
             mock.patch.object(task, "_scan_slot", side_effect=lambda *a, **k: next(actions, SLOT_UNCHANGED)),
         ):
             task.run()
-        values = [c.args[1] for c in task.info_set.call_args_list]
-        self.assertIn("1", values)  # 上锁 1 只、解锁 1 只
-        self.assertEqual(values.count("1"), 2)
-        self.assertTrue(any("上锁 1 只，解锁 1 只" in str(c) for c in task.log_info.call_args_list))
+        task.info_set.assert_any_call("已锁定奇波", "2")
+        task.info_set.assert_any_call("已解锁奇波", "1")
+        self.assertTrue(any("上锁 2 只，解锁 1 只" in str(c) for c in task.log_info.call_args_list))
 
 
 class TestRareIcon(unittest.TestCase):

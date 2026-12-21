@@ -173,9 +173,6 @@ _FUNNEL_CLICK = (221, 417)
 _PANEL_SCROLL = (688, 222)
 # 筛选面板 OCR 区域（基准）：右侧面板。
 _PANEL_BOX = (517, 25, 800, 425)
-# 筛选生效后左下角状态区 + 漏斗按钮：用于二次核对实际筛选类型，
-# 不能只凭「奇波筛选中」通用提示就放行走解锁（审查意见）。
-_FILTER_STATUS_BOX = (30, 395, 260, 435)
 # 筛选完成后关闭面板的返回箭头（基准）：原图约 (1872,30)。
 _BACK_CLICK = (780, 12)
 # OCR 按钮文本用包含匹配，容忍识别里混入的杂字（如「早彩」也是「星彩」）。
@@ -183,9 +180,12 @@ _TEXT_PATTERNS = {
     "所有小屋": re.compile(r"所有小屋"),
     "异色": re.compile(r"异色"),
     "星彩": re.compile(r"星彩|早彩"),
+    "闪光": re.compile(r"闪光"),
     "确认": re.compile(r"确认"),
     "筛选中": re.compile(r"筛选中"),
 }
+# 特殊奇波类型行的三个按钮：核对目标选中、其它未选中（唯一生效类型）。
+_FILTER_TYPE_BUTTONS = ("异色", "星彩", "闪光")
 # 页码框：从锁定图标右侧起，只覆盖"NN 名字"标题行。起点 x=45 跳过锁定图标
 # （旧值 x=25 会把图标 OCR 成 '8'，与页码拼成 '815...' 导致页码识别错误）。
 # 名字可任意改名/含数字/留空，均不影响：页码始终是开头两位数字。
@@ -228,6 +228,10 @@ _SELECT_CARD_TOP = 50
 _SELECT_CARD_BOTTOM = 5
 _SELECT_CARD_CYAN_MIN = 0.12
 _SELECT_CARD_LIGHT_MIN = 0.15
+# 筛选面板类型按钮选中态：实机选中按钮灰度<110 占比≈0.275，未选中=0.000。
+_FILTER_BTN_DARK_MIN = 0.10
+# 类型按钮 OCR box 向四周扩展的基准像素，让裁剪覆盖整个按钮（含深色背景）。
+_FILTER_BTN_PAD = 8
 # 格子中心检测框半宽（基准）：约 ±20，覆盖立绘主体、避开相邻格与等级牌。
 _SLOT_DETECT_HALF = 20
 # 有奇波判定：格子中心深色描边像素占比阈值。实机空格严格 0%，有奇波最低 1.5%、
@@ -542,6 +546,20 @@ def selected_card_from_pixels(pixels: np.ndarray | None) -> bool:
     # 选中帧实测 cyan≈0.18-0.38、light≈0.25-0.43；未选中 cyan≈0-0.05。
     # 两个条件同时满足，避免蓝色立绘/高饱和草地单方面误判。
     return float(cyan.mean()) >= _SELECT_CARD_CYAN_MIN and float(light.mean()) >= _SELECT_CARD_LIGHT_MIN
+
+
+def filter_type_selected_from_pixels(pixels: np.ndarray | None) -> bool:
+    """筛选面板类型按钮是否为「选中」态（深色高亮），纯画面判据。
+
+    实机证据（dev_frames/special_after_pick.png）：「特殊奇波类型」行中，选中的
+    「异色」按钮是深蓝黑底，灰度<110 的像素占比约 0.275；未选中的「星彩」「闪光」
+    是白色底，深色占比为 0.000。据此可验证"本轮确实选中了目标类型"，且检查
+    其它类型按钮为非选中态即可排除旧筛选条件残留（审查意见）。
+    """
+    if pixels is None or pixels.size == 0 or pixels.ndim != 3 or pixels.shape[2] < 3:
+        return False
+    gray = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
+    return float((gray < 110).mean()) > _FILTER_BTN_DARK_MIN
 
 
 def detect_badge_centers(frame: np.ndarray | None) -> list[tuple[float, float]]:
@@ -910,14 +928,23 @@ class KiboHutLockTask(BaseGameTask):
     def _is_locked(self, frame) -> bool:
         return locked_from_pixels(self._box(_LOCK_BOX).crop_frame(frame))
 
-    def _set_locked(self, frame, target: bool) -> bool:
-        """切换锁定状态；当前仅允许锁定，解锁入口为后续需求预留。"""
+    def _set_locked(self, frame, target: bool, guard=None) -> bool:
+        """切换锁定状态。``guard`` 为可选的「写入前复核」守卫。
+
+        审查意见（TOCTOU）：解锁决策基于点击后读到的帧，但旧实现写入前又另取一帧，
+        只检查当前锁态，不复核保护条件。若详情跨过固定等待切到了受保护奇波，解锁
+        就会作用到错误对象。传入 guard 时，它在新帧上以 ``guard(frame) -> bool``
+        重新核验"仍是同一只、保护条件仍允许"；返回 False 即放弃写入，绝不盲点。
+        """
         fresh = self.next_frame()
         if fresh is not None:
             frame = fresh
         if self._is_locked(frame) == target:
             return False
         if not target and not self.ALLOW_UNLOCK:
+            return False
+        # 写入前复核：判定帧与写入帧必须指向同一只、保护条件仍成立。
+        if guard is not None and not guard(frame):
             return False
         x, y = _LOCK_CLICK
         if self.click_relative(x / 800, y / 450) is False:
@@ -1046,8 +1073,29 @@ class KiboHutLockTask(BaseGameTask):
             if never_unlock_hit:
                 self.log_info(f"奇波[{column},{row}] 在永不解锁名单，保持当前锁定状态。")
                 return SLOT_UNCHANGED
-            self.log_info(f"奇波[{column},{row}] 未达标且非奇特，执行解锁。")
-            return slot_action(self._set_locked(frame, False), SLOT_UNLOCKED)
+
+            # 审查意见（TOCTOU）：写入前在新帧上复核"仍是同一只、解锁条件仍成立"。
+            # 判定帧与写入帧之间详情可能已切到受保护奇波；此时任何一项不符即放弃，
+            # 绝不把解锁点击施加到尚未核验的对象。
+            def unlock_guard(write_frame) -> bool:
+                if self._is_rare(write_frame):
+                    self.log_info(f"奇波[{column},{row}] 写入前复核为奇特奇波，放弃解锁。")
+                    return False
+                write_grades, _ = self._read_grade_info(write_frame)
+                # 六维读不到时不能确认"仍未达标"，保守放弃。
+                if write_grades is None or matches_requirement(write_grades, requirement):
+                    self.log_info(f"奇波[{column},{row}] 写入前复核六维不符或读取失败，放弃解锁。")
+                    return False
+                # 配置了名单时重新读名字：读不到或命中永不解锁名单都放弃。
+                if name_targets or never_unlock_targets:
+                    write_name, write_ok = self._read_name_with_retry(write_frame, settle)
+                    if not write_ok or name_matches(write_name, never_unlock_targets or []):
+                        self.log_info(f"奇波[{column},{row}] 写入前复核名字读取失败/命中名单，放弃解锁。")
+                        return False
+                return True
+
+            self.log_info(f"奇波[{column},{row}] 未达标且非奇特，执行解锁（写入前复核）。")
+            return slot_action(self._set_locked(frame, False, guard=unlock_guard), SLOT_UNLOCKED)
         return SLOT_UNCHANGED
 
     def _goto_next_page(self, target: int) -> bool:
@@ -1139,12 +1187,35 @@ class KiboHutLockTask(BaseGameTask):
             self.sleep(0.3)
         return False
 
-    def _filter_scope_ok(self, type_name: str) -> bool:
-        """二次核对筛选范围：左下角状态/漏斗区必须能读到所选类型文字。
+    def _type_button_pixels(self, frame, box):
+        """裁剪类型按钮 OCR box 并向四周扩展，覆盖按钮深色背景带。
 
-        审查意见：仅凭「找到类型按钮并点了确认」+ 通用「奇波筛选中」提示，
-        无法证明当前筛选就是本轮请求的类型；旧筛选残留时会误解锁非目标奇波。
-        读不到类型证据就跳过该类型，绝不放行解锁。
+        返回 ``None`` 表示裁剪越界/空图。OCR box 是实际帧像素坐标，pad 需按
+        基准 800 宽换算到实际帧宽，保证 1920x1080 下扩展量一致。
+        """
+        if frame is None:
+            return None
+        pad = max(2, round(_FILTER_BTN_PAD * frame.shape[1] / 800))
+        x1 = max(0, box.x - pad)
+        y1 = max(0, box.y - pad)
+        x2 = min(frame.shape[1], box.x + box.width + pad)
+        y2 = min(frame.shape[0], box.y + box.height + pad)
+        if x2 <= x1 or y2 <= y1:
+            return None
+        return frame[y1:y2, x1:x2]
+
+    def _filter_scope_ok(self, type_name: str) -> bool:
+        """点「确认」前核对筛选面板内：目标类型按钮选中，其它类型按钮未选中。
+
+        审查意见 + 实机证据修正：
+        - 旧实现在确认后读左下角状态区的类型文字，但实机截图
+          （dev_frames/st_filter_confirmed.png）显示那里只有「奇波筛选中」，
+          没有「异色/星彩」文字，导致清理模式完全失效（审查的 Unverified finding 坐实）。
+        - 面板内「特殊奇波类型」行的按钮：选中的是深色高亮（实测灰度<110 占比
+          ≈0.275），未选中的是白底（≈0.000）。据此验证"本轮确实选中了目标类型"
+          （来自本轮确认），且其它类型未选中（唯一生效类型，排除旧条件残留）。
+        - 必须在点「确认」前、面板仍打开时调用；证据不足一律返回 False 跳过，
+          绝不放行解锁。
         """
         pattern = _TEXT_PATTERNS.get(type_name)
         if pattern is None:
@@ -1154,13 +1225,33 @@ class KiboHutLockTask(BaseGameTask):
             if frame is None or self.is_loading_screen(frame):
                 self.sleep(0.3)
                 continue
-            boxes = self.ocr(
-                box=self._box(_FILTER_STATUS_BOX),
-                frame=frame,
-                match=pattern,
-                det=True,
+            # 目标类型按钮：OCR 找到文字框，扩展裁剪后判深色选中态。
+            target_boxes = self.ocr(box=self._box(_PANEL_BOX), frame=frame, match=pattern, det=True)
+            if not target_boxes:
+                self.sleep(0.3)
+                continue
+            target_selected = any(
+                filter_type_selected_from_pixels(self._type_button_pixels(frame, box)) for box in target_boxes
             )
-            if boxes:
+            if not target_selected:
+                self.sleep(0.3)
+                continue
+            # 其它类型按钮必须都未选中，确保唯一生效类型（排除旧条件残留）。
+            # 类型行固定三个按钮：异色/星彩/闪光；清理只用异色或星彩。
+            others_ok = True
+            for other in _FILTER_TYPE_BUTTONS:
+                if other == type_name:
+                    continue
+                other_pattern = _TEXT_PATTERNS.get(other)
+                if other_pattern is None:
+                    continue
+                for box in self.ocr(box=self._box(_PANEL_BOX), frame=frame, match=other_pattern, det=True):
+                    if filter_type_selected_from_pixels(self._type_button_pixels(frame, box)):
+                        others_ok = False
+                        break
+                if not others_ok:
+                    break
+            if others_ok:
                 return True
             self.sleep(0.3)
         return False
@@ -1410,15 +1501,20 @@ class KiboHutLockTask(BaseGameTask):
             # 这里向下滚动找特殊类型按钮。
             if not self._find_and_click(type_name, scroll_dir=-3, max_scroll=12):
                 return 0
+            # 审查意见：类型核对必须在点「确认」之前、面板仍打开时做。实机证据
+            # （dev_frames/st_filter_confirmed.png）显示筛选生效后左下角状态区只有
+            # 「奇波筛选中」，没有「异色/星彩」文字；旧实现在确认后读状态区类型词，
+            # 会恒 False 导致清理模式完全失效。面板内类型按钮的选中态（深色高亮）
+            # 才是"本轮确认的类型"和"唯一生效类型"的可验证证据。
+            if not self._filter_scope_ok(type_name):
+                self.log_info(self.tr("未能确认筛选类型为 {name}，跳过该类型以避免误解锁。").format(name=type_name))
+                return 0
             # 确认按钮在面板底部固定位置。
             if not self._find_and_click("确认", scroll_dir=0, max_scroll=0):
                 return 0
             self.sleep(1.0)
             if not self._filter_active():
                 self.log_info(self.tr("筛选未生效，跳过该类型。"))
-                return 0
-            if not self._filter_scope_ok(type_name):
-                self.log_info(self.tr("未能确认筛选类型为 {name}，跳过该类型以避免误解锁。").format(name=type_name))
                 return 0
 
             total = 0
@@ -1541,9 +1637,15 @@ class KiboHutLockTask(BaseGameTask):
             if seen_anim and evolution_animation_active(frame):
                 self.sleep(0.2)
                 continue
-            # 回到详情的可靠信号：可读详情名字且画面不再是满屏动画。
+            # 审查意见：观察过场动画(seen_anim)才是"进化已发生"的画面佐证；
+            # 仅点了一次通用「继续」文案(continued)不足以证实进化——结果页/其它
+            # 弹窗也可能有该词。故 completed 只认 seen_anim，continued 仍用于流程推进。
             if self._read_detail_name(frame) and not evolution_animation_active(frame):
-                self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": True}
+                self._evo_last_wait = {
+                    "animation_seen": bool(seen_anim),
+                    "continued": bool(continued),
+                    "detail_restored": True,
+                }
                 return True
             self.sleep(0.2)
         # 收尾：再给详情面板最多 ~2s 稳定，仍读不到有效详情就判超时。
@@ -1555,10 +1657,18 @@ class KiboHutLockTask(BaseGameTask):
                 and self._read_detail_name(f)
                 and not evolution_animation_active(f)
             ):
-                self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": True}
+                self._evo_last_wait = {
+                    "animation_seen": bool(seen_anim),
+                    "continued": bool(continued),
+                    "detail_restored": True,
+                }
                 return True
             self.sleep(0.2)
-        self._evo_last_wait = {"animation_seen": bool(seen_anim or continued), "detail_restored": False}
+        self._evo_last_wait = {
+            "animation_seen": bool(seen_anim),
+            "continued": bool(continued),
+            "detail_restored": False,
+        }
         return False
 
     def _evo_confirm_dialog(self, settle: float) -> bool:
@@ -1629,9 +1739,16 @@ class KiboHutLockTask(BaseGameTask):
                 self.log_info(self.tr("等待进化动画结束超时，本次进化结果未知，中止后续进化。"))
                 self._evo_aborted = True
                 break
-            # 真实等待函数会记录是否看到过场/结果页；没有证据就不能声称已证实完成。
+            # 审查意见：画面过场/「继续」点击只是佐证，不是游戏的进化提交回执；
+            # 也不核对返回的是否原对象（同种奇波名字相同、战力非编号）。因此只有
+            # "明确观察到过场动画 且 详情已恢复"才算「已证实完成」；缺任一证据
+            # 或 wait_info 缺失，一律记为「结果未知」，绝不虚报完成。
             wait_info = getattr(self, "_evo_last_wait", None)
-            if wait_info is None or wait_info.get("animation_seen", False):
+            if (
+                wait_info is not None
+                and wait_info.get("animation_seen", False)
+                and wait_info.get("detail_restored", False)
+            ):
                 confirmed += 1
             else:
                 unknown += 1
@@ -1694,40 +1811,49 @@ class KiboHutLockTask(BaseGameTask):
         if not self._try_enter_hut():
             raise WaitFailedException(self.tr("未能进入奇波小屋界面，请手动打开该界面后重试。"))
         settle = self.config_float("_识别等待(秒)", 0.35)
-        total = EvolveResult(0, 0, 0)
+        # 审查意见：进化不可逆，若等待/扫描/翻页中异常退出，操作者仍需看到
+        # 已累计的「已请求/已证实/结果未知」记录。用可变容器在 try/finally 中
+        # 始终发布，异常也不会丢失游戏已收到的进化请求线索。
+        accumulator = [EvolveResult(0, 0, 0)]
         self._evo_aborted = False
-        for page in range(_EVO_MAX_PAGES):
-            self._wait_grid_settled()
-            frame = self.next_frame()
-            if frame is None or self.is_loading_screen(frame):
-                break
-            # 进化不改变奇波位置，每页扫一次即可。
-            page_result = self._scan_evolve_screen(settle)
-            total = EvolveResult(
-                total + page_result,
-                total.requested + getattr(page_result, "requested", page_result),
-                total.unknown + getattr(page_result, "unknown", 0),
+        try:
+            for page in range(_EVO_MAX_PAGES):
+                self._wait_grid_settled()
+                frame = self.next_frame()
+                if frame is None or self.is_loading_screen(frame):
+                    break
+                # 进化不改变奇波位置，每页扫一次即可。
+                page_result = self._scan_evolve_screen(settle)
+                total = accumulator[0]
+                accumulator[0] = EvolveResult(
+                    total + page_result,
+                    total.requested + getattr(page_result, "requested", page_result),
+                    total.unknown + getattr(page_result, "unknown", 0),
+                )
+                self.log_info(
+                    self.tr("第 {page} 页已证实完成 {count} 次进化。").format(page=page + 1, count=page_result)
+                )
+                if self._evo_aborted:
+                    self.log_info(self.tr("进化流程因界面等待超时提前结束。"))
+                    break
+                # 翻到下一页小屋；没有下一页则停止。
+                before = self._grid_frame()
+                nx, ny = _EVO_NEXT_PAGE_CLICK
+                self.click_relative(nx / 800, ny / 450)
+                self.sleep(settle)
+                after = self._grid_frame()
+                if not grid_changed(before, after):
+                    self.log_info(self.tr("已到最后一页，停止翻页。"))
+                    break
+        finally:
+            total = accumulator[0]
+            self.log_info(
+                self.tr("进化结束：已请求 {requested} 次，已证实完成 {confirmed} 次，结果未知 {unknown} 次。").format(
+                    requested=total.requested, confirmed=int(total), unknown=total.unknown
+                )
             )
-            self.log_info(self.tr("第 {page} 页已证实完成 {count} 次进化。").format(page=page + 1, count=page_result))
-            if self._evo_aborted:
-                self.log_info(self.tr("进化流程因界面等待超时提前结束。"))
-                break
-            # 翻到下一页小屋；没有下一页则停止。
-            before = self._grid_frame()
-            nx, ny = _EVO_NEXT_PAGE_CLICK
-            self.click_relative(nx / 800, ny / 450)
-            self.sleep(settle)
-            after = self._grid_frame()
-            if not grid_changed(before, after):
-                self.log_info(self.tr("已到最后一页，停止翻页。"))
-                break
-        self.log_info(
-            self.tr("进化结束：已请求 {requested} 次，已证实完成 {confirmed} 次，结果未知 {unknown} 次。").format(
-                requested=total.requested, confirmed=int(total), unknown=total.unknown
-            )
-        )
-        self.info_set(self.tr("已进化次数"), str(int(total)))
-        self.info_set(self.tr("结果未知次数"), str(total.unknown))
+            self.info_set(self.tr("已进化次数"), str(int(total)))
+            self.info_set(self.tr("结果未知次数"), str(total.unknown))
 
     def run(self) -> None:
         mode = self.config_str(WORK_MODE_KEY, MODE_ATTR)

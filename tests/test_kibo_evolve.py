@@ -227,6 +227,24 @@ class TestEvoWaitAnimation(unittest.TestCase):
         self.assertFalse(task._evo_wait_animation(0.01))
         task.click_relative.assert_not_called()
 
+    def test_continue_text_without_animation_is_not_evidence(self):
+        """审查回归：只点了通用「继续」文字、从未见过过场，不算已证实完成的证据。
+
+        结果页/其它弹窗也可能有「继续」字样。这里全程低饱和（无过场动画），
+        但 OCR 命中「点击继续」并点击，随后回到详情；animation_seen 必须仍为 False。
+        """
+        detail = np.full((450, 800, 3), (205, 210, 200), dtype=np.uint8)
+        task = self._task_with_frames(
+            [detail, detail, detail],
+            [[self._item("点击继续")], [], []],
+        )
+        self.assertTrue(task._evo_wait_animation(0.01))
+        self.assertEqual(task.click_relative.call_count, 1)
+        info = task._evo_last_wait
+        self.assertFalse(info["animation_seen"])
+        self.assertTrue(info["continued"])
+        self.assertTrue(info["detail_restored"])
+
 
 class TestEvolveConfig(unittest.TestCase):
     def setUp(self):
@@ -275,6 +293,18 @@ class TestEvolveDetail(unittest.TestCase):
         self.click = mock.Mock()
         self.task.click_relative = self.click
         self.task.sleep = mock.Mock()
+        # 等待动画成功时同步写入"已观察到过场+详情恢复"的证据，反映真实流程。
+        self.wait_mock = mock.Mock(
+            side_effect=lambda _s: (
+                setattr(
+                    self.task,
+                    "_evo_last_wait",
+                    {"animation_seen": True, "continued": True, "detail_restored": True},
+                )
+                or True
+            )
+        )
+        self.task._evo_wait_animation = self.wait_mock
 
     def test_no_evolve_icon_returns_zero(self):
         # 详情图标不可进化 -> 不点进化图标。
@@ -291,7 +321,6 @@ class TestEvolveDetail(unittest.TestCase):
         self.task.next_frame = mock.Mock(side_effect=[available, unavailable])
         self.task.is_loading_screen = mock.Mock(return_value=False)
         self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
         count = self.task._evolve_detail(0.35)
         self.assertEqual(count, 1)
 
@@ -308,7 +337,6 @@ class TestEvolveDetail(unittest.TestCase):
         )
         self.task.is_loading_screen = mock.Mock(return_value=False)
         self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
         count = self.task._evolve_detail(0.35)
         self.assertEqual(count, 2)
         self.assertEqual(self.task._evo_confirm_dialog.call_count, 2)
@@ -319,11 +347,10 @@ class TestEvolveDetail(unittest.TestCase):
         self.task.next_frame = mock.Mock(return_value=available)
         self.task.is_loading_screen = mock.Mock(return_value=False)
         self.task._evo_confirm_dialog = mock.Mock(return_value=False)
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
         count = self.task._evolve_detail(0.35)
         self.assertEqual(count, 0)
         self.assertEqual(self.task._evo_confirm_dialog.call_count, 2)  # 首轮 + 重试
-        self.task._evo_wait_animation.assert_not_called()
+        self.wait_mock.assert_not_called()
 
     def test_animation_timeout_aborts_further_evolution(self):
         """审查回归：动画等待超时后不再复查第二次进化，并置中止标记。"""
@@ -332,7 +359,8 @@ class TestEvolveDetail(unittest.TestCase):
         self.task.next_frame = mock.Mock(return_value=available)
         self.task.is_loading_screen = mock.Mock(return_value=False)
         self.task._evo_confirm_dialog = mock.Mock(return_value=True)
-        self.task._evo_wait_animation = mock.Mock(return_value=False)
+        wait = mock.Mock(return_value=False)
+        self.task._evo_wait_animation = wait
         count = self.task._evolve_detail(0.35)
         # 审查回归：超时只算「已请求 / 结果未知」，不得计入已证实完成。
         self.assertEqual(count, 0)
@@ -340,7 +368,7 @@ class TestEvolveDetail(unittest.TestCase):
         self.assertEqual(count.unknown, 1)
         self.assertTrue(self.task._evo_aborted)
         self.assertEqual(self.task._evo_confirm_dialog.call_count, 1)
-        self.task._evo_wait_animation.assert_called_once()
+        wait.assert_called_once()
 
     def test_no_animation_evidence_is_unknown_not_confirmed(self):
         """审查回归：回到详情但无进化过场证据，只算已请求/结果未知。"""
@@ -349,8 +377,9 @@ class TestEvolveDetail(unittest.TestCase):
         self.task.next_frame = mock.Mock(side_effect=[available, unavailable])
         self.task.is_loading_screen = mock.Mock(return_value=False)
         self.task._evo_confirm_dialog = mock.Mock(return_value=True)
+        # 等待成功返回 True 但无过场证据：不能虚报完成。
         self.task._evo_wait_animation = mock.Mock(return_value=True)
-        self.task._evo_last_wait = {"animation_seen": False, "detail_restored": True}
+        self.task._evo_last_wait = {"animation_seen": False, "continued": True, "detail_restored": True}
         result = self.task._evolve_detail(0.35)
         self.assertEqual(result, 0)
         self.assertEqual(result.requested, 1)
@@ -366,10 +395,9 @@ class TestEvolveDetail(unittest.TestCase):
         # _evo_confirm_dialog 每轮可能调用1-2次（首轮/重试）：
         # 第1轮 失败+重试成功 -> 计1次；第2轮 失败+重试成功 -> 计1次，共2次进化。
         self.task._evo_confirm_dialog = mock.Mock(side_effect=[False, True, False, True])
-        self.task._evo_wait_animation = mock.Mock(return_value=True)
         count = self.task._evolve_detail(0.35)
         self.assertEqual(count, 2)
-        self.assertEqual(self.task._evo_wait_animation.call_count, 2)
+        self.assertEqual(self.wait_mock.call_count, 2)
 
 
 class TestScanEvolveScreen(unittest.TestCase):
@@ -551,6 +579,9 @@ class TestRunEvolve(unittest.TestCase):
         task.config_float = mock.Mock(return_value=0.35)
         task.log_info = mock.Mock()
         task.info_set = mock.Mock()
+        # 审查回归：tr 用原文映射，让断言能按具体键校验，避免 mock.ANY
+        # 让「已进化次数」与「结果未知次数」两条断言被同一次调用满足。
+        task.tr = lambda text: text
         task._try_enter_hut = mock.Mock(return_value=True)
         task._wait_grid_settled = mock.Mock()
         task.next_frame = mock.Mock(return_value=np.full((450, 800, 3), (180, 200, 190), dtype=np.uint8))
@@ -583,7 +614,8 @@ class TestRunEvolve(unittest.TestCase):
         ):
             task._run_evolve()
         task._scan_evolve_screen.assert_called_once()
-        self.assertEqual(task.info_set.call_count, 2)  # 已进化次数 + 结果未知次数
+        task.info_set.assert_any_call("已进化次数", "0")
+        task.info_set.assert_any_call("结果未知次数", "0")
 
     def test_scans_once_per_page_no_rescan(self):
         # 进化不改变位置：每页只扫一次，不重扫。
@@ -595,8 +627,8 @@ class TestRunEvolve(unittest.TestCase):
         ):
             task._run_evolve()
         task._scan_evolve_screen.assert_called_once()
-        task.info_set.assert_any_call(mock.ANY, "1")
-        task.info_set.assert_any_call(mock.ANY, "0")
+        task.info_set.assert_any_call("已进化次数", "1")
+        task.info_set.assert_any_call("结果未知次数", "0")
 
     def test_scans_all_pages_until_no_grid_change(self):
         task = self._ready_task()
@@ -609,21 +641,27 @@ class TestRunEvolve(unittest.TestCase):
             task._run_evolve()
         # 每页扫1次：页1、页2 各1 -> total=2
         self.assertEqual(task._scan_evolve_screen.call_count, 2)
-        task.info_set.assert_any_call(mock.ANY, "2")
-        task.info_set.assert_any_call(mock.ANY, "0")
+        task.info_set.assert_any_call("已进化次数", "2")
+        task.info_set.assert_any_call("结果未知次数", "0")
 
     def test_reports_unknown_results(self):
-        """审查回归：结果未知次数必须单独上报，便于核对不可逆操作。"""
+        """审查回归：完成/未知按各自键上报，且用不同计数防止字段交换或未知固定为 0。
+
+        三个计数 2/3/1 互不相同：若实现把完成与未知写到同一键、把未知固定上报 0、
+        或把请求/未知字段交换，本测试都会失败。
+        """
         task = self._ready_task()
-        task._scan_evolve_screen = mock.Mock(return_value=EvolveResult(1, 2, 1))
+        task._scan_evolve_screen = mock.Mock(return_value=EvolveResult(2, 3, 1))
         with mock.patch(
             "src.tasks.onetime.kibo_hut_lock_task.grid_changed",
             return_value=False,
         ):
             task._run_evolve()
-        task.info_set.assert_any_call(mock.ANY, "1")
-        task.info_set.assert_any_call(mock.ANY, "1")
+        task.info_set.assert_any_call("已进化次数", "2")
+        task.info_set.assert_any_call("结果未知次数", "1")
         self.assertEqual(task.info_set.call_count, 2)
+        # 完成与未知必须写到不同键，不能靠同一次调用同时满足两条断言。
+        self.assertEqual(len(task.info_set.call_args_list), 2)
 
     def test_abort_stops_paging(self):
         """审查回归：界面等待超时后不再翻到下一页。"""
@@ -635,8 +673,29 @@ class TestRunEvolve(unittest.TestCase):
         ):
             task._run_evolve()
         self.assertEqual(task._scan_evolve_screen.call_count, 1)
-        task.info_set.assert_any_call(mock.ANY, "1")
-        task.info_set.assert_any_call(mock.ANY, "0")
+        task.info_set.assert_any_call("已进化次数", "1")
+        task.info_set.assert_any_call("结果未知次数", "0")
+
+    def test_exception_still_publishes_accumulated_result(self):
+        """审查回归(minor)：异常退出时也要发布已累计的请求/未知记录。
+
+        进化不可逆，游戏可能已收到确认。即便扫描中抛异常，操作者也必须能看到
+        至此的结果面板，而不是什么都没有。
+        """
+        task = self._ready_task()
+        # 第一页正常完成 1 次，第二页抛异常。
+        task._scan_evolve_screen = mock.Mock(side_effect=[EvolveResult(1, 1, 0), RuntimeError("boom")])
+        with (
+            mock.patch(
+                "src.tasks.onetime.kibo_hut_lock_task.grid_changed",
+                return_value=True,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            task._run_evolve()
+        # 异常仍未吞掉第一页已累计的结果。
+        task.info_set.assert_any_call("已进化次数", "1")
+        task.info_set.assert_any_call("结果未知次数", "0")
 
 
 class TestRunDispatch(unittest.TestCase):

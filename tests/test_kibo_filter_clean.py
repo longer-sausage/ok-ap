@@ -26,6 +26,7 @@ from src.tasks.onetime.kibo_hut_lock_task import (
     KiboHutLockTask,
     bottom_row_centers,
     detect_badge_centers,
+    filter_type_selected_from_pixels,
     flash_from_pixels,
     flash_state_from_pixels,
     grid_changed,
@@ -730,6 +731,107 @@ class TestCleanRunTypesAndExit(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             task._run_clean()
         task.send_key.assert_called_once_with("esc", down_time=0.09)
+
+
+class TestFilterTypeSelected(unittest.TestCase):
+    """审查回归：筛选类型核对改为面板内选中态，且不依赖状态区类型文字。"""
+
+    @staticmethod
+    def _box_at(x, y, w=40, h=20):
+        b = mock.Mock()
+        b.x, b.y, b.width, b.height = x, y, w, h
+        return b
+
+    @staticmethod
+    def _frame_with_dark_box(dark_xy):
+        """浅色帧，在指定 (x,y,w,h) 处画深色块（模拟选中的深色按钮）。"""
+        frame = np.full((450, 800, 3), 235, dtype=np.uint8)
+        for x, y, w, h in dark_xy:
+            frame[y : y + h, x : x + w] = 30
+        return frame
+
+    def test_pixels_selected_vs_unselected(self):
+        # 实机：选中按钮深色占比≈0.275，未选中≈0.000；阈值 0.10 可区分。
+        dark = np.full((40, 80, 3), 30, dtype=np.uint8)
+        white = np.full((40, 80, 3), 235, dtype=np.uint8)
+        self.assertTrue(filter_type_selected_from_pixels(dark))
+        self.assertFalse(filter_type_selected_from_pixels(white))
+        self.assertFalse(filter_type_selected_from_pixels(None))
+        self.assertFalse(filter_type_selected_from_pixels(np.zeros((10, 10), dtype=np.uint8)))
+
+    def test_target_selected_others_unselected_passes(self):
+        """目标按钮深色选中、其它类型白色 -> 核对通过。"""
+        task = _task()
+        frame = self._frame_with_dark_box([(60, 100, 40, 20)])  # 异色按钮深色
+        task.next_frame = mock.Mock(return_value=frame)
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.sleep = mock.Mock()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+
+        # 异色框位置命中深色块；星彩/闪光框落在白底。
+        def fake_ocr(box=None, frame=None, match=None, **kw):
+            name = getattr(match, "pattern", str(match))
+            if "异色" in name:
+                return [self._box_at(60, 100)]
+            return [self._box_at(200, 100)]  # 其它类型：白底
+
+        task.ocr = mock.Mock(side_effect=fake_ocr)
+        self.assertTrue(task._filter_scope_ok("异色"))
+
+    def test_target_not_selected_fails(self):
+        """目标按钮仍是白底（未选中）-> 核对失败，不放行解锁。"""
+        task = _task()
+        frame = self._frame_with_dark_box([])  # 全白，无选中
+        task.next_frame = mock.Mock(return_value=frame)
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.sleep = mock.Mock()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+        task.ocr = mock.Mock(return_value=[self._box_at(60, 100)])
+        self.assertFalse(task._filter_scope_ok("异色"))
+
+    def test_other_type_selected_fails(self):
+        """其它类型按钮也深色（旧条件残留）-> 核对失败，避免范围外误解锁。"""
+        task = _task()
+        # 异色深色（目标选中），星彩也深色（残留）。
+        frame = self._frame_with_dark_box([(60, 100, 40, 20), (200, 100, 40, 20)])
+        task.next_frame = mock.Mock(return_value=frame)
+        task.is_loading_screen = mock.Mock(return_value=False)
+        task.sleep = mock.Mock()
+        task._box = mock.Mock(return_value=mock.MagicMock())
+
+        def fake_ocr(box=None, frame=None, match=None, **kw):
+            name = getattr(match, "pattern", str(match))
+            if "异色" in name:
+                return [self._box_at(60, 100)]
+            if "星彩" in name or "早彩" in name:
+                return [self._box_at(200, 100)]
+            return []  # 闪光：找不到框
+
+        task.ocr = mock.Mock(side_effect=fake_ocr)
+        self.assertFalse(task._filter_scope_ok("异色"))
+
+    def test_scope_check_runs_before_confirm(self):
+        """类型核对必须在点「确认」前、面板仍打开时执行。"""
+        task = _task()
+        order = []
+        task.log_info = mock.Mock()
+        task._open_filter = mock.Mock(return_value=True)
+        task._find_and_click = mock.Mock(side_effect=lambda key, *a, **k: order.append(key) or True)
+        task._filter_scope_ok = mock.Mock(side_effect=lambda name: order.append("SCOPE") or True)
+        task._filter_active = mock.Mock(return_value=True)
+        task._close_filter = mock.Mock()
+        task._wait_grid_settled = mock.Mock()
+        task._grid_frame = mock.Mock(return_value=np.zeros((10, 10, 3), dtype=np.uint8))
+        task.scroll_relative = mock.Mock()
+        task._scan_clean_screen = mock.Mock(return_value=0)
+        with mock.patch.object(
+            __import__("src.tasks.onetime.kibo_hut_lock_task", fromlist=["grid_changed"]),
+            "grid_changed",
+            return_value=False,
+        ):
+            task._clean_type("异色", 0.35)
+        self.assertIn("SCOPE", order)
+        self.assertLess(order.index("SCOPE"), order.index("确认"))
 
 
 class TestCleanTypeScanCoverage(unittest.TestCase):
