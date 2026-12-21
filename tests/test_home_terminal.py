@@ -1613,15 +1613,18 @@ class RunnerTests(unittest.TestCase):
         self.worker = Mock(spec=OrdinaryCrafter)
         self.worker.idle.return_value = True
         self.worker.enqueue.side_effect = self._enqueue
-        self.nav = BuildingNavigator(self.task)
-        self.enterContext(patch.object(self.nav, "MAX_SCROLLS", 1))
-        self.nav.ensure_list = Mock()
-        self.nav.scroll = Mock(return_value=False)
-        self.nav.list_frame = Mock()
-        self.nav.cards = Mock(return_value={(1, 0): Mock()})
-        self.nav.close = Mock()
-        self.nav.leave_list = Mock()
-        self.runner.buildings = BuildingSession(self.nav)
+        ensure_list = Mock()
+        cards = Mock(return_value={(1, 0): Mock()})
+        nav = BuildingNavigator(self.task)
+        self.enterContext(patch.object(nav, "MAX_SCROLLS", 1))
+        self.enterContext(patch.object(nav, "ensure_list", ensure_list))
+        self.enterContext(patch.object(nav, "scroll", Mock(return_value=False)))
+        self.enterContext(patch.object(nav, "list_frame", Mock()))
+        self.enterContext(patch.object(nav, "cards", cards))
+        self.enterContext(patch.object(nav, "close", Mock()))
+        self.enterContext(patch.object(nav, "leave_list", Mock()))
+        self.nav = SimpleNamespace(ensure_list=ensure_list, cards=cards)
+        self.runner.buildings = BuildingSession(nav)
         self.runner.buildings.open = Mock(return_value=self.worker)
         self.started = []
 
