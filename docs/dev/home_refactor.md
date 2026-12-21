@@ -14,23 +14,27 @@ ok-script 的 `start_task` 启动一次性任务 `HomeInventoryTask`
 
 ```mermaid
 flowchart TD
-    GUI[家园终端] --> Store[v3 账本：库存、页签新鲜度、统一请求与规则]
+    GUI[家园终端] --> Facade[HomeTerminal 统一门面与惰性计划缓存]
     GUI -->|更新背包库存| Inventory[HomeInventoryTask]
-    GUI -->|确认下单| Store
     GUI -->|制作| Manual[HomeProductionTask]
-    Inventory -->|refresh，按设置继续 run| Sched[TerminalScheduler]
-    Manual -->|run| Sched
-    Queue[SuperQueueTask] -->|advance（含装备）| Sched
-    Queue -->|终端下单| Store
+    Inventory -->|refresh / run| Facade
+    Manual -->|run| Facade
+    Queue[SuperQueueTask] -->|queue_order / advance| Facade
     Order[HomeOrderTask] --> Harvest[一键收集]
     Order --> Board[看板读取与提交]
-    Order --> Sched
+    Order --> Facade
+    Facade --> Store[v3 账本与版本化快照缓存]
+    Facade --> Planning[planning.py 纯状态规划查询]
+    Facade -.->|按次传 task| Sched[TerminalScheduler]
+    Planning --> Store
+    Planning --> Planner[planner.py 纯函数算法]
     Sched --> Store
-    Sched --> Planner[统一规划器]
-    Sched --> Verifier[HomeVerifier 核对层]
+    Sched --> Planning
+    Sched --> GameSession[HomeGameSession 随 task 生灭]
+    GameSession --> Verifier[HomeVerifier 核对层]
     Verifier --> Harvest
     Verifier --> Scan[HomeInventory.scan_tabs / scan]
-    Sched --> Session[BuildingSession / BuildingCrafter 下单层]
+    GameSession --> Session[BuildingSession / BuildingCrafter 下单层]
     Session --> Nav[BuildingNavigator]
     Session --> OrdCrafter[OrdinaryCrafter]
     Session --> FgCrafter[ForgeCrafter]
@@ -54,13 +58,17 @@ flowchart TD
 |---|---|
 | [home_item_grid.py](../../src/gui/home_item_grid.py) | 基于 `QListView` + `QAbstractListModel` 的虚拟化网格与可搜索长下拉控件，内置按文件路径去重的异步 HiDPI 图标缓存（`IconStore`）、主题/字体绘制缓存与单字级拼音检索。`ItemGrid` 按常规物品 ID 显示库存、变化和可制作标记；`EquipmentGrid` 展示 132 件可锻造装备与上次盘点数；`SearchableChoiceBox` / `ChoiceListModel` 供规则弹窗和超级队列下单选择器复用 |
 | [home_terminal_tab.py](../../src/gui/home_terminal_tab.py) | 「道具 / 装备 / 制作详情 / 请求管理」四页签（延迟初始化与按页签脏标记刷新）、统一的单页实时联动道具与装备追加下单弹窗（含 `MIN`/`MAX` 与「核对产物」开关）、详情页单条请求取消与总取消、规则管理及启动/停止操作 |
-| [home_inventory_task.py](../../src/tasks/onetime/home_inventory_task.py) | `HomeInventoryTask` 调用 `refresh()` 扫描常规背包。开启「自动开始制作」时复用同一个 `TerminalScheduler` 调用 `run()`，统一调度道具与装备波次。终端「制作」按钮通过隐藏的 `HomeProductionTask` 直接调用 `run()` |
-| [home_order_task.py](../../src/tasks/onetime/home_order_task.py) | `HomeOrderTask` 提交现成订单，按整单登记缺口。开启「自动开始制作并提交」时用 `run(include_equipment=False)` 处理道具制作，与随队制作共用 `submit_reserved_orders` 核对交付 |
-| [terminal.py](../../src/home/terminal.py) | v3 账本 `TerminalState` 统一记录页签级新鲜度 `tab_updated`、常规库存 `stock`、装备盘点数 `equip_stock`、统一请求 `CraftRequest`（道具/装备及 `verify_output` 模式）、在制批次 `RunningBatch`、待核对批次 `UncertainBatch` 与补货规则。`TerminalStore` 用短事务原子保存到 `user_data/home/terminal.json`；旧版 v1/v2 文件读取时重置为空过期账本 |
-| [planner.py](../../src/home/planner.py) | 统一规划器：`build_execution_plan` 按 `board` 优先、其余道具与装备严格 FIFO 顺序统一排产，合并多个核对模式请求（含不同装备或道具与装备间）共用的中间物制作作业，同时规划核对模式（递归展开中间物、收集待刷新的页签集合）与不核对模式（跳过中间物展开，仅在原料与 `delivery` 重叠时约束数量）；`plan_items` / `plan_item_direct` / `plan_equipment` / `plan_equipment_direct` 与 `max_*` 供界面预览与 `MAX` 使用，`plan_orders` 选择可完整交付的订单组合。只依赖静态数据和标准库 |
+| [home_inventory_task.py](../../src/tasks/onetime/home_inventory_task.py) | `HomeInventoryTask` 通过 `HomeTerminal.refresh(self)` 扫描常规背包，开启「自动开始制作」时继续调用 `HomeTerminal.run(self)`；终端「制作」按钮通过隐藏的 `HomeProductionTask` 直接调用 `HomeTerminal.run(self)` |
+| [home_order_task.py](../../src/tasks/onetime/home_order_task.py) | `HomeOrderTask` 提交现成订单并通过 `HomeTerminal.fulfil_orders(self, ...)` 登记缺口；开启「自动开始制作并提交」时用 `HomeTerminal.run(self, include_equipment=False)` 处理道具制作，与随队制作共用 `submit_reserved_orders` 核对交付 |
+| [home_tabs.py](../../src/data/home_tabs.py) | 静态背包页签映射与公共值原语（`PARTICLES`、`TabKey`、`REGULAR_TABS`、`Order`、`item_output_tabs`、`recipe_input_tabs`、`equip_tab_key`、`bag_tab_items` 等），仅依赖标准库与 `src/data/home_*` |
+| [terminal.py](../../src/home/terminal.py) | 纯数据与事务层：`TerminalState` 记录页签级新鲜度 `tab_updated`、按装备 ID 粒度的 `equip_updated`、库存与统一请求/批次/规则，不依赖 `planner.py` 或任何执行层；`TerminalStore` 用短锁与 `QLockFile` 原子保存到 `user_data/home/terminal.json`，内置按文件字节校验的版本化只读快照缓存；旧版 v1/v2 文件读取时重置为空过期账本 |
+| [planner.py](../../src/home/planner.py) | 纯函数规划算法：`build_execution_plan` 按 `board` 优先、其余道具与装备严格 FIFO 顺序统一排产并合并共享中间物；`plan_items` / `plan_item_direct` / `plan_equipment` / `plan_equipment_direct` 与 `max_*` 供规划查询复用，`plan_orders` 选择可完整交付的订单组合。只依赖静态数据和标准库 |
+| [planning.py](../../src/home/planning.py) | 无自动化依赖的状态规划查询层：将只读 `TerminalState` 适配为 `plan_state_execution`、`available_state_stock`、`preview_state`、`max_state_craftable` 与 `still_needed_verified` |
+| [home_terminal.py](../../src/home/home_terminal.py) | 统一业务门面 `HomeTerminal`（及模块级默认实例 `home_terminal`）：收口界面、超级队列与各任务的账本事务、按快照版本号失效的惰性计划/可用库存缓存，以及显式接收 `task` 的按次执行入口（`refresh` / `advance` / `run` / `fulfil_orders`） |
+| [session.py](../../src/home/session.py) | 随单次任务调用创建与销毁的 `HomeGameSession(task)`，聚合 `BuildingSession` 与 `HomeVerifier`，不挂到常驻门面实例上 |
 | [crafter.py](../../src/home/crafter.py) | 统一建筑下单与会话层：`BuildingSession` 管理单次建筑列表索引、面板开/关、多栋同名建筑实例切换、全量空闲核对与返回主页；`BuildingCrafter` 协议与 `OrdinaryCrafter` / `ForgeCrafter` 将建筑面板操作标准化为无库存校验的结构化入队结果 |
 | [verifier.py](../../src/home/verifier.py) | 统一核对层：`HomeVerifier` 负责收取家园产物（`claim`）并按需批量扫描常规页签、元素微粒弹窗与装备部位子页签（`verify_tabs` / `scan_full_regular`） |
-| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler`（别名 `TerminalRunner`）统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位；不直接依赖图像、输入或页面导航模块 |
+| [scheduler.py](../../src/home/scheduler.py) | `TerminalScheduler`（别名 `TerminalRunner`）接收局部 `HomeGameSession` 统一驱动道具与装备的单轮波次 `advance()` 与连续循环 `run()`：合并同轮跨建筑并行派发、按页签最小化核对、为不核对模式走零扫包快路径，并接入超级队列随队制作让位；不直接依赖图像、输入或页面导航模块 |
 | [workshop.py](../../src/home/workshop.py) | `Workshop` 核对木材、草药、微粒与成品星级，补做前确认队列空闲 |
 | [buildings.py](../../src/home/buildings.py) | `BuildingNavigator` 进入列表、检查遮挡、翻页索引可见建筑（含云游戏重叠视口像素去重）、双向翻页、打开和关闭详情及返回主页 |
 | [production.py](../../src/home/production.py) | `ProductionPanel` 绑定导航器与目标建筑，查找配方、切换页签和品质、读槽位、设置数量、核对开工结果 |
@@ -120,7 +128,7 @@ flowchart TD
 
 `BuildingNavigator` 进入列表并定位候选格。打开详情后在同一帧核对建筑与槽位。位置只在本轮访问中有效。满槽时优先换同类空闲建筑。
 
-常规道具的计划保留总需求。`TerminalRunner._dispatch` 按剩余需求、可用原料
+常规道具的计划保留总需求。`TerminalScheduler._dispatch` 按剩余需求、可用原料
 和配方的 `batch_limit` 限制单槽数量。
 每次只按确认开工的数量扣减本轮可用原料，余量继续排队。槽位用完后，下一轮按背包实际缺口重新排产。
 
@@ -131,7 +139,9 @@ flowchart TD
 点击结果不明时停止，保留待核对数量。
 
 同一轮不同时生产和消耗同一物品，以免净变化掩盖入包数量。
-手动制作、库存刷新、家园订单和随队制作共用 `TerminalState.snapshot`。回访先一键收取并查包，不等待原槽位完成。
+手动制作、库存刷新、家园订单和随队制作共用 `apply_full_scan` /
+`apply_tab_scan`（均传入 `still_needed_verified`）。
+回访先一键收取并查包，不等待原槽位完成。
 新开工的槽位信息用于安排首次回访；扫描后按剩余需求和待办保留仍未结清的运行批次及其槽位与预计时刻，待需求结清或空闲重排确认后清空运行批次。
 用户停止后，游戏中已开工的批次继续运行。
 
@@ -159,7 +169,8 @@ v3 账本统一道具与装备模型，不再迁移 v1/v2 旧文件（读取到�
 - `request_base` 同时按真实物品与装备 ID 保存未结请求的起算数量（多个同目标
   请求按 FIFO 依次核销，互不重复计入）。指定物品与装备另存 `baseline`；
   过期或待核对期间下单标记 `awaiting_baseline`，首次扫描对应产物页签只锁定
-  起算基准而不抵扣历史增量。单条取消 `cancel_request(request_id)` 会保留同目标
+  起算基准而不抵扣历史增量。单条取消经
+  `HomeTerminal.cancel_request(request_id)`（传 `still_needed_verified`）会保留同目标
   兄弟请求的已核销基准、清理仅归属该请求的 `running`/`uncertain` 批次（若移除
   `uncertain` 则标脏涉及页签），并在取消 `board` 请求时同步清理对应订单预留。
 - `running` 存放自描述的 `RunningBatch`（含 `building`、`slot`、`quantity`、
@@ -170,7 +181,7 @@ v3 账本统一道具与装备模型，不再迁移 v1/v2 旧文件（读取到�
 
 [超级队列](super_queue.md)的「终端下单」成员同时支持常规道具、不限星级料理与
 可锻造装备（并支持勾选/取消「核对产物」）；每次调用
-`TerminalScheduler.advance(include_equipment=True)` 最多处理一轮并行波次
+`HomeTerminal.advance(self, ..., include_equipment=True)` 最多处理一轮并行波次
 （可同时派发常规道具与装备锻造），波次未完成时按预计时刻交出控制权给巡游或
 定时任务。
 补做前仅在需要重排或概率锻造结束时检查相关建筑队列是否全部空闲且可见数量未减少；概率锻造在未掉落目标装备时若观察到原料消耗，也会向超级队列喂狗防止误判无进展超时。

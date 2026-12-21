@@ -47,6 +47,7 @@ from src.data.home_orders import (
     TERMINAL_RECIPES,
     stock_count,
 )
+from src.data.home_tabs import PARTICLES
 from src.data.lang import get_lang_accessor
 from src.gui.home_item_grid import (
     KEY,
@@ -63,7 +64,8 @@ from src.gui.home_item_grid import (
     priority_names,
     warm_pinyin_async,
 )
-from src.home.planner import PARTICLES, Plan
+from src.home.home_terminal import HomeTerminal, home_terminal
+from src.home.planner import Plan
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     MAX_QUANTITY,
@@ -71,7 +73,6 @@ from src.home.terminal import (
     CraftRequest,
     Rule,
     TerminalState,
-    terminal_store,
 )
 from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 
@@ -206,10 +207,19 @@ class HomeTerminalTab(CustomTab):
     icon = Icon.GAME
     add_after_default_tabs = False
 
-    def __init__(self, store=terminal_store):
+    def __init__(self, store=None, *, terminal: HomeTerminal | None = None):
         super().__init__()
-        self.store = store
+        if terminal is not None:
+            self.terminal = terminal
+        elif store is None:
+            self.terminal = home_terminal
+        elif isinstance(store, HomeTerminal):
+            self.terminal = store
+        else:
+            self.terminal = HomeTerminal(store)
+        self.store = self.terminal.store
         self.state = TerminalState()
+        self._state_version: int | None = None
         self._updating = None
         self._was_owned = False
         self._was_task_active = False
@@ -442,7 +452,7 @@ class HomeTerminalTab(CustomTab):
             task = self._updating
             self._updating = None
             was_production = self._production_started
-            task.requested_store = None
+            task.requested_terminal = None
             completed = task.completed_runs != self._completed_before_update
             if not completed:
                 was_stopped = True
@@ -455,7 +465,7 @@ class HomeTerminalTab(CustomTab):
         if not self._busy and not self.isVisible():
             self.timer.stop()
         try:
-            state = self.store.read()
+            version, state = self.terminal.read_snapshot()
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
             self.message.setText(self.tr("无法读取家园终端数据。{error}").format(error=error))
             self.pages.setEnabled(False)
@@ -515,7 +525,7 @@ class HomeTerminalTab(CustomTab):
         if task_active != self._was_task_active:
             self._was_task_active = task_active
             force = True
-        self._apply_state(state, force=force)
+        self._apply_state(state, version=version, force=force)
         self.continue_button.setEnabled(
             bool((state.pending or state.running or state.uncertain) and not (self._busy or owned))
         )
@@ -629,7 +639,13 @@ class HomeTerminalTab(CustomTab):
             self.details.setRowCount(0)
             self.history.setRowCount(0)
             state = self.state
-            full_plan = state.plan_execution(include_equipment=True, check_freshness=False, forge_wave_limit=None)
+            full_plan = self.terminal.plan_execution(
+                state=state,
+                snapshot=self._current_snapshot(),
+                include_equipment=True,
+                check_freshness=False,
+                forge_wave_limit=None,
+            )
             production = full_plan.item_production
             uncertain_items = [u.target for u in state.uncertain if u.recipe_kind == "item"]
             running_items = [b.target for b in state.running if b.recipe_kind == "item"]
@@ -741,8 +757,13 @@ class HomeTerminalTab(CustomTab):
             self.details.setUpdatesEnabled(True)
             self.history.setUpdatesEnabled(True)
 
-    def _apply_state(self, state: TerminalState, *, force: bool = False) -> None:
+    def _current_snapshot(self) -> tuple[int, TerminalState] | None:
+        return None if self._state_version is None else (self._state_version, self.state)
+
+    def _apply_state(self, state: TerminalState, *, version: int | None = None, force: bool = False) -> None:
         if not (force or self.state != state or not self.pages.isEnabled()):
+            if version is not None:
+                self._state_version = version
             return
         prev = self.state
         first_init = not self._initialized
@@ -763,6 +784,7 @@ class HomeTerminalTab(CustomTab):
         if first_init or prev.rules != state.rules or prev.updated != state.updated or rules_stock_changed:
             self._dirty["rules"] = True
         self.state = state
+        self._state_version = version
         self.pages.setEnabled(True)
         self.refresh.setEnabled(True)
         self.tabs.set_count("details", len(state.pending) or None)
@@ -773,11 +795,11 @@ class HomeTerminalTab(CustomTab):
 
     def _sync_dialog_state(self, account: str) -> None:
         try:
-            state = self.store.read()
+            version, state = self.terminal.read_snapshot()
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return
         if state.account == account and state != self.state:
-            self._apply_state(state)
+            self._apply_state(state, version=version)
 
     def _populate_plan_table(self, table: Table, plan: Plan, primary_key: int | None = None) -> None:
         production = plan.production
@@ -949,8 +971,21 @@ class HomeTerminalTab(CustomTab):
             maximum=MAX_EQUIP_QUANTITY,
             steps=(1, 5, 10, 50),
             account=account,
-            max_value=lambda verify, k=key: self.state.max_craftable(k, kind="equip", verify_output=verify),
-            build_plan=lambda qty, verify, k=key: self.state.preview(k, qty, kind="equip", verify_output=verify),
+            max_value=lambda verify, k=key: self.terminal.max_craftable(
+                k,
+                state=self.state,
+                snapshot=self._current_snapshot(),
+                kind="equip",
+                verify_output=verify,
+            ),
+            build_plan=lambda qty, verify, k=key: self.terminal.preview(
+                k,
+                qty,
+                state=self.state,
+                snapshot=self._current_snapshot(),
+                kind="equip",
+                verify_output=verify,
+            ),
             verify_default=True,
             before_table=add_recipe_header,
         )
@@ -1045,13 +1080,13 @@ class HomeTerminalTab(CustomTab):
             if dialog.exec():
                 selected_key = key if key is not None else (choices.currentData() if choices is not None else None)
                 if selected_key is not None:
-                    with self.store.edit(account=account) as state:
-                        state.rules[selected_key] = Rule(
-                            int(threshold.value()), int(quantity.value()), enabled.isChecked(), kiln.isChecked()
-                        )
-            elif dialog.choice == "delete":
-                with self.store.edit(account=account) as state:
-                    state.rules.pop(key, None)
+                    self.terminal.set_rule(
+                        selected_key,
+                        Rule(int(threshold.value()), int(quantity.value()), enabled.isChecked(), kiln.isChecked()),
+                        account=account,
+                    )
+            elif dialog.choice == "delete" and key is not None:
+                self.terminal.delete_rule(key, account=account)
             self._tick()
         except (OSError, ValueError) as error:
             self.message.setText(str(error))
@@ -1100,11 +1135,22 @@ class HomeTerminalTab(CustomTab):
             maximum=MAX_QUANTITY,
             steps=(1, 10, 100, 1000),
             account=account,
-            max_value=lambda verify, k=key, box=kiln: self.state.max_craftable(
-                k, kind="item", verify_output=verify, kiln=box.isChecked() if verify else False
+            max_value=lambda verify, k=key, box=kiln: self.terminal.max_craftable(
+                k,
+                state=self.state,
+                snapshot=self._current_snapshot(),
+                kind="item",
+                verify_output=verify,
+                kiln=box.isChecked() if verify else False,
             ),
-            build_plan=lambda qty, verify, k=key, box=kiln: self.state.preview(
-                k, qty, kind="item", verify_output=verify, kiln=box.isChecked() if verify else False
+            build_plan=lambda qty, verify, k=key, box=kiln: self.terminal.preview(
+                k,
+                qty,
+                state=self.state,
+                snapshot=self._current_snapshot(),
+                kind="item",
+                verify_output=verify,
+                kiln=box.isChecked() if verify else False,
             ),
             verify_default=True,
             primary_key=key,
@@ -1129,8 +1175,14 @@ class HomeTerminalTab(CustomTab):
 
     def _submit(self, key, quantity, kiln=False, *, kind=None, verify_output=True, account=None):
         try:
-            with self.store.edit(account=self.state.account if account is None else account) as state:
-                state.request(key, quantity, kind=kind, kiln=kiln, verify_output=verify_output)
+            self.terminal.add_request(
+                key,
+                quantity,
+                account=self.state.account if account is None else account,
+                kind=kind,
+                kiln=kiln,
+                verify_output=verify_output,
+            )
         except BlockingIOError:
             self.message.setText(self.tr("请先停止正在运行的任务。"))
             return
@@ -1144,7 +1196,7 @@ class HomeTerminalTab(CustomTab):
         if self._task_active():
             self.message.setText(self.tr("请先停止正在运行的任务。"))
             return
-        req = next((r for r in self.store.read().requests if r.id == request_id), None)
+        req = next((r for r in self.terminal.read().requests if r.id == request_id), None)
         if req is None:
             self._tick(force=True)
             return
@@ -1168,8 +1220,7 @@ class HomeTerminalTab(CustomTab):
                 if self._task_active():
                     self.message.setText(self.tr("请先停止正在运行的任务。"))
                     return
-                with self.store.edit(account=account) as state:
-                    state.cancel_request(request_id)
+                self.terminal.cancel_request(request_id, account=account)
                 self._tick(force=True)
         except BlockingIOError:
             self.message.setText(self.tr("请先停止正在运行的任务。"))
@@ -1197,8 +1248,7 @@ class HomeTerminalTab(CustomTab):
                 if self._task_active():
                     self.message.setText(self.tr("请先停止正在运行的任务。"))
                     return
-                with self.store.edit(account=account) as state:
-                    state.cancel_pending()
+                self.terminal.cancel_pending(account=account)
                 self._tick(force=True)
         except BlockingIOError:
             self.message.setText(self.tr("请先停止正在运行的任务。"))
@@ -1225,7 +1275,7 @@ class HomeTerminalTab(CustomTab):
 
     def _review_uncertain(self):
         account = self.state.account
-        pending = list(self.store.read().uncertain)
+        pending = list(self.terminal.read().uncertain)
         if not pending:
             return True
         names = [self.equip_names[u.target] if u.recipe_kind == "forge" else self._item_name(u.target) for u in pending]
@@ -1249,11 +1299,9 @@ class HomeTerminalTab(CustomTab):
         try:
             if not dialog.exec() or not self._ready():
                 return False
-            with self.store.edit(account=account) as state:
-                if state.uncertain != pending:
-                    self.message.setText(self.tr("运行记录已变化，请重新核对。"))
-                    return False
-                state.clear_uncertain()
+            if not self.terminal.clear_uncertain(account=account, expected=pending):
+                self.message.setText(self.tr("运行记录已变化，请重新核对。"))
+                return False
             return True
         finally:
             dialog.deleteLater()
@@ -1280,12 +1328,12 @@ class HomeTerminalTab(CustomTab):
                 return
             self._track_update(task)
             if not self._active(task):
-                task.requested_store = self.store
+                task.requested_terminal = self.terminal
                 start_task(task, self)
             self._page(self.tabs.current_key())
             self.timer.start()
         except Exception as error:
-            task.requested_store = None
+            task.requested_terminal = None
             self._updating = None
             self.message.setText(str(error))
 

@@ -8,12 +8,11 @@ from dataclasses import replace
 from src.account.store import account_key
 from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
+from src.data.home_tabs import item_output_tabs
 from src.data.page import Page
 from src.home.forge import ForgeTargetingOccupiedError
+from src.home.home_terminal import home_terminal
 from src.home.orders.board import OrderBoard
-from src.home.planner import item_output_tabs
-from src.home.scheduler import TerminalScheduler
-from src.home.terminal import terminal_store
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.map_location import locate_player
 from src.patrol import Patrol, PatrolPoint, PatrolScheduler
@@ -161,8 +160,12 @@ class SuperQueueTask(BaseRouteTask):
         self.queue.dirty = False
 
     @property
+    def home_terminal(self):
+        return home_terminal
+
+    @property
     def home_store(self):
-        return terminal_store
+        return self.home_terminal.store
 
     def _member_tasks(self):
         if not any(m.kind == "task" for m in self.queue.members.values()):
@@ -181,7 +184,7 @@ class SuperQueueTask(BaseRouteTask):
         state = self.queue.state
         if not self._uses_home():
             return False
-        ledger = self.home_store.read()
+        ledger = self.home_terminal.read()
         if ledger.account != state.plan.account:
             raise ReviewRequired(self.tr("请核对账号与家园终端的归属。"))
         self.blocked.clear()
@@ -252,13 +255,11 @@ class SuperQueueTask(BaseRouteTask):
         self.blocked.clear()
         self.skip_id = ""
         self.wait_message = ""
-        ledger = self.home_store.read() if self._uses_home() else None
+        ledger = self.home_terminal.read() if self._uses_home() else None
         if ledger and ledger.account != plan.account:
             try:
-                with self.home_store.edit() as ledger:
-                    resolve_ledger_accounts(ledger)
-                    if ledger.account != plan.account:
-                        ledger.bind_empty(plan.account)
+                self.home_terminal.bind_empty(plan.account, resolve_accounts=resolve_ledger_accounts)
+                ledger = self.home_terminal.read()
             except ValueError as exc:
                 raise ReviewRequired(self.tr("请核对账号与家园终端的归属。")) from exc
         # Queued orders bypass HomeOrderTask on restart. Invalidate only the inherited
@@ -266,11 +267,11 @@ class SuperQueueTask(BaseRouteTask):
         if plan.production and ledger and ledger.deliver_after:
             if ledger.running:
                 delivery_tabs = {tab for key in ledger.delivery for tab in item_output_tabs(key)}
-                with self.home_store.edit(account=plan.account) as current:
+                with self.home_terminal.edit(account=plan.account) as current:
                     if current.updated == ledger.updated and current.deliver_after:
                         current.mark_tabs_stale(delivery_tabs)
             elif ledger.pending or not ledger.ready_to_deliver:
-                with self.home_store.edit(account=plan.account) as current:
+                with self.home_terminal.edit(account=plan.account) as current:
                     if current.updated == ledger.updated and current.deliver_after:
                         current.mark_stale()
         self._publish()
@@ -384,14 +385,13 @@ class SuperQueueTask(BaseRouteTask):
     def _execute(self, ctx):
         m = ctx.member
         if m.kind == "order":
-            with terminal_store.edit() as state:
-                added = state.queue_order(
-                    m.id,
-                    int(m.target),
-                    m.options.get("quantity", 1),
-                    kiln=m.options.get("kiln", False),
-                    verify_output=m.options.get("verify_output", True),
-                )
+            added = self.home_terminal.queue_order(
+                m.id,
+                int(m.target),
+                m.options.get("quantity", 1),
+                kiln=m.options.get("kiln", False),
+                verify_output=m.options.get("verify_output", True),
+            )
             return Done() if added else Done("pending")
         if m.kind == "task":
             return ctx.task()
@@ -412,14 +412,15 @@ class SuperQueueTask(BaseRouteTask):
         return ctx.result or Done()
 
     def _produce(self, ctx):
-        state = terminal_store.read()
+        state = self.home_terminal.read()
         self._prepare_member()
         if state.ready_to_deliver:
             ctx.replay_checkpoint = None
-            submit_reserved_orders(self, OrderBoard(self), terminal_store)
+            submit_reserved_orders(self, OrderBoard(self), self.home_terminal)
             return Done()
         try:
-            visit = TerminalScheduler(self, terminal_store).advance(
+            visit = self.home_terminal.advance(
+                self,
                 threshold=ctx.queue.state.plan.threshold,
                 should_yield=ctx.should_yield,
                 include_equipment=True,
@@ -429,7 +430,7 @@ class SuperQueueTask(BaseRouteTask):
         if visit.blocked or (not visit.progressed and not visit.check_at and state.deliver_after):
             # Gathering and harvest can change the backpack without updating the ledger.
             # Recheck once after backoff, unless another member already supplied a fresh scan.
-            with terminal_store.edit() as current:
+            with self.home_terminal.edit() as current:
                 if current.ready_to_deliver:
                     # The new scan satisfied the reservation. Leave it valid for the board visit.
                     return Done()

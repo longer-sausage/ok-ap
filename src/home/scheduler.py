@@ -8,22 +8,15 @@ from dataclasses import dataclass, field, replace
 from src.data.home_buildings import HomeBuilding
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import FOOD_PRIORITIES, PARTICLE_IDS, output_ids
-from src.home.crafter import BuildingSession, EnqueueResult, EnqueueStatus, OrdinaryCrafter
+from src.data.home_tabs import PARTICLES, REGULAR_TABS, TabKey, item_output_tabs, recipe_input_tabs
+from src.home.crafter import EnqueueResult, EnqueueStatus, OrdinaryCrafter
 from src.home.forge import ForgeTargetingOccupiedError
-from src.home.planner import (
-    PARTICLES,
-    REGULAR_TABS,
-    ExecutionPlan,
-    PlannedJob,
-    TabKey,
-    item_output_tabs,
-    plan_orders,
-    recipe_input_tabs,
-)
+from src.home.planner import ExecutionPlan, PlannedJob, plan_orders
+from src.home.planning import plan_state_execution, still_needed_verified
 from src.home.production import QUEUE_CAPACITY, BatchUnconfirmed
 from src.home.reading import HomeReadError
+from src.home.session import HomeGameSession
 from src.home.terminal import MAX_QUANTITY, ScanOutcome, TerminalState, terminal_store
-from src.home.verifier import HomeVerifier
 
 
 @dataclass(frozen=True)
@@ -46,12 +39,20 @@ class _DispatchOutcome:
 class TerminalScheduler:
     """Schedule item and equipment waves with merged tab verification and Super Queue yielding."""
 
-    def __init__(self, task, store=terminal_store):
+    def __init__(
+        self,
+        task,
+        store=terminal_store,
+        *,
+        session: HomeGameSession | None = None,
+        issued: set[int] | None = None,
+    ):
         self.store = store
-        self.issued: set[int] = set()
+        self.issued: set[int] = set() if issued is None else issued
         self.task = task
-        self.buildings = BuildingSession.for_task(task)
-        self.verifier = HomeVerifier(task)
+        self.session = HomeGameSession(task) if session is None else session
+        self.buildings = self.session.buildings
+        self.verifier = self.session.verifier
 
     def _index(self, jobs: list[PlannedJob], *, exhaustive: bool = False) -> Counter[HomeBuilding]:
         needed = {b for job in jobs for b in job.buildings}
@@ -104,7 +105,7 @@ class TerminalScheduler:
         with self.store.edit(account=state.account) as current:
             if self._wave_changed(current, state):
                 raise HomeReadError(self.task.tr("运行记录已变化，请重新核对。"))
-            outcome = current.apply_full_scan(scan.bag_counts)
+            outcome = current.apply_full_scan(scan.bag_counts, still_needed=still_needed_verified)
             if replenish:
                 current.replenish(self.issued)
             current.issued = sorted(self.issued) if current.has_item_work else []
@@ -145,6 +146,7 @@ class TerminalScheduler:
                 scan.bag_counts,
                 scan.equip_counts,
                 full_regular=scan.full_regular,
+                still_needed=still_needed_verified,
             )
             if replenish and scan.full_regular:
                 current.replenish(self.issued)
@@ -182,6 +184,7 @@ class TerminalScheduler:
         with self.store.edit() as current:
             current.order(plan.targets + plan.kept, kiln=kiln, followup=accepted if followup else ())
             current.replenish(self.issued)
+            current.issued = sorted(self.issued) if current.has_item_work else []
         return len(accepted)
 
     @staticmethod
@@ -430,7 +433,8 @@ class TerminalScheduler:
         has_forge = include_equipment and any(b.recipe_kind == "forge" and b.verify_output for b in scoped)
         running_items = {b.target for b in scoped if b.recipe_kind == "item" and b.verify_output}
         replan_targets = {
-            j.target for j in state.plan_execution(include_equipment=include_equipment, check_freshness=False).jobs
+            j.target
+            for j in plan_state_execution(state, include_equipment=include_equipment, check_freshness=False).jobs
         }
         if not has_forge and (not running_items or not (running_items <= replan_targets)):
             return False
@@ -610,7 +614,7 @@ class TerminalScheduler:
             now = time.time()
             if all(not b.verify_output and b.eta_at > now for b in active_running):
                 cooling = {HomeBuilding(b.building) for b in active_running}
-                probe = state.plan_execution(include_equipment=include_equipment, check_freshness=False)
+                probe = plan_state_execution(state, include_equipment=include_equipment, check_freshness=False)
                 if any(not set(j.buildings) <= cooling for j in probe.jobs):
                     cooling_buildings = cooling
             if not cooling_buildings:
@@ -638,7 +642,7 @@ class TerminalScheduler:
         refreshed_short_rids: set[str] = set()
         skipped_recipes: set[tuple[str, int, str]] = set()
         for _ in range(32):
-            plan = state.plan_execution(include_equipment=include_equipment)
+            plan = plan_state_execution(state, include_equipment=include_equipment)
             if plan.needed_fresh_tabs:
                 if plan.needed_fresh_tabs >= REGULAR_TABS and not plan.needed_equip_ids:
                     state, _ = self._scan_full(state, replenish=True)

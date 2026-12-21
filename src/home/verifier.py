@@ -5,9 +5,9 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 
 from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
+from src.data.home_tabs import REGULAR_TABS, TabKey, equip_tab_key
 from src.home.harvest import claim_home
 from src.home.inventory import HomeInventory
-from src.home.planner import REGULAR_TABS, TabKey, equip_tab_key
 
 
 @dataclass(frozen=True, slots=True)

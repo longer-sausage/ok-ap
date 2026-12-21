@@ -5,20 +5,20 @@ import math
 import os
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import RLock
-from typing import Literal
+from typing import Literal, Protocol
 from uuid import uuid4
 
 from PySide6.QtCore import QLockFile
 
 from src.core.user_data import HOME_TERMINAL_FILE
 from src.data.home_buildings import HomeBuilding
-from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID, FORGING_RECIPES
+from src.data.home_forging import EQUIPMENT_TARGETS_BY_ID
 from src.data.home_orders import (
     BACKPACK_ITEMS,
     FOOD_PRIORITIES,
@@ -27,30 +27,16 @@ from src.data.home_orders import (
     output_ids,
     stock_count,
 )
-from src.data.home_recipes import FORGING_RECIPES_BY_ID
-from src.home.planner import (
+from src.data.home_recipes import FORGING_RECIPES_BY_ID, ForgingRecipe, HomeRecipe
+from src.data.home_tabs import (
     PARTICLES,
     REGULAR_TABS,
-    ExecutionPlan,
     Order,
-    Plan,
-    PlannedJob,
-    RequestSpec,
     TabKey,
     bag_tab_items,
-    build_execution_plan,
     equip_tab_key,
     item_output_tabs,
     item_tab_key,
-    max_equipment_quantity,
-    max_item_quantity,
-    max_ready_equipment_quantity,
-    max_ready_item_quantity,
-    plan_equipment,
-    plan_equipment_direct,
-    plan_forging,
-    plan_item_direct,
-    plan_items,
     recipe_input_tabs,
 )
 
@@ -81,6 +67,46 @@ def _decode_tab(raw: str) -> TabKey:
     if kind == "equip" and num in _VALID_EQUIP_SLOTS:
         return ("equip", num)
     raise ValueError(f"Invalid tab key: {raw!r}")
+
+
+class StartJob(Protocol):
+    """Read-only structural view of a planned job required to reserve or confirm a batch start."""
+
+    @property
+    def recipe_kind(self) -> Literal["item", "forge"]: ...
+
+    @property
+    def target(self) -> int: ...
+
+    @property
+    def recipe_id(self) -> int: ...
+
+    @property
+    def recipe_key(self) -> str: ...
+
+    @property
+    def request_ids(self) -> tuple[str, ...]: ...
+
+    @property
+    def verify_output(self) -> bool: ...
+
+    @property
+    def seconds_per_unit(self) -> int: ...
+
+    @property
+    def delivery_capped(self) -> bool: ...
+
+    @property
+    def inputs(self) -> tuple[tuple[int, int], ...]: ...
+
+    @property
+    def verify_tabs(self) -> frozenset[TabKey]: ...
+
+    @property
+    def recipe(self) -> HomeRecipe | ForgingRecipe: ...
+
+
+StillNeededFn = Callable[["TerminalState"], tuple[set[int], set[int]]]
 
 
 @dataclass(slots=True)
@@ -117,20 +143,6 @@ class CraftRequest:
     def remaining(self) -> int:
         progress = self.done if self.verify_output else self.queued
         return max(0, self.quantity - progress)
-
-    def to_spec(self) -> RequestSpec:
-        return RequestSpec(
-            id=self.id,
-            kind=self.kind,
-            target=self.target,
-            remaining=self.remaining,
-            verify_output=self.verify_output,
-            kiln=self.kiln,
-            awaiting_baseline=self.awaiting_baseline,
-            baseline=self.baseline,
-            locked_recipes=tuple(self.locked_recipes),
-            source=self.source,
-        )
 
 
 @dataclass(slots=True)
@@ -423,7 +435,7 @@ class TerminalState:
                 keys.update(output_ids(req.target))
         return keys
 
-    def cancel_request(self, request_id: str) -> bool:
+    def cancel_request(self, request_id: str, *, still_needed: StillNeededFn | None = None) -> bool:
         """Cancel one pending request and prune batches/reservations belonging exclusively to it."""
         target_req = next((r for r in self.requests if r.id == request_id), None)
         if target_req is None:
@@ -512,7 +524,7 @@ class TerminalState:
         self.request_base = Counter({k: v for k, v in self.request_base.items() if k in retained})
 
         pending_ids = {r.id for r in self.requests}
-        needed_items, needed_equips = self._still_needed_verified()
+        needed_items, needed_equips = self._resolve_still_needed(still_needed)
 
         kept_running: list[RunningBatch] = []
         for batch in self.running:
@@ -522,10 +534,8 @@ class TerminalState:
                 if any(rid in pending_ids for rid in batch.request_ids):
                     kept_running.append(batch)
                 continue
-            still_needed = (
-                batch.target in needed_items if batch.recipe_kind == "item" else batch.target in needed_equips
-            )
-            if still_needed and (not had_rids or any(rid in pending_ids for rid in batch.request_ids)):
+            needed = batch.target in needed_items if batch.recipe_kind == "item" else batch.target in needed_equips
+            if needed and (not had_rids or any(rid in pending_ids for rid in batch.request_ids)):
                 kept_running.append(batch)
         self.running = kept_running
 
@@ -540,8 +550,8 @@ class TerminalState:
                 else:
                     removed_uncertain.append(u)
                 continue
-            still_needed = u.target in needed_items if u.recipe_kind == "item" else u.target in needed_equips
-            if still_needed and (not had_rids or any(rid in pending_ids for rid in u.request_ids)):
+            needed = u.target in needed_items if u.recipe_kind == "item" else u.target in needed_equips
+            if needed and (not had_rids or any(rid in pending_ids for rid in u.request_ids)):
                 kept_uncertain.append(u)
             else:
                 removed_uncertain.append(u)
@@ -612,7 +622,7 @@ class TerminalState:
             return min(b.eta_at for b in unverified)
         return 0.0
 
-    def reserve_start(self, job: PlannedJob, building: HomeBuilding, count: int) -> UncertainBatch:
+    def reserve_start(self, job: StartJob, building: HomeBuilding, count: int) -> UncertainBatch:
         """Freeze the pre-click inventory and persist an unconfirmed start before clicking Start."""
         if job.verify_output and self.wave_stock is None:
             self.wave_stock = self.stock.copy()
@@ -666,7 +676,7 @@ class TerminalState:
                     req.recipe = job.recipe_key
         return entry
 
-    def _record_queued(self, job: PlannedJob, count: int) -> None:
+    def _record_queued(self, job: StartJob, count: int) -> None:
         """Credit confirmed enqueued units to matching target requests in FIFO order."""
         if count <= 0:
             return
@@ -697,7 +707,7 @@ class TerminalState:
         self,
         uncertain_id: str,
         *,
-        job: PlannedJob,
+        job: StartJob,
         building: HomeBuilding,
         slot: int,
         count: int,
@@ -948,89 +958,30 @@ class TerminalState:
                 base = max(base, count - open_done) if has_open else count
             self.request_base[equip_id] = base
 
-    def _still_needed_verified(self) -> tuple[set[int], set[int]]:
-        """Return ``(needed_item_keys, needed_equip_ids)`` for open verified requests in FIFO order."""
-        needed_items: set[int] = set()
-        needed_equips: set[int] = set()
-        verified = sorted((r for r in self.pending if r.verify_output), key=lambda r: 0 if r.source == "board" else 1)
-        if not verified:
-            return needed_items, needed_equips
+    def _resolve_still_needed(self, still_needed: StillNeededFn | None) -> tuple[set[int], set[int]]:
+        """Resolve verified targets that still need active batches.
 
-        available = self.stock - self.delivery
-        available[PARTICLES] = sum(available[pid] for pid in PARTICLE_IDS)
-        equip_by_id = {r.id: r for r in verified if r.kind == "equip"}
-        pre_equip_stock: dict[str, Counter[int]] = {}
-        ready_equips: set[str] = set()
-
-        idx = 0
-        while idx < len(verified):
-            req = verified[idx]
-            if req.kind == "item":
-                run_end = idx + 1
-                while run_end < len(verified) and verified[run_end].kind == "item":
-                    run_end += 1
-                run = verified[idx:run_end]
-                idx = run_end
-                for kiln in {r.kiln for r in run}:
-                    orders = [Order(r.target, r.remaining) for r in run if r.kiln == kiln]
-                    plan = plan_items(orders, available, kiln=kiln)
-                    needed_items.update(plan.production.keys())
-                    available -= plan.used
-                continue
-
-            idx += 1
-            needed_equips.add(req.target)
-            pre_equip_stock[req.id] = available.copy()
-            target = EQUIPMENT_TARGETS_BY_ID[req.target]
-            recipe = None
-            if req.recipe and req.recipe not in req.locked_recipes:
-                recipe = FORGING_RECIPES.get(req.recipe)
-            if recipe is None:
-                cand = next((c for c in target.candidates if c.recipe_key not in req.locked_recipes), None)
-                recipe = cand.recipe if cand is not None else None
-            if recipe is not None:
-                plan = plan_forging(recipe, req.remaining, available)
-                needed_items.update(plan.production.keys())
-                if not plan.missing and not plan.production:
-                    ready_equips.add(req.id)
-                available -= plan.used
-                spent_particles = sum(plan.used.get(pid, 0) for pid in PARTICLE_IDS)
-                available[PARTICLES] = max(0, available[PARTICLES] - spent_particles)
-
-        # Keep active intermediate batches linked to still-pending equipment requests until their stock is ready,
-        # even when fallback candidates or spent raw ore would make plan_forging prefer another slot option.
-        for active_batch in (*self.running, *self.uncertain):
-            if not active_batch.verify_output or active_batch.recipe_kind != "item":
-                continue
-            item_id = active_batch.target
-            if item_id in needed_items:
-                continue
-            for rid in active_batch.request_ids:
-                req = equip_by_id.get(rid)
-                if req is None or rid in ready_equips:
-                    continue
-                req_stock = pre_equip_stock.get(rid, available)
-                target = EQUIPMENT_TARGETS_BY_ID[req.target]
-                recipes_to_check = []
-                if req.recipe and req.recipe not in req.locked_recipes and req.recipe in FORGING_RECIPES:
-                    recipes_to_check.append(FORGING_RECIPES[req.recipe])
-                else:
-                    recipes_to_check.extend(
-                        c.recipe for c in target.candidates if c.recipe_key not in req.locked_recipes
-                    )
-                for recipe in recipes_to_check:
-                    req_per_craft = next(
-                        (
-                            opt.count
-                            for slot in recipe.ingredients
-                            for opt in slot.options
-                            if opt.item.item_id == item_id
-                        ),
-                        0,
-                    )
-                    if req_per_craft > 0 and req_stock[item_id] < req_per_craft:
-                        needed_items.add(item_id)
-                        break
+        Callers operating on ledgers that may contain intermediate-item batches must pass
+        ``still_needed=still_needed_verified`` (from ``src.home.planning``). When omitted,
+        direct pending request targets are used and batches linked to another still-pending
+        verified request raise instead of being silently pruned.
+        """
+        if still_needed is not None:
+            return still_needed(self)
+        needed_items = {r.target for r in self.item_requests if r.verify_output}
+        needed_equips = {r.target for r in self.equip_requests if r.verify_output}
+        pending_by_id = {r.id: r for r in self.pending if r.verify_output}
+        if any(
+            b.verify_output
+            and b.recipe_kind == "item"
+            and b.target not in needed_items
+            and any(
+                (req := pending_by_id.get(rid)) is not None and (req.kind == "equip" or req.target != b.target)
+                for rid in b.request_ids
+            )
+            for b in (*self.running, *self.uncertain)
+        ):
+            raise ValueError("still_needed callback is required when active intermediate item batches exist")
         return needed_items, needed_equips
 
     def apply_tab_scan(
@@ -1041,6 +992,7 @@ class TerminalState:
         *,
         full_regular: bool = False,
         now: float | None = None,
+        still_needed: StillNeededFn | None = None,
     ) -> ScanOutcome:
         """Apply a full or partial tab scan to the ledger without corrupting unscanned tabs."""
         scanned_tabs = set(REGULAR_TABS) if full_regular else set(tabs)
@@ -1123,7 +1075,7 @@ class TerminalState:
             if board_tabs <= self.tab_updated.keys():
                 self._reconcile_board()
 
-        needed_items, needed_equips = self._still_needed_verified()
+        needed_items, needed_equips = self._resolve_still_needed(still_needed)
         pending_ids = {r.id for r in self.requests}
 
         kept_running: list[RunningBatch] = []
@@ -1173,13 +1125,30 @@ class TerminalState:
             remaining_running=len(self.running),
         )
 
-    def apply_full_scan(self, counts: dict[int, int] | Counter[int], *, now: float | None = None) -> ScanOutcome:
+    def apply_full_scan(
+        self,
+        counts: dict[int, int] | Counter[int],
+        *,
+        now: float | None = None,
+        still_needed: StillNeededFn | None = None,
+    ) -> ScanOutcome:
         """Commit a complete regular backpack scan (all 5 categories + elemental particles)."""
-        return self.apply_tab_scan(REGULAR_TABS, bag_counts=counts, full_regular=True, now=now)
+        return self.apply_tab_scan(
+            REGULAR_TABS,
+            bag_counts=counts,
+            full_regular=True,
+            now=now,
+            still_needed=still_needed,
+        )
 
-    def snapshot(self, counts: dict[int, int] | Counter[int]) -> list[RunningBatch]:
+    def snapshot(
+        self,
+        counts: dict[int, int] | Counter[int],
+        *,
+        still_needed: StillNeededFn | None = None,
+    ) -> list[RunningBatch]:
         """Convenience alias for a full regular scan returning remaining running batches."""
-        self.apply_full_scan(counts)
+        self.apply_full_scan(counts, still_needed=still_needed)
         return list(self.running)
 
     def replenish(self, issued: set[int]) -> None:
@@ -1262,101 +1231,6 @@ class TerminalState:
         self.delivery -= Counter({order.item: order.quantity})
         self.mark_stale()
 
-    def plan_execution(
-        self,
-        *,
-        particles: int | None = None,
-        include_equipment: bool = True,
-        check_freshness: bool = True,
-        forge_wave_limit: int | None = 4,
-    ) -> ExecutionPlan:
-        specs = [r.to_spec() for r in self.pending]
-        return build_execution_plan(
-            specs,
-            self.stock,
-            self.delivery,
-            tab_fresh=self.is_tab_fresh if check_freshness else (lambda _: True),
-            equip_fresh=self.is_equip_fresh if check_freshness else (lambda _: True),
-            particles=particles,
-            include_equipment=include_equipment,
-            forge_wave_limit=forge_wave_limit,
-            check_freshness=check_freshness,
-            delivery_needs_fresh=bool(self.deliver_after or self.delivery_kiln is not None),
-        )
-
-    def _available_stock(
-        self,
-        *,
-        exclude_request_id: str | None = None,
-        for_equipment: bool = False,
-    ) -> Counter[int]:
-        specs = [r.to_spec() for r in self.pending if r.id != exclude_request_id]
-        planned = build_execution_plan(
-            specs,
-            self.stock,
-            self.delivery,
-            tab_fresh=lambda _: True,
-            equip_fresh=lambda _: True,
-            include_equipment=True,
-            forge_wave_limit=None,
-            check_freshness=False,
-            reserve_full_equipment=True,
-        )
-        available = self.stock - self.delivery - planned.used
-        particle_pool = max(
-            0,
-            sum(available[pid] for pid in PARTICLE_IDS) - planned.used.get(PARTICLES, 0),
-        )
-        if for_equipment:
-            for pid in PARTICLE_IDS:
-                available[pid] = min(available[pid], particle_pool)
-        else:
-            available[PARTICLES] = particle_pool
-        return available
-
-    def preview(
-        self,
-        target: int,
-        quantity: int,
-        *,
-        kind: Literal["item", "equip"] = "item",
-        verify_output: bool = True,
-        kiln: bool = False,
-        exclude_request_id: str | None = None,
-    ) -> Plan:
-        available = self._available_stock(
-            exclude_request_id=exclude_request_id,
-            for_equipment=(kind == "equip"),
-        )
-        if kind == "equip":
-            if verify_output:
-                return plan_equipment(target, quantity, available)
-            return plan_equipment_direct(target, quantity, available)
-        if verify_output:
-            return plan_items([Order(target, quantity)], available, kiln=kiln)
-        return plan_item_direct(target, quantity, available)
-
-    def max_craftable(
-        self,
-        target: int,
-        *,
-        kind: Literal["item", "equip"] = "item",
-        verify_output: bool = True,
-        kiln: bool = False,
-        exclude_request_id: str | None = None,
-    ) -> int:
-        available = self._available_stock(
-            exclude_request_id=exclude_request_id,
-            for_equipment=(kind == "equip"),
-        )
-        if kind == "equip":
-            if verify_output:
-                return max_equipment_quantity(target, available, limit=MAX_EQUIP_QUANTITY)
-            return max_ready_equipment_quantity(target, available, limit=MAX_EQUIP_QUANTITY)
-        if verify_output:
-            return max_item_quantity(target, available, kiln=kiln, limit=MAX_QUANTITY)
-        return max_ready_item_quantity(target, available, limit=MAX_QUANTITY)
-
     def cancel_pending(self) -> None:
         self.requests.clear()
         self.request_base.clear()
@@ -1386,87 +1260,207 @@ def _valid_ts(v) -> bool:
     return type(v) in (int, float) and math.isfinite(v) and v >= 0
 
 
+def _valid_tab(tab) -> bool:
+    return (
+        isinstance(tab, tuple)
+        and len(tab) == 2
+        and type(tab[1]) is int
+        and ((tab[0] == "bag" and tab[1] in _VALID_BAG_TABS) or (tab[0] == "equip" and tab[1] in _VALID_EQUIP_SLOTS))
+    )
+
+
+def _clone_state(state: TerminalState) -> TerminalState:
+    return TerminalState(
+        updated=state.updated,
+        stale=state.stale,
+        tab_updated=dict(state.tab_updated),
+        equip_updated=dict(state.equip_updated),
+        stock=Counter(state.stock),
+        equip_stock=dict(state.equip_stock),
+        delta=Counter(state.delta),
+        wave_stock=Counter(state.wave_stock) if state.wave_stock is not None else None,
+        request_base=Counter(state.request_base),
+        rules={k: Rule(v.threshold, v.quantity, v.enabled, v.kiln) for k, v in state.rules.items()},
+        requests=[
+            CraftRequest(
+                target=r.target,
+                quantity=r.quantity,
+                source=r.source,
+                kind=r.kind,
+                queued=r.queued,
+                done=r.done,
+                verify_output=r.verify_output,
+                kiln=r.kiln,
+                owner=r.owner,
+                baseline=r.baseline,
+                awaiting_baseline=r.awaiting_baseline,
+                locked_recipes=list(r.locked_recipes),
+                status=r.status,
+                recipe=r.recipe,
+                id=r.id,
+            )
+            for r in state.requests
+        ],
+        running=[
+            RunningBatch(
+                recipe_kind=b.recipe_kind,
+                target=b.target,
+                recipe_id=b.recipe_id,
+                building=b.building,
+                slot=b.slot,
+                quantity=b.quantity,
+                started_at=b.started_at,
+                eta_at=b.eta_at,
+                visible_buildings=b.visible_buildings,
+                request_ids=list(b.request_ids),
+                verify_output=b.verify_output,
+                verify_tabs=list(b.verify_tabs),
+                consumed_snapshot=dict(b.consumed_snapshot),
+                id=b.id,
+            )
+            for b in state.running
+        ],
+        uncertain=[
+            UncertainBatch(
+                recipe_kind=u.recipe_kind,
+                target=u.target,
+                recipe_id=u.recipe_id,
+                building=u.building,
+                quantity=u.quantity,
+                request_ids=list(u.request_ids),
+                verify_output=u.verify_output,
+                created_at=u.created_at,
+                id=u.id,
+            )
+            for u in state.uncertain
+        ],
+        delivery=Counter(state.delivery),
+        next_check=state.next_check,
+        issued=list(state.issued),
+        account=state.account,
+        saved_rules={
+            owner: {k: Rule(v.threshold, v.quantity, v.enabled, v.kiln) for k, v in owner_rules.items()}
+            for owner, owner_rules in state.saved_rules.items()
+        },
+        deliver_after=state.deliver_after,
+        delivery_orders=list(state.delivery_orders),
+        delivery_kiln=state.delivery_kiln,
+    )
+
+
 class TerminalStore:
     """Short transactions shared between the Qt thread and executor. Never hold a lock during game I/O."""
 
     def __init__(self, path: Path = HOME_TERMINAL_FILE):
         self.path = path
         self._lock = RLock()
+        self._version = 0
+        self._cached_path: Path | None = None
+        self._cached_bytes: bytes | None = None
+        self._cached_state: TerminalState | None = None
+
+    def _parse_bytes(self, raw: bytes) -> TerminalState:
+        data = json.loads(raw.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("Invalid terminal file")
+        version = data.get("version")
+        if version in (1, 2):
+            # Clean break from legacy v1/v2 ledgers: prompt the user to refresh once.
+            return TerminalState(stale=True)
+        if version != LEDGER_VERSION:
+            raise ValueError("Invalid terminal file")
+
+        try:
+            tab_updated = {_decode_tab(k): v for k, v in data.get("tab_updated", {}).items()}
+            equip_updated = {int(k): v for k, v in data.get("equip_updated", {}).items()}
+            equip_stock = {int(k): v for k, v in data.get("equip_stock", {}).items()}
+            requests = [CraftRequest(**r) for r in data["requests"]]
+            running = [
+                RunningBatch(
+                    recipe_kind=row["recipe_kind"],
+                    target=row["target"],
+                    recipe_id=row["recipe_id"],
+                    building=row["building"],
+                    slot=row["slot"],
+                    quantity=row["quantity"],
+                    started_at=row["started_at"],
+                    eta_at=row["eta_at"],
+                    visible_buildings=row.get("visible_buildings", 1),
+                    request_ids=row.get("request_ids", []),
+                    verify_output=row.get("verify_output", True),
+                    verify_tabs=[_decode_tab(t) for t in row.get("verify_tabs", [])],
+                    consumed_snapshot={int(k): v for k, v in row.get("consumed_snapshot", {}).items()},
+                    id=row.get("id", uuid4().hex),
+                )
+                for row in data.get("running", [])
+            ]
+            uncertain = [UncertainBatch(**row) for row in data.get("uncertain", [])]
+            rules = {int(key): Rule(**value) for key, value in data.get("rules", {}).items()}
+            saved_rules = {
+                owner: {int(key): Rule(**value) for key, value in owner_rules.items()}
+                for owner, owner_rules in data.get("saved_rules", {}).items()
+            }
+            delivery_orders = [Order(**row) for row in data.get("delivery_orders", [])]
+            state = TerminalState(
+                updated=data["updated"],
+                stale=data["stale"],
+                tab_updated=tab_updated,
+                equip_updated=equip_updated,
+                stock=_counts(data["stock"]),
+                equip_stock=equip_stock,
+                delta=_counts(data["delta"]),
+                wave_stock=_counts(data["wave_stock"]) if data.get("wave_stock") is not None else None,
+                request_base=_counts(data.get("request_base", {})),
+                rules=rules,
+                requests=requests,
+                running=running,
+                uncertain=uncertain,
+                delivery=_counts(data["delivery"]),
+                next_check=data.get("next_check", 0.0),
+                issued=data.get("issued", []),
+                account=data.get("account", ""),
+                saved_rules=saved_rules,
+                deliver_after=data.get("deliver_after", 0),
+                delivery_orders=delivery_orders,
+                delivery_kiln=data.get("delivery_kiln"),
+            )
+        except (TypeError, ValueError, KeyError, AttributeError) as error:
+            raise ValueError("Invalid terminal data") from error
+        self._validate(state)
+        state.requests = state.pending
+        return state
+
+    def read_snapshot(self) -> tuple[int, TerminalState]:
+        """Return ``(version, isolated_state)`` reusing the parsed snapshot whenever file bytes match."""
+        with self._lock:
+            path = self.path
+            try:
+                raw = path.read_bytes()
+            except FileNotFoundError:
+                if self._cached_bytes is not None or self._cached_path != path:
+                    self._cached_path = path
+                    self._cached_bytes = None
+                    self._cached_state = None
+                    self._version += 1
+                return self._version, TerminalState()
+            if path == self._cached_path and raw == self._cached_bytes and self._cached_state is not None:
+                return self._version, _clone_state(self._cached_state)
+            try:
+                state = self._parse_bytes(raw)
+            except Exception:
+                self._cached_path = None
+                self._cached_bytes = None
+                self._cached_state = None
+                self._version += 1
+                raise
+            self._cached_path = path
+            self._cached_bytes = raw
+            self._cached_state = _clone_state(state)
+            self._version += 1
+            return self._version, state
 
     def read(self) -> TerminalState:
-        with self._lock:
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                return TerminalState()
-            if not isinstance(data, dict):
-                raise ValueError("Invalid terminal file")
-            version = data.get("version")
-            if version in (1, 2):
-                # Clean break from legacy v1/v2 ledgers: prompt the user to refresh once.
-                return TerminalState(stale=True)
-            if version != LEDGER_VERSION:
-                raise ValueError("Invalid terminal file")
-
-            try:
-                tab_updated = {_decode_tab(k): v for k, v in data.get("tab_updated", {}).items()}
-                equip_updated = {int(k): v for k, v in data.get("equip_updated", {}).items()}
-                equip_stock = {int(k): v for k, v in data.get("equip_stock", {}).items()}
-                requests = [CraftRequest(**r) for r in data["requests"]]
-                running = [
-                    RunningBatch(
-                        recipe_kind=row["recipe_kind"],
-                        target=row["target"],
-                        recipe_id=row["recipe_id"],
-                        building=row["building"],
-                        slot=row["slot"],
-                        quantity=row["quantity"],
-                        started_at=row["started_at"],
-                        eta_at=row["eta_at"],
-                        visible_buildings=row.get("visible_buildings", 1),
-                        request_ids=row.get("request_ids", []),
-                        verify_output=row.get("verify_output", True),
-                        verify_tabs=[_decode_tab(t) for t in row.get("verify_tabs", [])],
-                        consumed_snapshot={int(k): v for k, v in row.get("consumed_snapshot", {}).items()},
-                        id=row.get("id", uuid4().hex),
-                    )
-                    for row in data.get("running", [])
-                ]
-                uncertain = [UncertainBatch(**row) for row in data.get("uncertain", [])]
-                rules = {int(key): Rule(**value) for key, value in data.get("rules", {}).items()}
-                saved_rules = {
-                    owner: {int(key): Rule(**value) for key, value in owner_rules.items()}
-                    for owner, owner_rules in data.get("saved_rules", {}).items()
-                }
-                delivery_orders = [Order(**row) for row in data.get("delivery_orders", [])]
-                state = TerminalState(
-                    updated=data["updated"],
-                    stale=data["stale"],
-                    tab_updated=tab_updated,
-                    equip_updated=equip_updated,
-                    stock=_counts(data["stock"]),
-                    equip_stock=equip_stock,
-                    delta=_counts(data["delta"]),
-                    wave_stock=_counts(data["wave_stock"]) if data.get("wave_stock") is not None else None,
-                    request_base=_counts(data.get("request_base", {})),
-                    rules=rules,
-                    requests=requests,
-                    running=running,
-                    uncertain=uncertain,
-                    delivery=_counts(data["delivery"]),
-                    next_check=data.get("next_check", 0.0),
-                    issued=data.get("issued", []),
-                    account=data.get("account", ""),
-                    saved_rules=saved_rules,
-                    deliver_after=data.get("deliver_after", 0),
-                    delivery_orders=delivery_orders,
-                    delivery_kiln=data.get("delivery_kiln"),
-                )
-            except (TypeError, ValueError, KeyError, AttributeError) as error:
-                raise ValueError("Invalid terminal data") from error
-            self._validate(state)
-            state.requests = state.pending
-            return state
+        return self.read_snapshot()[1]
 
     @staticmethod
     def _validate(state: TerminalState) -> None:
@@ -1484,7 +1478,7 @@ class TerminalStore:
         if (
             not _valid_ts(state.updated)
             or type(state.stale) is not bool
-            or any(not _valid_ts(ts) for ts in state.tab_updated.values())
+            or any(not _valid_tab(tab) or not _valid_ts(ts) for tab, ts in state.tab_updated.items())
             or any(
                 type(k) is not int or k not in EQUIPMENT_TARGETS_BY_ID or not _valid_ts(ts)
                 for k, ts in state.equip_updated.items()
@@ -1564,6 +1558,8 @@ class TerminalStore:
                 or type(b.visible_buildings) is not int
                 or b.visible_buildings <= 0
                 or type(b.verify_output) is not bool
+                or not isinstance(b.verify_tabs, list)
+                or any(not _valid_tab(tab) for tab in b.verify_tabs)
                 or not _valid_ts(b.started_at)
                 or not _valid_ts(b.eta_at)
                 or (
@@ -1680,17 +1676,32 @@ class TerminalStore:
                 "request_base": state.request_base,
                 "delivery": state.delivery,
             }
+            encoded = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
             temp = None
             try:
                 with NamedTemporaryFile(dir=self.path.parent, delete=False) as output:
                     temp = Path(output.name)
-                    output.write(json.dumps(data, separators=(",", ":"), allow_nan=False).encode())
+                    output.write(encoded)
                     output.flush()
                     os.fsync(output.fileno())
                 temp.replace(self.path)
             finally:
                 if temp is not None:
                     temp.unlink(missing_ok=True)
+            self._cached_path = None
+            self._cached_bytes = None
+            self._cached_state = None
+            self._version += 1
+            try:
+                self._validate(state)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                pass
+            else:
+                cached = _clone_state(state)
+                cached.requests = cached.pending
+                self._cached_path = self.path
+                self._cached_bytes = encoded
+                self._cached_state = cached
 
 
 terminal_store = TerminalStore()

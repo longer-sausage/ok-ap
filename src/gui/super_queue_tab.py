@@ -51,7 +51,8 @@ from src.gui.home_item_grid import (
     warm_pinyin_async,
 )
 from src.gui.queue_plan_dialogs import choose_plan_name, confirm_overwrite
-from src.home.terminal import MAX_EQUIP_QUANTITY, MAX_QUANTITY, terminal_store
+from src.home.home_terminal import home_terminal
+from src.home.terminal import MAX_EQUIP_QUANTITY, MAX_QUANTITY
 from src.patrol.store import patrol_store
 from src.route.registry import route_labels
 from src.route.store import RouteStore, route_store
@@ -635,7 +636,7 @@ class SuperQueueTab(CustomTab):
     def _rebind(self, account):
         self._require_idle()
         account = account_key(account)
-        ledger = terminal_store.read()
+        ledger = home_terminal.read()
         old = ledger.account
         if old == account:
             return True
@@ -654,7 +655,7 @@ class SuperQueueTab(CustomTab):
                 return False
         finally:
             dialog.deleteLater()
-        with terminal_store.edit() as current:
+        with home_terminal.edit() as current:
             try:
                 resolve_ledger_accounts(current)
             except ValueError as exc:

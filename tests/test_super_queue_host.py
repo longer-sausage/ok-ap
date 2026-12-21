@@ -34,6 +34,7 @@ from src.gui.account_config_tab import AccountConfigTab
 from src.gui.home_item_grid import SearchableChoiceBox
 from src.gui.super_queue_tab import MemberDialog, SuperQueueTab
 from src.home.forge import ForgeTargetingOccupiedError
+from src.home.home_terminal import HomeTerminal
 from src.home.orders.board import BoardScan
 from src.home.planner import Order, item_verify_tabs
 from src.home.terminal import Rule, RunningBatch, TerminalStore, UncertainBatch, terminal_store
@@ -83,12 +84,13 @@ class QueueFixture(unittest.TestCase):
         self.timing = self.root / "timing.json"
         self.enterContext(patch("src.super_queue.store.QUEUE_TIMING_FILE", self.timing))
         self.home = TerminalStore(self.root / "home.json")
+        self.home_terminal = HomeTerminal(self.home)
         self.enterContext(patch.object(accounts, "_STORE_PATH", str(self.root / "accounts.json")))
         self.enterContext(patch.object(accounts, "_LEGACY_STORE_PATH", str(self.root / "legacy.json")))
         self.enterContext(patch.object(accounts, "_CACHE_MTIME", accounts._UNSET))
         self.enterContext(patch.object(accounts, "_CACHE_DATA", accounts._new_store()))
-        self.enterContext(patch("src.tasks.onetime.super_queue_task.terminal_store", self.home))
-        self.enterContext(patch("src.gui.super_queue_tab.terminal_store", self.home))
+        self.enterContext(patch("src.tasks.onetime.super_queue_task.home_terminal", self.home_terminal))
+        self.enterContext(patch("src.gui.super_queue_tab.home_terminal", self.home_terminal))
         self.executor = Mock(current_task=None, current_job=None, exclusive_owner=None, paused=False, pause_start=None)
         self.executor.device_manager.config = {"preferred": "pc"}
         self.executor.trigger_tasks = []
@@ -231,7 +233,7 @@ class FocusRecoveryCase(QueueFixture):
     def test_ambiguous_start_keeps_reservation_without_replaying_production(self):
         self.host._load(Plan())
 
-        def start_batch(**kwargs):
+        def start_batch(*_args, **_kwargs):
             with self.home.edit() as state:
                 state.snapshot({})
                 req = state.request(ITEM, 2)
@@ -247,11 +249,10 @@ class FocusRecoveryCase(QueueFixture):
                 )
             raise self.lost
 
-        with patch("src.tasks.onetime.super_queue_task.TerminalScheduler") as runner:
-            runner.return_value.advance.side_effect = start_batch
+        with patch.object(self.home_terminal, "advance", side_effect=start_batch) as advance:
             with self.assertRaisesRegex(ReviewRequired, "开工结果不明"):
                 self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
-            runner.return_value.advance.assert_called_once()
+            advance.assert_called_once()
         self.focus.assert_not_called()
         self.assertEqual(self.home.read().uncertain_count("item", ITEM), 2)
 
@@ -761,8 +762,7 @@ class QueueRecoveryCase(QueueFixture):
         q = host.queue
         run = q.acquire(PRODUCTION.id, time.time())
         self.executor.next_frame.return_value = self.detail
-        with patch("src.tasks.onetime.super_queue_task.TerminalScheduler") as runner:
-            advance = runner.return_value.advance
+        with patch.object(self.home_terminal, "advance") as advance:
             advance.side_effect = [PageNotFoundError(), SimpleNamespace(blocked=False, progressed=True, check_at=None)]
             host._run_member(run)
             self.assertEqual((run.phase, run.attempts), ("retry", 1))
@@ -970,7 +970,7 @@ class HostCase(QueueFixture):
         daily.ensure_main = Mock()
         daily.home_daily.run = Mock()
         daily.screenshot = Mock()
-        with patch("src.tasks.account_session.terminal_store", self.home):
+        with patch("src.tasks.account_session.home_terminal", self.home_terminal):
             with self.home.edit() as state:
                 state.request(ITEM, 1)
             with self.assertRaises(RuntimeError):
@@ -2052,10 +2052,13 @@ class HostCase(QueueFixture):
     def test_forge_targeting_occupied_raises_review_required(self):
         self.host._load(Plan())
         with (
-            patch("src.tasks.onetime.super_queue_task.TerminalScheduler") as runner,
+            patch.object(
+                self.home_terminal,
+                "advance",
+                side_effect=ForgeTargetingOccupiedError("锻造定向槽非空，请清空后再试。"),
+            ),
             self.assertRaisesRegex(ReviewRequired, "锻造定向槽非空"),
         ):
-            runner.return_value.advance.side_effect = ForgeTargetingOccupiedError("锻造定向槽非空，请清空后再试。")
             self.host._run_member(self.host.queue.acquire(PRODUCTION.id, time.time()))
 
     def test_account_mismatch_leaves_old_ledger_intact(self):

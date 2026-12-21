@@ -60,6 +60,7 @@ from src.gui.home_terminal_tab import HomeTerminalTab
 from src.home.buildings import BuildingNavigator
 from src.home.crafter import BuildingSession, EnqueueResult, EnqueueStatus, OrdinaryCrafter
 from src.home.forge import ForgeTargetingOccupiedError
+from src.home.home_terminal import HomeTerminal
 from src.home.orders.board import BoardScan
 from src.home.planner import (
     PARTICLES,
@@ -71,9 +72,17 @@ from src.home.planner import (
     item_verify_tabs,
     plan_items,
 )
+from src.home.planning import (
+    available_state_stock,
+    max_state_craftable,
+    plan_state_execution,
+    preview_state,
+    still_needed_verified,
+)
 from src.home.production import QUEUE_CAPACITY, BatchUnconfirmed
 from src.home.reading import HomeReadError
 from src.home.scheduler import TerminalScheduler
+from src.home.session import HomeGameSession
 from src.home.terminal import (
     MAX_EQUIP_QUANTITY,
     Rule,
@@ -246,7 +255,7 @@ class TerminalPlanningTests(unittest.TestCase):
         state.snapshot(stock)
         for key in (LOW, CARVING, MEATBALLS):
             state.request(key, 1)
-        self.assertEqual(state.plan_execution(check_freshness=False).item_production, {MEATBALLS: 1, LOW: 1})
+        self.assertEqual(plan_state_execution(state, check_freshness=False).item_production, {MEATBALLS: 1, LOW: 1})
 
     def test_grade_specific_requests_take_their_stack_once_then_priorities_share_the_net_gain(self):
         state = TerminalState()
@@ -340,11 +349,11 @@ class TerminalPlanningTests(unittest.TestCase):
     def test_preview_is_extra_and_reserves_shared_materials(self):
         state = TerminalState()
         state.snapshot({CARVING: 50, BOARD: 3, WOOD: 6})
-        self.assertEqual(state.preview(CARVING, 1).production, {CARVING: 1, BOARD: 2})
-        self.assertEqual(state.preview(CARVING, 1).used, {WOOD: 6, BOARD: 3})
+        self.assertEqual(preview_state(state, CARVING, 1).production, {CARVING: 1, BOARD: 2})
+        self.assertEqual(preview_state(state, CARVING, 1).used, {WOOD: 6, BOARD: 3})
         self.assertFalse(state.requests)
         state.request(CARVING, 1)
-        self.assertEqual(state.preview(BOARD, 1).missing, {WOOD: 3})
+        self.assertEqual(preview_state(state, BOARD, 1).missing, {WOOD: 3})
         self.assertEqual(state.stock, {CARVING: 50, BOARD: 3, WOOD: 6})
 
     def test_request_credit_and_shortfall_are_independent_of_started_quantity(self):
@@ -470,9 +479,9 @@ class TerminalPlanningTests(unittest.TestCase):
         state.order({BOARD: 4}, kiln=False)
         self.assertEqual([(r.source, r.quantity) for r in state.pending], [("manual", 2), ("board", 1)])
         state.request(CARVING, 1)
-        self.assertEqual(state.plan_execution(check_freshness=False).item_production, {BOARD: 8, CARVING: 1})
+        self.assertEqual(plan_state_execution(state, check_freshness=False).item_production, {BOARD: 8, CARVING: 1})
         state.snapshot({BOARD: 9, WOOD: 6})
-        self.assertEqual(state.plan_execution(check_freshness=False).used, {BOARD: 5})
+        self.assertEqual(plan_state_execution(state, check_freshness=False).used, {BOARD: 5})
         self.assertEqual(state.stock[BOARD], 9)
 
     def test_board_recompute_preserves_only_current_deficit_and_other_owners(self):
@@ -626,25 +635,25 @@ class TerminalPlanningTests(unittest.TestCase):
         # 353005 (空铁锭) via kiln needs 39 elemental particles per unit (1+3+9+26=39).
         state = TerminalState()
         state.snapshot({303000: 162, 350006: 2, 700: 50, 705: 28})
-        self.assertFalse(state.preview(353005, 2, kiln=True).missing)
-        self.assertEqual(state.preview(353005, 3, kiln=True).missing[PARTICLES], 39)
+        self.assertFalse(preview_state(state, 353005, 2, kiln=True).missing)
+        self.assertEqual(preview_state(state, 353005, 3, kiln=True).missing[PARTICLES], 39)
 
         # A kiln request missing particles must not reserve shared raw ore in plan_execution() or preview().
         blocked = TerminalState()
         blocked.snapshot({303001: 30})
         blocked.request(303004, 10)
-        plan = blocked.plan_execution(check_freshness=False)
+        plan = plan_state_execution(blocked, check_freshness=False)
         self.assertEqual(plan.missing[PARTICLES], 10)
         self.assertFalse(plan.used)
-        self.assertEqual(blocked._available_stock()[303001], 30)
+        self.assertEqual(available_state_stock(blocked)[303001], 30)
 
     def test_unverified_item_and_equip_planning_and_max_skip_intermediate_expansion(self):
         # Item: WOOD=30 can make 10 BOARD -> 2 CARVING recursively, but with ready BOARD=5 only 1 directly.
         state = TerminalState()
         state.snapshot({WOOD: 30, BOARD: 5})
-        self.assertEqual(state.max_craftable(CARVING, verify_output=True), 3)
-        self.assertEqual(state.max_craftable(CARVING, verify_output=False), 1)
-        direct_plan = state.preview(CARVING, 2, verify_output=False)
+        self.assertEqual(max_state_craftable(state, CARVING, verify_output=True), 3)
+        self.assertEqual(max_state_craftable(state, CARVING, verify_output=False), 1)
+        direct_plan = preview_state(state, CARVING, 2, verify_output=False)
         self.assertEqual(direct_plan.production, {CARVING: 2})
         self.assertEqual(direct_plan.used, {BOARD: 5})
         self.assertEqual(direct_plan.missing, {BOARD: 5})
@@ -652,16 +661,16 @@ class TerminalPlanningTests(unittest.TestCase):
         # Equipment: raw materials only (0 ready 云棉布/镜铁锭) -> verified MAX=2, unverified MAX=0.
         state = TerminalState()
         state.snapshot({305902: 30, 303004: 30, 350006: 10, 702: 450, 353007: 32, 353012: 16})
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip", verify_output=True), 2)
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip", verify_output=False), 0)
-        direct_equip = state.preview(CLOUD_RING, 1, kind="equip", verify_output=False)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip", verify_output=True), 2)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip", verify_output=False), 0)
+        direct_equip = preview_state(state, CLOUD_RING, 1, kind="equip", verify_output=False)
         self.assertEqual(direct_equip.production, {})
         self.assertTrue(direct_equip.missing)
 
         # Ready intermediates in stock -> unverified equipment MAX=2 without expanding intermediates.
         state.snapshot({313011: 10, 353002: 10, 702: 450, 353007: 32, 353012: 16})
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip", verify_output=False), 2)
-        self.assertFalse(state.preview(CLOUD_RING, 2, kind="equip", verify_output=False).missing)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip", verify_output=False), 2)
+        self.assertFalse(preview_state(state, CLOUD_RING, 2, kind="equip", verify_output=False).missing)
 
     def test_board_and_rule_requests_require_verify_output(self):
         state = TerminalState()
@@ -706,7 +715,7 @@ class TerminalPlanningTests(unittest.TestCase):
         state.equip_stock[gale_equip] = 0
         state.equip_updated[gale_equip] = state.updated
 
-        plan = state.plan_execution()
+        plan = plan_state_execution(state)
         forge_jobs = [j for j in plan.jobs if j.recipe_kind == "forge"]
         self.assertEqual(len(forge_jobs), 2)
         self.assertEqual(
@@ -725,13 +734,13 @@ class TerminalPlanningTests(unittest.TestCase):
         state = TerminalState()
         state.delivery = Counter({353002: 20})
         state.request_equipment(gale_equip, 2, verify_output=False)
-        plan1 = state.plan_execution()
+        plan1 = plan_state_execution(state)
         self.assertEqual(plan1.needed_fresh_tabs, {("bag", 33)})
         self.assertEqual(plan1.needed_equip_ids, set())
 
         # Scan tab 33 only (stock has 0 particles in tab 10 because tab 10 was never scanned).
         state.apply_tab_scan({("bag", 33)}, bag_counts={313011: 10, 353002: 40, 353007: 48})
-        plan2 = state.plan_execution()
+        plan2 = plan_state_execution(state)
         self.assertEqual(plan2.needed_fresh_tabs, set())
         self.assertEqual(len(plan2.jobs), 1)
         job = plan2.jobs[0]
@@ -742,10 +751,10 @@ class TerminalPlanningTests(unittest.TestCase):
         kiln_state = TerminalState()
         kiln_state.delivery = Counter({303004: 6})
         kiln_state.request(303007, 4, verify_output=False)
-        kplan1 = kiln_state.plan_execution()
+        kplan1 = plan_state_execution(kiln_state)
         self.assertEqual(kplan1.needed_fresh_tabs, {("bag", 33)})
         kiln_state.apply_tab_scan({("bag", 33)}, bag_counts={303004: 12})
-        kplan2 = kiln_state.plan_execution()
+        kplan2 = plan_state_execution(kiln_state)
         self.assertEqual(kplan2.needed_fresh_tabs, set())
         self.assertEqual(len(kplan2.jobs), 1)
         self.assertEqual(
@@ -756,16 +765,16 @@ class TerminalPlanningTests(unittest.TestCase):
         mem_state = TerminalState()
         mem_state.apply_full_scan({WOOD: 9})
         mem_state.request(BOARD, 2, verify_output=False)
-        self.assertEqual(mem_state.max_craftable(BOARD, verify_output=True), 1)
+        self.assertEqual(max_state_craftable(mem_state, BOARD, verify_output=True), 1)
         mem_state.mark_stale()
-        self.assertEqual(mem_state.plan_execution().needed_fresh_tabs, set())
+        self.assertEqual(plan_state_execution(mem_state).needed_fresh_tabs, set())
 
         # 4. Shared dual-herb overlap (2020002, two 5-cost slots) uses cumulative cost so stock never goes negative.
         herb_state = TerminalState()
         herb_state.delivery = Counter({307001: 10})
         herb_state.apply_tab_scan({("bag", 203)}, bag_counts={307001: 30})
         herb_state.request(2020002, 4, verify_output=False)
-        hplan = herb_state.plan_execution()
+        hplan = plan_state_execution(herb_state)
         self.assertEqual(len(hplan.jobs), 1)
         self.assertEqual(hplan.jobs[0].quantity, 2)
         self.assertEqual(hplan.used[307001], 20)
@@ -775,7 +784,7 @@ class TerminalPlanningTests(unittest.TestCase):
         flour_state.delivery = Counter({400103: 1})
         flour_state.apply_tab_scan({("bag", 33)}, bag_counts={400103: 4, 400105: 50})
         flour_state.request(1400103, 5, verify_output=False)
-        fplan = flour_state.plan_execution()
+        fplan = plan_state_execution(flour_state)
         self.assertEqual(len(fplan.jobs), 1)
         self.assertEqual(fplan.jobs[0].quantity, 1)
         self.assertEqual(fplan.jobs[0].inputs, ((400103, 3),))
@@ -785,7 +794,7 @@ class TerminalPlanningTests(unittest.TestCase):
         state = TerminalState()
         state.apply_full_scan({WOOD: 6, BOARD: 2})
         req_direct = state.request(BOARD, 2, verify_output=False)
-        job = state.plan_execution().jobs[0]
+        job = plan_state_execution(state).jobs[0]
         unc = state.reserve_start(job, HomeBuilding.WORKBENCH, 2)
         state.confirm_start(unc.id, job=job, building=HomeBuilding.WORKBENCH, slot=0, count=2)
         self.assertEqual((req_direct.queued, req_direct.done, req_direct.remaining), (2, 0, 0))
@@ -803,7 +812,7 @@ class TerminalPlanningTests(unittest.TestCase):
         self.assertTrue(eq_state.is_equip_fresh(CLOUD_RING))
         self.assertTrue(eq_state.is_equip_fresh(sibling_ring))
         req_eq_dir = eq_state.request_equipment(CLOUD_RING, 1, verify_output=False)
-        forge_job = eq_state.plan_execution().jobs[0]
+        forge_job = plan_state_execution(eq_state).jobs[0]
         unc_eq = eq_state.reserve_start(forge_job, HomeBuilding.FORGE, 1)
         eq_state.confirm_start(unc_eq.id, job=forge_job, building=HomeBuilding.FORGE, slot=0, count=1)
         self.assertEqual((req_eq_dir.queued, req_eq_dir.done, req_eq_dir.remaining), (1, 0, 0))
@@ -818,7 +827,7 @@ class TerminalPlanningTests(unittest.TestCase):
         merged_state.apply_full_scan({WOOD: 30})
         r1 = merged_state.request(BOARD, 3, verify_output=True)
         r2 = merged_state.request(BOARD, 2, verify_output=True)
-        mplan = merged_state.plan_execution()
+        mplan = plan_state_execution(merged_state)
         self.assertEqual(len(mplan.jobs), 1)
         u_m = merged_state.reserve_start(mplan.jobs[0], HomeBuilding.WORKBENCH, 5)
         merged_state.confirm_start(u_m.id, job=mplan.jobs[0], building=HomeBuilding.WORKBENCH, slot=0, count=5)
@@ -828,7 +837,7 @@ class TerminalPlanningTests(unittest.TestCase):
         inter_state = TerminalState()
         inter_state.apply_full_scan({WOOD: 15, BOARD: 0})
         r_carv = inter_state.request(CARVING, 1, verify_output=True)
-        iplan = inter_state.plan_execution()
+        iplan = plan_state_execution(inter_state)
         board_job = next(j for j in iplan.jobs if j.target == BOARD)
         u_b = inter_state.reserve_start(board_job, HomeBuilding.WORKBENCH, board_job.quantity)
         inter_state.confirm_start(
@@ -842,7 +851,7 @@ class TerminalPlanningTests(unittest.TestCase):
         prob_state.apply_tab_scan({("equip", 5)}, equip_counts={CLOUD_RING: 0})
         r_prob = prob_state.request_equipment(CLOUD_RING, 2, verify_output=True)
         for _ in range(2):
-            fjob = prob_state.plan_execution().jobs[0]
+            fjob = plan_state_execution(prob_state).jobs[0]
             u_f = prob_state.reserve_start(fjob, HomeBuilding.FORGE, 4)
             prob_state.confirm_start(u_f.id, job=fjob, building=HomeBuilding.FORGE, slot=0, count=4)
             prob_state.running.clear()
@@ -868,7 +877,7 @@ class TerminalPlanningTests(unittest.TestCase):
         req = state.request_equipment(CLOUD_RING, 1, verify_output=True)
         self.assertTrue(req.awaiting_baseline)
         self.assertIsNone(req.baseline)
-        plan = state.plan_execution()
+        plan = plan_state_execution(state)
         self.assertIn(("equip", 5), plan.needed_fresh_tabs)
         self.assertIn(CLOUD_RING, plan.needed_equip_ids)
         self.assertEqual(plan.jobs, [])
@@ -878,8 +887,8 @@ class TerminalPlanningTests(unittest.TestCase):
         state = TerminalState()
         state.apply_full_scan({313011: 5, 305902: 15, 353002: 10, 702: 400, 353007: 32, 353012: 16})
         state.request_equipment(CLOUD_RING, 2, verify_output=True)
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip", verify_output=True), 0)
-        self.assertTrue(state.preview(CLOUD_RING, 1, kind="equip", verify_output=True).missing)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip", verify_output=True), 0)
+        self.assertTrue(preview_state(state, CLOUD_RING, 1, kind="equip", verify_output=True).missing)
 
 
 class StoreTests(unittest.TestCase):
@@ -1206,17 +1215,17 @@ class StoreTests(unittest.TestCase):
         state = TerminalState()
         # 303007 (空铁矿) via kiln uses 303004 (镜铁矿) x3 + PARTICLES x1.
         state.snapshot({303004: 12, 702: 1, 703: 2})
-        self.assertEqual(state.max_craftable(303007, kiln=True), 3)
-        self.assertEqual(state.preview(303007, 3, kiln=True).missing, {})
-        self.assertEqual(state.preview(303007, 4, kiln=True).missing, {PARTICLES: 1})
+        self.assertEqual(max_state_craftable(state, 303007, kiln=True), 3)
+        self.assertEqual(preview_state(state, 303007, 3, kiln=True).missing, {})
+        self.assertEqual(preview_state(state, 303007, 4, kiln=True).missing, {PARTICLES: 1})
 
     def test_max_forgeable_uses_highest_drop_rate_recipe_recursive_inputs_and_particles(self):
         state = TerminalState()
         # CLOUD_RING (50045) top recipe: 云棉布(313011)x5, 镜铁锭(353002)x5, 火元素微粒(702)x200, 黄玉(353007)x16, 蓝晶(353012)x8.
         # Provide raw 云棉(305902) for 云棉布 and raw 镜铁矿(303004)+木炭(350006) for 镜铁锭.
         state.snapshot({305902: 30, 303004: 30, 350006: 10, 702: 450, 353007: 32, 353012: 16})
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip"), 2)
-        plan = state.preview(CLOUD_RING, 2, kind="equip")
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip"), 2)
+        plan = preview_state(state, CLOUD_RING, 2, kind="equip")
         self.assertFalse(plan.missing)
         self.assertEqual(plan.production, {313011: 10, 353002: 10})
         self.assertEqual(plan.used[702], 400)
@@ -1226,16 +1235,16 @@ class StoreTests(unittest.TestCase):
         base = {313011: 20, 703: 2000, 353007: 100, 353012: 100, 303018: 100, 303004: 60, 303007: 60, 350006: 20}
         state_zero = TerminalState()
         state_zero.snapshot(base)
-        self.assertEqual(state_zero.max_craftable(50137, kind="equip"), 2)
-        self.assertFalse(state_zero.preview(50137, 2, kind="equip").missing)
+        self.assertEqual(max_state_craftable(state_zero, 50137, kind="equip"), 2)
+        self.assertFalse(preview_state(state_zero, 50137, 2, kind="equip").missing)
 
         for extra_mirror in (2, 10, 19, 20):
             with self.subTest(extra_mirror=extra_mirror):
                 state_plus = TerminalState()
                 state_plus.snapshot(base | {353002: extra_mirror})
-                max_qty = state_plus.max_craftable(50137, kind="equip")
+                max_qty = max_state_craftable(state_plus, 50137, kind="equip")
                 self.assertGreaterEqual(max_qty, 2)
-                self.assertFalse(state_plus.preview(50137, max_qty, kind="equip").missing)
+                self.assertFalse(preview_state(state_plus, 50137, max_qty, kind="equip").missing)
 
     def test_kiln_and_multiple_equipment_requests_share_stock_and_particle_pool(self):
         # Total fire particles = 400. A pending kiln request for 353005 (空铁锭) x70 consumes 210 particles
@@ -1251,21 +1260,21 @@ class StoreTests(unittest.TestCase):
         }
         state = TerminalState()
         state.snapshot(stock)
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip"), 2)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip"), 2)
         state.request(353005, 70, kiln=True)
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip"), 0)
-        self.assertEqual(state.preview(CLOUD_RING, 1, kind="equip").missing[702], 10)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip"), 0)
+        self.assertEqual(preview_state(state, CLOUD_RING, 1, kind="equip").missing[702], 10)
 
         # Conversely, pending equipment reserves particles and shared materials from kiln & other equipment.
         state = TerminalState()
         state.snapshot(stock)
         req = state.request_equipment(CLOUD_RING, 1)
         # 200 particles left -> kiln 353005 max drops from 70 (by 630 ore) to 66 (200 // 3).
-        self.assertEqual(state.max_craftable(353005, kiln=True), 66)
+        self.assertEqual(max_state_craftable(state, 353005, kiln=True), 66)
         # Additive equipment order sees remaining pool (1), and returns to 2 once cancelled.
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip"), 1)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip"), 1)
         self.assertTrue(state.cancel_request(req.id))
-        self.assertEqual(state.max_craftable(CLOUD_RING, kind="equip"), 2)
+        self.assertEqual(max_state_craftable(state, CLOUD_RING, kind="equip"), 2)
 
     def test_unified_equip_fifo_crediting_and_single_cancel_no_double_count(self):
         state = TerminalState()
@@ -1359,14 +1368,14 @@ class StoreTests(unittest.TestCase):
         r2.status = "制作中"
         state.equip_stock[CLOUD_RING] = 0
         state.equip_updated[CLOUD_RING] = state.updated
-        self.assertTrue(state.cancel_request(r1.id))
+        self.assertTrue(state.cancel_request(r1.id, still_needed=still_needed_verified))
         self.assertEqual(state.uncertain, [])
         self.assertFalse(state.is_tab_fresh(("bag", 33)))
         self.assertFalse(state.is_equip_fresh(CLOUD_RING))
         self.assertEqual(len(state.running), 1)
         self.assertEqual(state.running[0].request_ids, [r2.id])
         self.assertEqual(state.next_check, 100.0)
-        self.assertTrue(state.cancel_request(r2.id))
+        self.assertTrue(state.cancel_request(r2.id, still_needed=still_needed_verified))
         self.assertEqual(state.running, [])
         self.assertEqual(state.next_check, 0.0)
 
@@ -1449,7 +1458,7 @@ class StoreTests(unittest.TestCase):
         s_eq_first.snapshot(stock)
         eq_first = s_eq_first.request(CLOUD_RING, 2)
         kiln_second = s_eq_first.request(353005, 70, kiln=True)
-        plan1 = s_eq_first.plan_execution(include_equipment=True, check_freshness=False)
+        plan1 = plan_state_execution(s_eq_first, include_equipment=True, check_freshness=False)
         self.assertNotIn(eq_first.id, plan1.blocked_request_ids)
         self.assertIn(kiln_second.id, plan1.blocked_request_ids)
 
@@ -1458,7 +1467,7 @@ class StoreTests(unittest.TestCase):
         s_item_first.snapshot(stock)
         kiln_first = s_item_first.request(353005, 70, kiln=True)
         eq_second = s_item_first.request(CLOUD_RING, 1)
-        plan2 = s_item_first.plan_execution(include_equipment=True, check_freshness=False)
+        plan2 = plan_state_execution(s_item_first, include_equipment=True, check_freshness=False)
         self.assertNotIn(kiln_first.id, plan2.blocked_request_ids)
         self.assertIn(eq_second.id, plan2.blocked_request_ids)
 
@@ -1468,7 +1477,7 @@ class StoreTests(unittest.TestCase):
         manual_eq = s_board.request(CLOUD_RING, 2)
         s_board.order({353005: 70}, kiln=True)
         board_req = next(r for r in s_board.requests if r.source == "board")
-        plan3 = s_board.plan_execution(include_equipment=True, check_freshness=False)
+        plan3 = plan_state_execution(s_board, include_equipment=True, check_freshness=False)
         self.assertNotIn(board_req.id, plan3.blocked_request_ids)
         self.assertIn(manual_eq.id, plan3.blocked_request_ids)
 
@@ -1478,7 +1487,7 @@ class StoreTests(unittest.TestCase):
         r_eq1 = s_merge.request(CLOUD_RING, 1)
         r_item = s_merge.request(313011, 3)
         r_eq2 = s_merge.request(50050, 1)
-        merged = s_merge.plan_execution(include_equipment=True, check_freshness=False)
+        merged = plan_state_execution(s_merge, include_equipment=True, check_freshness=False)
         cloth_jobs = [j for j in merged.jobs if j.recipe_kind == "item" and j.target == 313011]
         self.assertEqual(len(cloth_jobs), 1)
         self.assertEqual(cloth_jobs[0].quantity, 13)
@@ -1508,7 +1517,11 @@ class StoreTests(unittest.TestCase):
             verify_tabs=[("bag", 33)],
         )
         state.running.append(batch)
-        state.apply_tab_scan({("bag", 33)}, bag_counts={313001: 10, 353007: 16, 313013: 2})
+        state.apply_tab_scan(
+            {("bag", 33)},
+            bag_counts={313001: 10, 353007: 16, 313013: 2},
+            still_needed=still_needed_verified,
+        )
         self.assertEqual(len(state.running), 1)
         self.assertEqual(state.running[0].target, 313013)
 
@@ -1535,7 +1548,11 @@ class StoreTests(unittest.TestCase):
                 verify_tabs=[("bag", 33)],
             )
         )
-        state2.apply_tab_scan({("bag", 33)}, bag_counts={313011: 10, 353007: 24, 303007: 60, 350006: 20, 353002: 10})
+        state2.apply_tab_scan(
+            {("bag", 33)},
+            bag_counts={313011: 10, 353007: 24, 303007: 60, 350006: 20, 353002: 10},
+            still_needed=still_needed_verified,
+        )
         self.assertEqual(len(state2.running), 1)
         self.assertEqual(state2.running[0].target, 353002)
 
@@ -1596,6 +1613,8 @@ class RunnerTests(unittest.TestCase):
         self.task.loop.side_effect = lambda *a, **k: range(100)
         self.task.active_time.return_value = 1.0
         self.runner = TerminalScheduler(self.task, self.store)
+        self.terminal = HomeTerminal(self.store)
+        self.enterContext(patch.object(self.terminal, "_scheduler", return_value=self.runner))
         self.claim = self.enterContext(patch("src.home.verifier.claim_home"))
         inv_cls = self.enterContext(patch("src.home.verifier.HomeInventory"))
         self.scan = inv_cls.return_value.scan
@@ -1739,9 +1758,12 @@ class RunnerTests(unittest.TestCase):
         self.scan.side_effect = scan
         task = HomeInventoryTask(Mock(), Mock(tr=str))
         task.config = {"自动开始制作": False}
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner) as runner:
+        with (
+            patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal),
+            patch.object(self.terminal, "refresh", wraps=self.terminal.refresh) as refresh,
+        ):
             task.run()
-        runner.assert_called_once_with(task)
+        refresh.assert_called_once_with(task, issued=ANY)
         self.assertEqual(events, ["claim", "scan"])
         self.assertFalse(self.started)
         self.assertEqual(self.store.read().pending[0].target, BOARD)
@@ -1753,7 +1775,7 @@ class RunnerTests(unittest.TestCase):
         self.scan.side_effect = [{WOOD: 6}, {WOOD: 3, BOARD: 1}]
         task = HomeInventoryTask(Mock(), Mock(tr=str))
         self.assertIs(task.default_config["自动开始制作"], True)
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner):
+        with patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal):
             task.run()
         self.assertEqual(self.started, [(BOARD, 1)])
         self.assertEqual(self.scan.call_count, 2)
@@ -1806,7 +1828,7 @@ class RunnerTests(unittest.TestCase):
         self.scan.return_value = {BOARD: 1, STONE: 3}
         task = HomeInventoryTask(Mock(), Mock(tr=str))
         task.config = {"自动开始制作": False}
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner):
+        with patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal):
             task.run()
         self.nav.ensure_list.assert_not_called()
         self.claim.assert_called_once()
@@ -2011,9 +2033,8 @@ class RunnerTests(unittest.TestCase):
             state.running.append(_running_item(BOARD, 2))
         self.scan.return_value = {BOARD: 68}
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
-            patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
+            patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             daily.run()
@@ -2033,8 +2054,7 @@ class RunnerTests(unittest.TestCase):
             state.order({BOARD: 70}, kiln=False, followup=[Order(BOARD, 70)])
         self.scan.return_value = {BOARD: 68}
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             self.assertIs(HomeOrderTask.run(self.task), False)
@@ -2046,7 +2066,7 @@ class RunnerTests(unittest.TestCase):
             state.request(BOARD, 2)
         self.scan.return_value = {}
         task = HomeInventoryTask(Mock(), Mock(tr=str))
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner):
+        with patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal):
             task.config = {"自动开始制作": True}
             self.assertIs(task.run(), False)
             self.assertEqual(task.completed_runs, 0)
@@ -2073,8 +2093,7 @@ class RunnerTests(unittest.TestCase):
         with (
             patch("src.tasks.onetime.home_order_task.claim_home") as initial,
             patch("src.tasks.onetime.home_order_task.OrderBoard", return_value=board),
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
         ):
             HomeOrderTask.run(self.task)
         initial.assert_called_once_with(self.task)
@@ -2108,8 +2127,7 @@ class RunnerTests(unittest.TestCase):
         with (
             patch("src.tasks.onetime.home_order_task.claim_home") as initial,
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
         ):
             board.return_value.scan.side_effect = scan
             HomeOrderTask.run(self.task)
@@ -2130,8 +2148,7 @@ class RunnerTests(unittest.TestCase):
         with (
             patch("src.tasks.onetime.home_order_task.claim_home"),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
         ):
             board.return_value.scan.side_effect = [BoardScan([card], 0), BoardScan([], 0)]
             with self.assertRaises(ReviewRequired):
@@ -2162,8 +2179,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([], 1)
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             board.return_value.scan.side_effect = deliver
@@ -2197,8 +2213,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([], len(planned))
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home") as premature,
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
@@ -2226,8 +2241,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([], 1)
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             board.return_value.scan.side_effect = deliver
@@ -2263,8 +2277,7 @@ class RunnerTests(unittest.TestCase):
             state.order({BOARD: 70}, kiln=False, followup=[card])
         self.scan.side_effect = HomeReadError("incomplete inventory")
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
             self.assertRaisesRegex(HomeReadError, "incomplete inventory"),
         ):
@@ -2313,7 +2326,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(after.stock, stock)
         self.assertEqual(after.delivery_orders, cards)
         self.assertEqual(after.deliver_after, 8)
-        self.assertEqual(after.plan_execution().item_production, {painting: 35, stove: 18, sculpture: 76})
+        self.assertEqual(plan_state_execution(after).item_production, {painting: 35, stove: 18, sculpture: 76})
 
         def start(job, *, before_start=None):
             assert before_start is not None
@@ -2334,8 +2347,7 @@ class RunnerTests(unittest.TestCase):
 
         self.worker.enqueue.side_effect = start
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home") as collect,
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
@@ -2356,8 +2368,7 @@ class RunnerTests(unittest.TestCase):
         before = self.store.read()
         self.scan.return_value = {BOARD: 1}
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             for auto in (False, True):
@@ -2373,7 +2384,7 @@ class RunnerTests(unittest.TestCase):
         inventory = HomeInventoryTask(Mock(), Mock(tr=str))
         inventory.config = {"自动开始制作": False}
         with (
-            patch("src.tasks.onetime.home_inventory_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_inventory_task.home_terminal", self.terminal),
             patch.object(self.runner, "run") as run,
         ):
             inventory.run()
@@ -2394,8 +2405,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([Order(BRICK, 1)], 0)
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home") as premature,
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
@@ -2412,7 +2422,7 @@ class RunnerTests(unittest.TestCase):
             state.uncertain.append(_uncertain_item(BOARD, 1))
         before = self.store.read()
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home") as claim,
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
             self.assertRaisesRegex(ReviewRequired, "开工结果不明"),
@@ -2530,8 +2540,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([], 1)
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             board.return_value.scan.side_effect = deliver
@@ -2643,7 +2652,7 @@ class RunnerTests(unittest.TestCase):
         with (
             patch("src.tasks.onetime.home_order_task.claim_home"),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
         ):
             board.return_value.scan.return_value = BoardScan([], 0)
             HomeOrderTask.run(self.task)
@@ -2917,7 +2926,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(after.equip_requests), 1)
         self.assertEqual(after.equip_requests[0].locked_recipes, [])
         self.assertEqual(after.equip_requests[0].status, "未找到配方")
-        replan = after.plan_execution()
+        replan = plan_state_execution(after)
         self.assertEqual(replan.locked_request_ids, set())
         self.assertEqual(len(replan.jobs), 1)
 
@@ -3076,8 +3085,7 @@ class RunnerTests(unittest.TestCase):
 
         self.scan.return_value = Counter({STONE: 3})
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home"),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
@@ -3102,8 +3110,7 @@ class RunnerTests(unittest.TestCase):
             return BoardScan([], len(planned))
 
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.claim_home"),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
@@ -3133,8 +3140,7 @@ class RunnerTests(unittest.TestCase):
 
         self.scan_tabs.side_effect = fake_tabs
         with (
-            patch("src.tasks.onetime.home_order_task.terminal_store", self.store),
-            patch("src.tasks.onetime.home_order_task.TerminalScheduler", return_value=self.runner),
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
             patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
         ):
             self.assertFalse(HomeOrderTask.run(self.task))
@@ -3301,19 +3307,19 @@ class TerminalGuiTests(unittest.TestCase):
         self.queue_pending_task(controller)
         seen = []
 
-        def refresh():
+        def refresh(*_args, **_kwargs):
             seen.append(task.config["自动开始制作"])
             return TerminalState()
 
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler") as make_runner:
+        with patch("src.home.scheduler.TerminalScheduler") as make_runner:
             runner = make_runner.return_value
             runner.refresh.side_effect = refresh
             task.run()
-            make_runner.assert_called_once_with(task, self.store)
+            make_runner.assert_called_once_with(task, self.store, session=None, issued=ANY)
             runner.run.assert_not_called()
             self.assertIs(task.config, original)
             task.run()
-            runner.run.assert_called_once_with()
+            runner.run.assert_called_once_with(refresh=False, include_equipment=True)
         self.assertEqual(seen, [False, True])
         self.assertEqual(original, {"自动开始制作": True})
         task.disable()
@@ -3323,10 +3329,10 @@ class TerminalGuiTests(unittest.TestCase):
         daily = DailyTask(self.executor, SimpleNamespace(tr=str))
         self.tab.refresh.click()
         self.assertTrue(controller.is_task_pending(task))
-        with patch("src.tasks.onetime.home_inventory_task.TerminalScheduler") as make_runner:
+        with patch("src.home.scheduler.TerminalScheduler") as make_runner:
             make_runner.return_value.refresh.return_value = TerminalState()
             daily.home_inventory.run()
-            make_runner.return_value.run.assert_called_once_with()
+            make_runner.return_value.run.assert_called_once_with(refresh=False, include_equipment=True)
             self.assertEqual(task.completed_runs, 0)
             self.assertIs(task.requested_store, self.store)
             self.queue_pending_task(controller)
@@ -3361,7 +3367,7 @@ class TerminalGuiTests(unittest.TestCase):
         self.queue_pending_task(controller)
         task.running = True
 
-        def forge():
+        def forge(*_args, **_kwargs):
             self.tab._tick()
             self.assertEqual(self.tab.message.text(), "正在盘点并锻造目标装备…")
             with patch.object(Dialog, "exec") as show:
@@ -4837,3 +4843,240 @@ class ForgeCascadeAndLocaleTests(unittest.TestCase):
                 "复奏之章": "反復の奏で",
             },
         )
+
+
+class HomeTerminalFacadeAndCacheTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.store = TerminalStore(self.root / "terminal.json")
+        self.terminal = HomeTerminal(self.store)
+
+    def test_store_snapshot_cache_clones_rolls_back_and_detects_external_writes(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 10})
+        v1, snap1 = self.store.read_snapshot()
+        self.assertEqual(snap1.stock[WOOD], 10)
+        with patch.object(self.store, "_parse_bytes", wraps=self.store._parse_bytes) as parse:
+            v2, snap2 = self.store.read_snapshot()
+            self.assertEqual(v1, v2)
+            parse.assert_not_called()
+            # Mutating a returned snapshot must never poison subsequent reads.
+            snap2.stock[WOOD] = 999
+            self.assertEqual(self.store.read().stock[WOOD], 10)
+
+            # A failed edit transaction must roll back cleanly without bumping version or poisoning cache.
+            with self.assertRaises(RuntimeError), self.store.edit() as broken:
+                broken.stock[WOOD] = 777
+                raise RuntimeError("abort")
+            v3, snap3 = self.store.read_snapshot()
+            self.assertEqual(v3, v1)
+            self.assertEqual(snap3.stock[WOOD], 10)
+
+            # Same-length external overwrite on disk must still invalidate the byte-exact cache.
+            raw = self.store.path.read_text(encoding="utf-8")
+            self.assertIn(f'"{WOOD}":10', raw)
+            self.store.path.write_text(raw.replace(f'"{WOOD}":10', f'"{WOOD}":11', 1), encoding="utf-8")
+            v4, snap4 = self.store.read_snapshot()
+            self.assertGreater(v4, v3)
+            self.assertEqual(snap4.stock[WOOD], 11)
+            parse.assert_called_once()
+
+        # Rebinding store.path invalidates the cached snapshot cleanly.
+        self.store.path = self.root / "other.json"
+        v5, snap5 = self.store.read_snapshot()
+        self.assertGreater(v5, v4)
+        self.assertEqual(snap5.stock, Counter())
+
+    def test_home_terminal_lazy_plan_cache_isolates_copies_and_invalidates_on_write(self):
+        from src.home import planning as home_planning
+
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 12})
+            state.request(BOARD, 1)
+
+        with patch("src.home.home_terminal.plan_state_execution", wraps=plan_state_execution) as plan_fn:
+            p1 = self.terminal.plan_execution(check_freshness=False)
+            p1.jobs.clear()
+            p2 = self.terminal.plan_execution(check_freshness=False)
+            self.assertEqual(plan_fn.call_count, 1)
+            self.assertEqual(p2.item_production, {BOARD: 1})
+
+            self.terminal.add_request(BOARD, 2)
+            p3 = self.terminal.plan_execution(check_freshness=False)
+            self.assertEqual(plan_fn.call_count, 2)
+            self.assertEqual(p3.item_production, {BOARD: 3})
+
+        with patch(
+            "src.home.home_terminal.available_state_stock",
+            wraps=home_planning.available_state_stock,
+        ) as avail_fn:
+            self.assertEqual(self.terminal.max_craftable(BOARD), 1)
+            self.assertFalse(self.terminal.preview(BOARD, 1).missing)
+            self.assertTrue(self.terminal.preview(BOARD, 2).missing)
+            self.assertEqual(avail_fn.call_count, 1)
+
+    def test_home_terminal_cancel_preserves_shared_intermediate_and_session_is_ephemeral(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 12, 313011: 5, 353002: 5, 702: 200, 353007: 16})
+            r1 = state.request(BOARD, 2)
+            r2 = state.request(CARVING, 1)
+            state.running.append(
+                RunningBatch(
+                    recipe_kind="item",
+                    target=BOARD,
+                    recipe_id=TERMINAL_RECIPES[BOARD].recipe_id,
+                    building=HomeBuilding.WORKBENCH.value,
+                    slot=0,
+                    quantity=5,
+                    started_at=1.0,
+                    eta_at=100.0,
+                    request_ids=[r1.id, r2.id],
+                    verify_output=True,
+                    verify_tabs=[("bag", 33)],
+                )
+            )
+        self.assertTrue(self.terminal.cancel_request(r1.id))
+        after = self.terminal.read()
+        self.assertEqual(len(after.running), 1)
+        self.assertEqual(after.running[0].request_ids, [r2.id])
+
+        # HomeGameSession is injected per call and never retained on the long-lived HomeTerminal instance.
+        task = Mock(config={}, tr=str)
+        fake_buildings = Mock(spec=BuildingSession)
+        fake_verifier = Mock()
+        fake_verifier.scan_full_regular.return_value = SimpleNamespace(
+            tabs=REGULAR_TABS,
+            bag_counts=Counter({WOOD: 18}),
+            equip_counts={},
+            full_regular=True,
+        )
+        session = HomeGameSession(task, buildings=fake_buildings, verifier=fake_verifier)
+        refreshed = self.terminal.refresh(task, session=session)
+        self.assertEqual(refreshed.stock[WOOD], 18)
+        fake_verifier.scan_full_regular.assert_called_once_with(claim=True)
+        self.assertFalse(hasattr(self.terminal, "task"))
+        self.assertFalse(hasattr(self.terminal, "session"))
+
+    def test_stale_snapshot_cannot_regress_newer_plan_cache_version(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 12})
+            state.request(BOARD, 1)
+        v1, snap1 = self.store.read_snapshot()
+
+        with self.store.edit() as state:
+            state.request(BOARD, 2)
+        v2, snap2 = self.store.read_snapshot()
+        self.assertGreater(v2, v1)
+
+        with patch("src.home.home_terminal.plan_state_execution", wraps=plan_state_execution) as plan_fn:
+            p2 = self.terminal.plan_execution(snapshot=(v2, snap2), check_freshness=False)
+            self.assertEqual(p2.item_production, {BOARD: 3})
+            self.assertEqual(plan_fn.call_count, 1)
+
+            # A late v1 query must return v1's plan without evicting v2's cache entry.
+            p1 = self.terminal.plan_execution(snapshot=(v1, snap1), check_freshness=False)
+            self.assertEqual(p1.item_production, {BOARD: 1})
+            self.assertEqual(plan_fn.call_count, 2)
+
+            p2_again = self.terminal.plan_execution(snapshot=(v2, snap2), check_freshness=False)
+            self.assertEqual(p2_again.item_production, {BOARD: 3})
+            self.assertEqual(plan_fn.call_count, 2)
+
+    def test_missing_still_needed_raises_for_active_intermediate_batch(self):
+        state = TerminalState()
+        state.snapshot({WOOD: 12})
+        req = state.request(CARVING, 1)
+        state.running.append(
+            RunningBatch(
+                recipe_kind="item",
+                target=BOARD,
+                recipe_id=TERMINAL_RECIPES[BOARD].recipe_id,
+                building=HomeBuilding.WORKBENCH.value,
+                slot=0,
+                quantity=5,
+                started_at=1.0,
+                eta_at=100.0,
+                request_ids=[req.id],
+                verify_output=True,
+                verify_tabs=[("bag", 33)],
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "still_needed"):
+            state.apply_tab_scan({("bag", 33)}, bag_counts={WOOD: 6, BOARD: 2})
+        state.apply_tab_scan({("bag", 33)}, bag_counts={WOOD: 6, BOARD: 2}, still_needed=still_needed_verified)
+        self.assertEqual(len(state.running), 1)
+
+    def test_home_order_task_does_not_double_replenish_rule_across_refresh_and_fulfil_orders(self):
+        with self.store.edit() as state:
+            state.snapshot({WOOD: 60})
+            state.rules[BOARD] = Rule(threshold=10, quantity=5)
+            req = state.request(BOARD, 5, "rule")
+            state.issued = [BOARD]
+            state.running.append(_running_item(BOARD, 5))
+            state.running[-1].request_ids = [req.id]
+
+        # Wave 1 finishes with 7 boards (< threshold 10): refresh clears has_item_work and current.issued.
+        # In the same HomeOrderTask run, fulfil_orders must NOT re-issue rule BOARD a second time.
+        task = Mock(
+            config={"自动开始制作并提交": False, "提交普通订单": False, "使用元素石炉转换": False},
+            default_config={},
+            current_account_id="",
+            tr=str,
+        )
+        fake_verifier = Mock()
+        fake_verifier.scan_full_regular.return_value = SimpleNamespace(
+            tabs=REGULAR_TABS,
+            bag_counts=Counter({WOOD: 60, BOARD: 7}),
+            equip_counts={},
+            full_regular=True,
+        )
+        fake_buildings = Mock(spec=BuildingSession)
+        session = HomeGameSession(task, buildings=fake_buildings, verifier=fake_verifier)
+        with (
+            patch("src.tasks.onetime.home_order_task.home_terminal", self.terminal),
+            patch("src.tasks.onetime.home_order_task.OrderBoard") as board,
+            patch("src.home.scheduler.HomeGameSession", return_value=session),
+        ):
+            board.return_value.scan.return_value = BoardScan([Order(BOARD, 1)], 0)
+            self.assertTrue(HomeOrderTask.run(task))
+        after = self.store.read()
+        self.assertEqual(after.item_requests, [])
+
+    def test_production_task_disable_clears_requested_terminal_and_gui_dialog_isolates_account_snapshot(self):
+        prod = HomeProductionTask(Mock(), SimpleNamespace(tr=str))
+        prod.requested_terminal = self.terminal
+        prod.disable()
+        self.assertIsNone(prod.requested_terminal)
+        self.assertIsNone(prod.requested_store)
+
+        with self.store.edit() as state:
+            state.account = "acct_a"
+            state.snapshot({WOOD: 12})
+        app = QApplication.instance() or QApplication([])
+        self.assertIsNotNone(app)
+        tab = HomeTerminalTab(terminal=self.terminal)
+        tab._tick(force=True)
+        self.assertEqual(tab.state.account, "acct_a")
+        self.assertIsNotNone(tab._state_version)
+
+        # Simulate disk switching to acct_b while acct_a's snapshot is displayed in tab/dialog.
+        with self.store.edit() as state:
+            state.rebind("acct_b")
+            state.snapshot({WOOD: 300})
+        tab._sync_dialog_state("acct_a")
+        self.assertEqual(tab.state.account, "acct_a")
+        with patch.object(self.store, "read_snapshot", side_effect=AssertionError("unexpected disk read")):
+            self.assertEqual(
+                tab.terminal.max_craftable(
+                    BOARD,
+                    state=tab.state,
+                    snapshot=tab._current_snapshot(),
+                    kind="item",
+                    verify_output=True,
+                ),
+                4,
+            )
+            tab._update_details()
+        tab.deleteLater()
