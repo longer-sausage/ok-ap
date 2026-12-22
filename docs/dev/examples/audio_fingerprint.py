@@ -7,7 +7,6 @@ import base64
 import json
 import re
 import zlib
-from functools import lru_cache
 from math import ceil, floor, isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -134,7 +133,6 @@ def _finite_number(value: object) -> float:
     return number
 
 
-@lru_cache(maxsize=16)
 def load_audio_template(name: str) -> AudioTemplate:
     """Restore a fingerprint from the audio directory beside this module."""
     if _NAME.fullmatch(name) is None:

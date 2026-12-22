@@ -1115,7 +1115,8 @@ META = {
 
 将 `audio_fingerprint.py` 复制到与 `meta.py` 同级的目录。
 从 `.audio_fingerprint` 导入 `listen_for_cues()`。在 `run()` 开头一次传入本场的模板名，
-例如 `audio = listen_for_cues(combat, "example_cue")`。示例会校验、缓存并注册模板。
+例如 `audio = listen_for_cues(combat, "example_cue")`。
+每场战斗初始化时读取、校验并注册模板。更新 JSON 后，下场战斗会重新读取。
 
 在动作开始前用 `perf_counter()` 记录 `started_at`，
 再用 `audio.poll(name, since=started_at)` 轮询命中。`audio` 为 `None`、采集不可用
