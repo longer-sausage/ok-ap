@@ -84,7 +84,8 @@ ZIP 根目录必须包含 UTF-8 的 `manifest.json` 和 `meta.py`。分享表单
 在「巡游管理」点击「分享」即可导出。运行报告单独保存在作品目录外。[巡游格式与调度接口](dev/development.md#巡游调度器)
 支持 Python、JSON、JSONL、Markdown、TXT、PNG、WebP 和 NPZ 文件。
 战斗方案可把音效模板放在包内的 `audio/`，随方案安装和更新。
-在线投稿使用支持 NPZ 的工坊服务，安装使用支持该格式的桌面版。
+在线投稿 `.npz` 需要工坊服务支持该格式，安装需要支持该格式的桌面版。
+工坊服务的白名单只支持 JSON 等格式时，可使用[由方案加载的 JSON 音效指纹](dev/development.md#工坊投稿的-json-音效指纹)。
 压缩后上限 32 MiB，解压后总计 96 MiB，最多 1000 个文件。封面限 2 MiB。
 
 在项目根目录执行静态检查。

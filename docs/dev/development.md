@@ -1138,13 +1138,32 @@ np.savez_compressed(
 AudioTemplate.from_fingerprint(output)
 ```
 
+#### 工坊投稿的 JSON 音效指纹
+
+工坊服务的作品包白名单若只支持 JSON 等格式，可把频谱导出为 JSON，
+放在方案的 `audio/` 子目录，并随 `meta.py` 一起打包方案的 `audio_loader.py`。
+可直接从 `AudioTemplate.spectrum` 导出。已有的 `.npz` 模板可作为包外的转换素材。
+
+以千代方案的 JSON 为例，顶层保存 `version`、`name`、`threshold`、`cooldown`、
+`match_sample_rate`、`window_samples`、`hop_samples` 和 `bins`。
+`spectrum` 保存 `shape`、`dtype`、`byte_order`、`order`、`shuffle`、
+`compression` 和 `encoding`。
+将矩阵按 C 顺序转成小端 Float32 字节，按每个 Float32 内的字节位置分成四组，
+依次进行 zlib 压缩和 Base64 编码，写入 `spectrum.data`。
+
+加载器按反向顺序还原矩阵，限制解压输出大小，
+校验匹配参数、矩阵形状和频谱值，再构造 `AudioTemplate`。
+在 `run()` 初始化时加载并缓存模板，用 `combat.listen_audio()` 注册。
+战斗时用 `poll()` 取命中。
+使用方案文件的相对路径读取 JSON，以便工坊安装、更新和回退时加载对应版本的模板。
+
 #### 千代示例
 
 按上节步骤从实机声音制作两份模板，放在战斗方案自己的 `audio/` 子目录。
 制作普攻末段模板时，将 `from_wav()` 的 `name` 设为 `chiyo_normal_finisher`。
 制作二段蓄力模板时，将 `name` 设为 `chiyo_charge_2`。
 导出脚本用该名称生成 `.npz` 文件名，同时写入文件内部供 `poll()` 查询。
-将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
+工坊服务支持 `.npz` 文件时，可将该子目录与 `meta.py` 一同打包。
 二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
 以下是实测用的文件名和参考参数。
 
