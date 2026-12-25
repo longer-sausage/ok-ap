@@ -29,8 +29,13 @@ from src.home.harvest import claim_home
 from src.home.inventory import HomeInventory
 from src.home.orders.board import consume_home_orders
 from src.home.planner import (
+    DEFAULT_OPTIONS,
+    CraftableBound,
+    OrderSelectionTimeout,
     Plan,
+    PlanningOptions,
     Step,
+    craftable_bound,
     max_craftable,
     plan,
     plan_crafting,
@@ -60,6 +65,9 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CommitConflictError",
+    "CraftableBound",
+    "OrderSelectionTimeout",
+    "craftable_bound",
     "due_for_collection",
     "max_craftable",
     "plan_crafting",
@@ -470,6 +478,7 @@ class ProductionSession:
     current_plan: Plan | None = None
     failure: tuple | None = None
     wake_at: float | None = None
+    options: PlanningOptions = DEFAULT_OPTIONS
 
     def __post_init__(self):
         if self.memory.account != self.terminal.account:
@@ -541,7 +550,11 @@ class ProductionSession:
 
     def _production_steps(self):
         return production_steps(
-            self.snapshot, self.include_equipment, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled)
+            self.snapshot,
+            self.include_equipment,
+            self.locked,
+            options=self.options,
+            limit=opt.TimeLimit(self.options.budget_ms, cancel=self._cancelled),
         )
 
     def probe_buildings(self):
@@ -575,7 +588,8 @@ class ProductionSession:
             observations=self.observations.copy(),
             excluded=self.excluded,
             now=time.time(),
-            limit=opt.TimeLimit(150, cancel=self._cancelled),
+            options=self.options,
+            limit=opt.TimeLimit(self.options.budget_ms, cancel=self._cancelled),
             executing=True,
         )
         self._cancelled()
@@ -748,7 +762,12 @@ class ProductionSession:
             return checkpoint() or State.SYNC_INVENTORY
 
         def ready():
-            return ready_forging(self.snapshot, self.locked, limit=opt.TimeLimit(150, cancel=self._cancelled))
+            return ready_forging(
+                self.snapshot,
+                self.locked,
+                options=self.options,
+                limit=opt.TimeLimit(self.options.budget_ms, cancel=self._cancelled),
+            )
 
         if next(ready(), None) is None:
             return None
@@ -913,7 +932,7 @@ class ProductionSession:
 _manual_memory = WeakKeyDictionary()
 
 
-def run_once(task, terminal, *, scanned=None, include_equipment=True):
+def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS):
     """Advance production until the host must wait or resolve a blocker."""
     memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
     memory.locked.clear()
@@ -925,6 +944,7 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True):
         include_equipment,
         _BuildingSession(task),
         memory,
+        options=options,
     ).run()
     if terminal.read().get("sales"):
         process_sales(task, terminal, scanned)
