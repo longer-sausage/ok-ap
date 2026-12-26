@@ -32,6 +32,7 @@ _CLAIM_FEATURES = (
     FeatureList.home_ranch_claim,
 )
 _CLAIM_RESULT_TIMEOUT = 5.0
+_CLAIM_LOOP_TIMEOUT = 50.0 + len(_CLAIM_FEATURES) * _CLAIM_RESULT_TIMEOUT
 _CONFIRM_BUTTON_BOX = (0.565, 0.58, 0.61, 0.65)
 _CONFIRM_RETRY_INTERVAL = 0.5
 
@@ -57,7 +58,7 @@ def claim_home(task):
     retry_at = 0.0
     confirm_at = 0.0
     home_since = None
-    for frame in task.loop(10 + len(_CLAIM_FEATURES) * _CLAIM_RESULT_TIMEOUT):
+    for frame in task.loop(_CLAIM_LOOP_TIMEOUT):
         if frame is None:
             home_since = None
             continue

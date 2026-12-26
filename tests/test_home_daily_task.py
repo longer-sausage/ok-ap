@@ -690,6 +690,56 @@ class TestHomeHarvest(unittest.TestCase):
             ],
         )
 
+    def test_slow_limit_confirm_followed_by_ranch_and_levelup_within_loop_timeout(self):
+        home = cv2.resize(self.home, (2560, 1440))
+        harvest = cv2.resize(self.harvest, (2560, 1440))
+        popup = cv2.resize(self.popup, (2560, 1440))
+        # 复现 #417：微粒上限确认重试 + 无收获页等待 + 牧场领奖 + 升级弹窗跨过旧 20s 上限。
+        timeline = iter(
+            [
+                (0.0, home),
+                (1.4, home),
+                (5.5, self.limit_popup),
+                (9.1, self.limit_popup),
+                (10.0, home),
+                (15.1, home),
+                (18.0, harvest),
+                (21.5, popup),
+                (24.5, home),
+                (26.0, home),
+            ]
+        )
+        executor = Mock(frame=home, feature_set=self.templates, pause_start=None)
+        executor.method.height, executor.method.width = home.shape[:2]
+        executor.device_manager.supported_ratio = 16 / 9
+        executor.exit_event.is_set.return_value = False
+        task = HomeDailyTask(executor, Mock())
+        elapsed = 0.0
+
+        def next_frame():
+            nonlocal elapsed
+            elapsed, frame = next(timeline)
+            executor.frame = frame
+            return frame
+
+        executor.next_frame.side_effect = next_frame
+        task.active_time = lambda: elapsed
+        task.ui_goto = Mock(return_value=True)
+        task.click = Mock(return_value=True)
+        task.sleep = Mock()
+        claim_home(task)
+        self.assertEqual(
+            [c.args[0] if c.args[0] == task.safe_box else c.args[0].name for c in task.click.call_args_list],
+            [
+                FeatureList.home_building_claim,
+                FeatureList.confirm_button_2,
+                FeatureList.confirm_button_2,
+                FeatureList.home_ranch_claim,
+                FeatureList.home_claim_cross,
+                task.safe_box,
+            ],
+        )
+
     def test_stuck_particle_limit_popup_propagates_timeout(self):
         executor = Mock(frame=self.limit_popup, feature_set=self.templates, pause_start=None)
         executor.next_frame.return_value = self.limit_popup
