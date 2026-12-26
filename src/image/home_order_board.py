@@ -1,11 +1,13 @@
 """Language-independent geometry of the four-column home order board."""
 
 from dataclasses import dataclass
+from math import isfinite
 
 import cv2
 import numpy as np
 
 from src.data.home_orders import BACKPACK_ITEMS, ORDER_DEMANDS
+from src.data.home_tabs import Order
 from src.image.home_items import item_score, reference_frame
 
 # Order cards tilt ~2.8 deg CCW and render item icons at ~58px (1080p).
@@ -29,6 +31,10 @@ def _icon_area(frame, x, y):
     return rotated[pad : pad + 2 * half, pad : pad + 2 * half]
 
 
+class OrderMatchError(ValueError):
+    """The tier, quantity candidates and icon do not establish a product."""
+
+
 @dataclass(frozen=True, slots=True)
 class Card:
     x: int
@@ -44,17 +50,34 @@ class Card:
         return frame[self.y + 162 : self.y + 193, self.x - 60 : self.x + 60]
 
     def identify(self, frame, total):
-        # Demand disambiguates lookalike products. Never guess from a number alone.
+        try:
+            return self.match_order(frame, (total,)).item
+        except OrderMatchError:
+            return None
+
+    def match_order(self, frame, totals: tuple[int, ...]) -> Order:
+        # Score each product once across all totals. A close runner-up for one
+        # total must not turn another total into a match by elimination.
+        demands: dict[int, int] = {}
+        for total in totals:
+            for item in ORDER_DEMANDS.get((self.tier, total), ()):
+                # 同一商品有多种读法时，按该等级实际存在的最大需求备货。
+                demands[item] = max(total, demands.get(item, 0))
+        if not demands:
+            raise OrderMatchError(f"no catalog demand for totals {totals}")
         area = _icon_area(frame, self.x, self.y + 141)
         if area is None:
-            return None
-        scores = sorted(
-            ((item_score(area, BACKPACK_ITEMS[i].icon), i) for i in ORDER_DEMANDS.get((self.tier, total), ())),
-            reverse=True,
-        )
-        if scores and scores[0][0] >= 0.48 and (len(scores) == 1 or scores[0][0] - scores[1][0] >= 0.07):
-            return scores[0][1]
-        return None
+            raise OrderMatchError("icon outside frame")
+        scores = sorted(((item_score(area, BACKPACK_ITEMS[i].icon), i) for i in demands), reverse=True)
+        if not all(isfinite(score) for score, _ in scores):
+            raise OrderMatchError("invalid icon score")
+        best, item = scores[0]
+        if best < 0.48:
+            raise OrderMatchError(f"weak icon match for {item} ({best:.3f})")
+        if len(scores) > 1 and best - scores[1][0] < 0.07:
+            second, other = scores[1]
+            raise OrderMatchError(f"ambiguous icon: {item} ({best:.3f}) vs {other} ({second:.3f})")
+        return Order(item, demands[item])
 
 
 def board_row(frame):

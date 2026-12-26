@@ -157,7 +157,7 @@ class TestHomeDailyFlow(unittest.TestCase):
         terminal = Mock()
         terminal.read.return_value = snapshot
         board = Mock()
-        board.scan.return_value = Mock(orders=[])
+        board.scan.return_value = Mock(orders=[], skipped=0)
 
         def fake_inventory(_task, _terminal, _issued, scanned, **_kwargs):
             scanned.add(300000)

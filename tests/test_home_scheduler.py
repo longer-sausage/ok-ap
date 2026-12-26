@@ -12,6 +12,7 @@ from src.data.home_orders import BACKPACK_ITEMS, FOOD_PRIORITIES, ITEM_RECIPES, 
 from src.data.home_tabs import Order, equip_tab_items
 from src.home import planner, scheduler
 from src.home.forge import ForgeRecipeLockedError, ForgeTargetingOccupiedError
+from src.home.orders.board import BoardScan
 from src.home.production import InsufficientMaterials, RecipeNotFoundError, StartedBatch
 from src.home.reading import HomeReadError
 from src.home.scheduler import (
@@ -1063,9 +1064,9 @@ class SchedulingTests(unittest.TestCase):
         with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
             board.return_value.scan.side_effect = [
                 SimpleNamespace(submitted=1),
-                SimpleNamespace(orders=[Order(350000, 8)]),
+                BoardScan([Order(350000, 8)], 0),
                 SimpleNamespace(submitted=0),
-                SimpleNamespace(orders=[card, card]),
+                BoardScan([card, card], 0),
             ]
             HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
             (old,) = self.t.read()["requests"]
@@ -1104,10 +1105,23 @@ class SchedulingTests(unittest.TestCase):
         batch = self.t.confirm_start(keep, 350000, recipe, recipe.buildings[0], 1, {}, 100)
         self.scan.return_value = dict.fromkeys(BACKPACK_ITEMS, 0)
         with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
-            board.return_value.scan.return_value.orders = []
+            board.return_value.scan.return_value = BoardScan([], 0)
             HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
         self.assertEqual([r["id"] for r in self.t.read()["requests"]], [keep])
         self.assertEqual([b["id"] for b in self.t.read()["batches"]], [batch])
+
+    def test_partial_board_plans_known_cards_but_never_replaces_existing_orders(self):
+        settings = HomeSettings.read({"家园订单": True})
+        self.scan.return_value = {**dict.fromkeys(BACKPACK_ITEMS, 0), 350000: 8}
+        with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
+            board.return_value.scan.return_value = BoardScan([Order(350000, 4)], 0, skipped=1)
+            HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+            (old,) = self.t.read()["requests"]
+            self.assertEqual(old["recipe"]["ingredients"], ((350000, 4),))
+            for orders in ([], [Order(350000, 8)]):
+                board.return_value.scan.return_value = BoardScan(orders, 0, skipped=1)
+                HomeDailyTask._orders(self.task, settings, self.t, set(), set(), 1)
+                self.assertEqual(self.t.read()["requests"], [old])
 
     def test_unreadable_board_and_revision_conflict_preserve_the_previous_request(self):
         from src.tasks.daily.home_config import HomeSettings
@@ -1118,7 +1132,7 @@ class SchedulingTests(unittest.TestCase):
 
         def edit():
             self.t.add_request(350000, 1)
-            return SimpleNamespace(orders=[])
+            return BoardScan([], 0)
 
         with patch("src.tasks.onetime.home_daily_task.OrderBoard") as board:
             board.return_value.scan.side_effect = HomeReadError("unreadable")

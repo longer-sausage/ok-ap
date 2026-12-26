@@ -8,9 +8,9 @@ import cv2
 
 from src.data.home_tabs import Order
 from src.data.page import page_home_order
-from src.home.reading import HomeReadError, clean, ratio, recognize
+from src.home.reading import HomeReadError, clean, ratio, recognize, zero_owned_totals
 from src.image.home_items import reference_frame
-from src.image.home_order_board import board_row
+from src.image.home_order_board import OrderMatchError, board_row
 from src.interaction.cloud_game import cloud_scroll_budget
 
 
@@ -18,14 +18,19 @@ from src.interaction.cloud_game import cloud_scroll_budget
 class BoardScan:
     orders: list[Order]
     submitted: int
+    skipped: int = 0
 
 
 class OrderBoard:
     def __init__(self, task):
         self.task = task
 
+    def _read_strip(self, strip) -> str:
+        labels = recognize(self.task, [strip])
+        return labels[0] if len(labels) == 1 else ""
+
     def _count(self, frame):
-        (text,) = recognize(self.task, [frame[95:124, 1256:1330]])
+        text = self._read_strip(frame[95:124, 1256:1330])
         if not re.fullmatch(r"\d+/\d+", text):
             # Long translations can shift the counter relative to the centered title.
             words = self.task.ocr(0.55, 0.08, 0.76, 0.126, frame=frame, threshold=0.55)
@@ -87,8 +92,7 @@ class OrderBoard:
             if self.task.active_time() < retry_at:
                 continue
             if pending is not None:
-                (label,) = recognize(self.task, [target.quantity(frame)])
-                amount = ratio(label)
+                amount = ratio(self._read_strip(target.quantity(frame)))
                 if (
                     not amount
                     or (amount[0].isdecimal() and int(amount[0]) < amount[1])
@@ -142,20 +146,38 @@ class OrderBoard:
             self.task.sleep(0.04)
         raise HomeReadError(f"Could not verify order row {row + 1} ({size} cards)")
 
+    @staticmethod
+    def _read_order(frame, card, text) -> Order:
+        amount = ratio(text)
+        if amount is None:
+            totals = zero_owned_totals(text)
+            if not totals:
+                raise OrderMatchError("unreadable quantity")
+            ready = False
+        else:
+            owned, total = amount
+            if not owned.isdecimal():
+                raise OrderMatchError("non-integer owned quantity")
+            totals = (total,)
+            ready = int(owned) >= total
+        if ready != card.ready:
+            raise OrderMatchError(f"quantity conflicts with ready={card.ready}")
+        return card.match_order(frame, totals)
+
     def _orders(self, frame, cards):
         targets = [card for card in cards if card.tier > 1]
-        labels = recognize(self.task, [card.quantity(frame) for card in targets])
+        strips = [card.quantity(frame) for card in targets]
+        labels = recognize(self.task, strips)
+        if len(labels) != len(targets):
+            # A short batch cannot be aligned with cards. Read each strip separately.
+            labels = [self._read_strip(strip) for strip in strips]
         for card, text in zip(targets, labels, strict=True):
-            amount = ratio(text)
-            if (
-                amount
-                and amount[0].isdecimal()
-                and (int(amount[0]) >= amount[1]) == card.ready
-                and (item := card.identify(frame, amount[1]))
-            ):
-                yield Order(item, amount[1])
+            try:
+                order = self._read_order(frame, card, text)
+            except OrderMatchError as exc:
+                self.task.logger.warning(f"Skipping tier {card.tier} order at {card.x}, {card.y}: {text!r}: {exc}")
                 continue
-            raise HomeReadError(f"Unknown tier {card.tier} order at {card.x}, {card.y}: {text!r}")
+            yield order
 
     def scan(
         self,
@@ -173,12 +195,15 @@ class OrderBoard:
             raise HomeReadError("Could not open the order board")
         initial = remaining = self._read_count()
         orders = []
+        skipped = 0
         previous_y = None
         for offset in range(0, initial, 4):
             image, cards = self._row(offset // 4, min(4, initial - offset), previous_y)
             previous_y = cards[0].y
             if pending is None and not ordinary:
-                orders.extend(self._orders(image, cards))
+                row = list(self._orders(image, cards))
+                skipped += sum(card.tier > 1 for card in cards) - len(row)
+                orders.extend(row)
                 continue
             for card in cards:
                 if not card.ready or (card.tier == 1) != (pending is None):
@@ -198,7 +223,7 @@ class OrderBoard:
                 if pending == []:
                     return BoardScan([], initial - remaining)
 
-        return BoardScan(orders, initial - remaining)
+        return BoardScan(orders, initial - remaining, skipped)
 
 
 def consume_home_orders(task, inputs, confirm):

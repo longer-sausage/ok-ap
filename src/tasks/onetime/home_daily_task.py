@@ -63,9 +63,12 @@ class HomeDailyTask(BaseGameTask):
         # 旧订单不参与本轮原料分配。看板读取和选单都成功后才替换，空看板也会撤销旧请求。
         owner = "home.orders"
         other = [r for r in snapshot["requests"] if r.get("owner") != owner]
-        orders = board.scan().orders
+        scan = board.scan()
+        if len(other) != len(snapshot["requests"]) and scan.skipped:
+            self.log_info(f"家园每日: 有 {scan.skipped} 张订单未识别，保留旧订单并继续后续步骤")
+            return
         try:
-            recipe = select_orders({**snapshot, "requests": other}, orders, settings.kiln)
+            recipe = select_orders({**snapshot, "requests": other}, scan.orders, settings.kiln)
         except OrderSelectionTimeout as exc:
             self.log_info(f"家园每日: 看板选单超时，保留旧订单并继续后续步骤: {exc}")
             return
