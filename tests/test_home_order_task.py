@@ -2,6 +2,7 @@ import json
 import unittest
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock, call, patch
 
 import cv2
@@ -286,6 +287,92 @@ class BoardAndInventoryTests(unittest.TestCase):
         task.click.assert_called_once()
         report.assert_not_called()
 
+    def test_refresh_rechecks_same_slot_until_last_refresh_is_ready_then_confirms_delivery(self):
+        missing = fixture_frame("mixed_board.jpg", 618, 79)
+        ready = fixture_frame("ready_cards.jpg", 625, 160)
+        cards = board_row(missing)
+        card = cards[1]  # 双材料普通单，两边是高级单。
+        task = Mock()
+        task.active_time.side_effect = range(0, 100, 2)
+        board = OrderBoard(task)
+        board._read_count = Mock(return_value=4)
+        board._row = Mock(return_value=(missing, cards))
+        # 连续吞两次点击。刷新后先看到一帧黄色特效，随后仍为缺料的同款订单。
+        frames = [missing] * 6 + [ready, missing, missing, ready, ready]
+        task.loop.side_effect = [frames, [ready, ready]]
+        board._refresh_count = Mock(side_effect=[2] * 6 + [1, 1, 1, 0, 0])
+        board._count = Mock(side_effect=[4] * (len(frames) + 1) + [3])
+        report = Mock()
+        result = board.scan(ordinary=True, refresh_ordinary=True, on_submit=report)
+        self.assertEqual(result, BoardScan([], 1))
+        self.assertEqual(task.click.call_args_list, [call(*card.refresh_button)] * 4 + [call(*card.button)])
+        report.assert_called_once_with(1)
+
+    def test_refresh_exhaustion_skips_shortages_but_still_submits_ready_cards(self):
+        frame = fixture_frame("ja_board.jpg", 615, 77)
+        frame[:, 930:1240] = fixture_frame("ready_cards.jpg", 625, 160)[:, 930:1240]
+        cards = board_row(frame)
+        for left in ([0, 0], [1, 1, 0, 0]):
+            with self.subTest(left=left):
+                task = Mock()
+                task.active_time.side_effect = range(0, 100, 2)
+                board = OrderBoard(task)
+                board._read_count = Mock(return_value=4)
+                board._row = Mock(return_value=(frame, cards))
+                task.loop.side_effect = [[frame] * len(left), [frame, frame]]
+                board._refresh_count = Mock(side_effect=left)
+                board._count = Mock(side_effect=[4] * (len(left) + 1) + [3])
+                self.assertEqual(board.scan(ordinary=True, refresh_ordinary=True), BoardScan([], 1))
+                clicks = [call(*cards[0].refresh_button)] * left[0] + [call(*cards[1].button)]
+                self.assertEqual(task.click.call_args_list, clicks)
+
+    def test_refresh_never_replays_on_changed_materials_before_counter_updates(self):
+        missing = fixture_frame("mixed_board.jpg", 618, 79)
+        replacement = fixture_frame("ja_board.jpg", 615, 77)
+        ready = fixture_frame("ready_cards.jpg", 625, 160)
+        task = Mock()
+        board = OrderBoard(task)
+        task.active_time.side_effect = range(0, 100, 2)
+        task.loop.return_value = [missing, missing, replacement, missing, missing, ready, ready]
+        board._count = Mock(return_value=4)
+        board._refresh_count = Mock(side_effect=[3, 3, 3, 3, 3, 2, 2])
+        card = board_row(missing)[1]
+        self.assertTrue(board._refresh_until_ready(card, 4))
+        task.click.assert_called_once_with(*card.refresh_button)
+
+    def test_refresh_skips_unknown_frames_and_never_clicks_when_already_ready(self):
+        missing = fixture_frame("ja_board.jpg", 615, 77)
+        ready = fixture_frame("ready_cards.jpg", 625, 160)
+        card = board_row(missing)[0]
+        task = Mock()
+        board = OrderBoard(task)
+        task.active_time.side_effect = range(0, 100, 2)
+        task.loop.return_value = [None, missing, missing, missing, np.zeros_like(missing), ready, ready]
+        task._ui_page_appear_in_frame.side_effect = [False, False, True, True, True, True]
+        board._count = Mock(return_value=4)
+        board._refresh_count = Mock(return_value=None)
+        self.assertTrue(board._refresh_until_ready(card, 4))
+        task.click.assert_not_called()
+
+    def test_refresh_opt_in_and_unconfirmed_timeout(self):
+        missing = fixture_frame("ja_board.jpg", 615, 77)
+        cards = board_row(missing)
+        task = Mock()
+        board = OrderBoard(task)
+        board._read_count = Mock(return_value=4)
+        board._row = Mock(return_value=(missing, cards))
+        self.assertEqual(board.scan(ordinary=True), BoardScan([], 0))
+        self.assertEqual(board.scan(refresh_ordinary=True), BoardScan([], 0))
+        task.loop.assert_not_called()
+        task.active_time.side_effect = range(0, 100, 2)
+        task.loop.return_value = [missing, missing, None, missing, missing]
+        task._ui_page_appear_in_frame.side_effect = [True, True, False, False]
+        board._count = Mock(return_value=4)
+        board._refresh_count = Mock(return_value=1)
+        with self.assertRaises(HomeReadError):
+            board.scan(ordinary=True, refresh_ordinary=True)
+        task.click.assert_called_once_with(*cards[0].refresh_button)
+
     def test_one_row_per_scroll_and_no_production_for_ordinary(self):
         task = Mock()
         board = OrderBoard(task)
@@ -382,7 +469,7 @@ class BoardAndInventoryTests(unittest.TestCase):
         for second, expected in [(frame, 3), (changed, 1)]:
             task = Mock()
             task.loop.return_value = [frame, second, frame, frame]
-            task.active_time.side_effect = range(10)
+            task.active_time.side_effect = range(0, 20, 2)
             board = OrderBoard(task)
             board._count = Mock(side_effect=[2, 2, 2, 1])
             self.assertEqual(board._submit(card, 2, None), (True, None))
@@ -881,6 +968,20 @@ class JapaneseOrderScreenTests(unittest.TestCase):
         frame = fixture_frame("ja_board.jpg", 615, 77)
         self.assertEqual(OrderBoard(self.task)._count(frame), 4)
         self.assertEqual([(c.tier, c.ready) for c in board_row(frame)], [(1, False)] * 4)
+
+    def test_refresh_counter_and_controls_across_resolutions(self):
+        source = Path(__file__).resolve().parents[1] / "ok_templates" / "screenshot_20261202_023352.png"
+        original = cv2.imread(str(source))
+        assert original is not None
+        board = OrderBoard(self.task)
+        for size in ((1920, 1080), (1280, 720), (2560, 1440)):
+            with self.subTest(size=size):
+                frame = reference_frame(cv2.resize(original, size))
+                self.assertEqual(board._refresh_count(frame), 6)
+                cards = board_row(frame)
+                self.assertEqual([c.can_refresh(frame) for c in cards], [True, True, True, False])
+                frame[195:250, 850:930] = 0
+                self.assertFalse(cards[0].can_refresh(frame))
 
     def test_material_picker_confirms_only_the_highlighted_slot(self):
         picker = fixture_frame("ja_material_choice.jpg", 300, 246)

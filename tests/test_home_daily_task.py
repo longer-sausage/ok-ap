@@ -134,6 +134,24 @@ class TestHomeDailyFlow(unittest.TestCase):
         self.steps.buy.assert_called_once()
         self.steps.farm.assert_not_called()
 
+    def test_refresh_only_applies_to_ordinary_pass_before_inventory(self):
+        module = "src.tasks.onetime.home_daily_task."
+        settings = HomeSettings.read({"家园订单": True, "提交普通订单": True, "刷新材料不足订单": True})
+        events = Mock()
+        events.inventory.return_value = {"revision": 1, "requests": []}
+        events.scan.return_value = Mock(orders=[], skipped=0)
+        with (
+            patch(module + "OrderBoard.scan", events.scan),
+            patch(module + "update_inventory", events.inventory),
+            patch(module + "select_orders"),
+        ):
+            self.home._orders(settings, Mock(), set(), set(), 0)
+        self.assertEqual([c[0] for c in events.mock_calls], ["scan", "inventory", "scan"])
+        first, second = events.scan.call_args_list
+        self.assertTrue(first.kwargs["ordinary"])
+        self.assertTrue(first.kwargs["refresh_ordinary"])
+        self.assertEqual(second, call())
+
     def test_order_selection_timeout_preserves_old_orders_and_continues_crafts_and_sales(self):
         from src.home.planner import OrderSelectionTimeout
 

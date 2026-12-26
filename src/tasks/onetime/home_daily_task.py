@@ -57,7 +57,11 @@ class HomeDailyTask(BaseGameTask):
         self.info_set(self.tr("已提交订单"), 0)
         board = OrderBoard(self)
         if settings.ordinary:
-            board.scan(ordinary=True, on_submit=lambda n: self.info_set(self.tr("已提交订单"), n))
+            board.scan(
+                ordinary=True,
+                refresh_ordinary=settings.refresh_ordinary,
+                on_submit=lambda n: self.info_set(self.tr("已提交订单"), n),
+            )
         # 普通单先交，再盘点一次，确保虚拟配方与后面的 MAX 没有重复占用原料。
         snapshot = update_inventory(self, terminal, issued, scanned, collected_at=collected_at)
         # 旧订单不参与本轮原料分配。看板读取和选单都成功后才替换，空看板也会撤销旧请求。
