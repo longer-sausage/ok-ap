@@ -564,3 +564,141 @@ class HomeIncubateTests(unittest.TestCase):
         self.inc._queue(after_start=4, egg=next(e for e in visible_eggs(self.ready) if e.selected))
         self.assertEqual(self.click.call_count, 2)
         self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
+
+    @staticmethod
+    def _shift_region(frame, y0, y1, x0, x1, dy):
+        shifted = frame.copy()
+        shifted[y0:y1, x0:x1] = frame[y0, x0]
+        shifted[y0 + dy : y1, x0:x1] = frame[y0 : y1 - dy, x0:x1]
+        return shifted
+
+    def test_queue_waits_for_sliding_panel_and_egg_shelf_to_settle_after_four_claims(self):
+        # 复现 #413：领完 4 颗后，队列面板与蛋架仍在滑入，空位曾短暂少算为 3、蛋格偏低 5~7 像素。
+        settled = self.ready.copy()
+        sliding_panel = self._shift_region(settled, 540, 960, 180, 500, 24)
+        sliding_panel = self._shift_region(sliding_panel, 168, 940, 515, 1210, 5)
+        self.assertTrue(self.inc.nav.on_building(sliding_panel, self.inc.building))
+        self.assertEqual(count_idle_slots(self.task, sliding_panel), 3)
+        sliding_book_a = self._shift_region(settled, 168, 940, 515, 1210, 7)
+        sliding_book_b = self._shift_region(settled, 168, 940, 515, 1210, 3)
+
+        self.inc.claimed = 4
+        self.replay(sliding_panel, sliding_panel, sliding_book_a, sliding_book_b, settled, settled)
+        frame, free = self.inc._queue(min_free=self.inc.claimed)
+        self.assertIs(frame, settled)
+        self.assertEqual(free, 4)
+
+    def test_queue_waits_for_blank_post_start_refresh_and_reordering_before_returning(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        vars(self.task)["queue_context"] = ctx = Mock(pending_review="")
+        blank_refresh = self.started.copy()
+        blank_refresh[193:455, 1200:1203] = 181  # 有滚动条但书页尚未绘制蛋格
+        reordered = self.started.copy()
+        reordered[168:940, 515:1210] = self.ready[168:940, 515:1210]
+        reordered[193:455, 1200:1203] = 181
+        sliding = self._shift_region(reordered, 168, 940, 515, 1210, 5)
+
+        self.replay(
+            self.ready,
+            self.ready,
+            blank_refresh,
+            blank_refresh,
+            sliding,
+            reordered,
+            reordered,
+        )
+        frame, free = self.inc._queue(after_start=4, egg=egg)
+        self.assertIs(frame, reordered)
+        self.assertEqual(free, 3)
+        self.assertEqual(ctx.pending_review, "")
+
+    def test_select_next_refreshes_when_blank_shelf_has_active_station_eggs(self):
+        reordered = self.ready.copy()
+        reordered[550:650, 211:304] = self.claim[550:650, 211:304]
+        reordered[184:325, 530:1200] = self.empty[184:325, 530:1200]
+        paste(reordered, "available", 529, 184)
+        self.replay(self.started, reordered, reordered, reordered)
+        egg = self.inc._select_next(self.started, 3)
+        assert egg is not None
+        self.assertEqual(egg.x, 586)
+
+    def test_card_dialog_handles_inline_icon_noise_and_overlap_without_dropping_counts(self):
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        unchecked_boxes = [
+            Box(717, 486, 204, 53, confidence=1.0, name="本次孵化将消耗普"),
+            Box(895, 501, 286, 33, confidence=0.98, name="普通的星结卡*1,是否确认孵化?"),
+        ]
+        checked_boxes = [
+            Box(867, 489, 33, 41, confidence=0.63, name="0"),
+            Box(728, 505, 141, 27, confidence=1.0, name="本次孵化将消耗"),
+            Box(901, 503, 278, 30, confidence=0.97, name="普通的星结卡*1，是否确认孵化?"),
+        ]
+        self.task.ocr = Mock(
+            side_effect=[
+                [Box(1520, 888, 120, 32, confidence=1.0, name="开始孵化")],
+                unchecked_boxes,
+                checked_boxes,
+            ]
+        )
+        self.task.active_time = Mock(side_effect=range(0, 100, 2))
+        self.replay(self.ready, self.ready, self.prompt, self.checked, self.started, self.started)
+        _, free = self.inc._queue(after_start=4, egg=egg)
+        self.assertEqual(free, 3)
+        self.assertEqual(
+            [getattr(c.args[0], "name", c.args[0]) for c in self.click.call_args_list],
+            [0.82, FeatureList.dialog_remember_uncheck, FeatureList.confirm_button_2],
+        )
+
+        # 数量拆分或重叠时绝不能误删数字把 *10 变成 *1。
+        for boxes in (
+            [
+                Box(728, 505, 220, 27, confidence=1.0, name="本次孵化将消耗普通的星结卡*1"),
+                Box(950, 505, 18, 27, confidence=0.63, name="0"),
+                Box(970, 505, 160, 27, confidence=0.98, name="，是否确认孵化?"),
+            ],
+            [
+                Box(728, 505, 230, 27, confidence=1.0, name="本次孵化将消耗普通的星结卡*1"),
+                Box(940, 505, 180, 27, confidence=0.98, name="10，是否确认孵化?"),
+            ],
+        ):
+            with self.subTest(boxes=[b.name for b in boxes]):
+                self.task.ocr = Mock(return_value=boxes)
+                dialog = self.inc._card_dialog(self.checked)
+                self.assertEqual(dialog, (None, None))
+
+    def test_raid_notice_extends_wait_and_respects_grace_cap(self):
+        notice = self.ready.copy()
+        crop = cv2.imread(str(ROOT / "tests/fixtures/home_hatch/raid_notice.png"))
+        assert crop is not None
+        scaled = cv2.resize(crop, (round(crop.shape[1] * 1.5), round(crop.shape[0] * 1.5)))
+        notice[504 : 504 + scaled.shape[0], : scaled.shape[1]] = scaled
+        self.assertTrue(self.inc._notice_visible(notice))
+
+        now = [0.0]
+
+        def fake_loop(time_out, raise_if_time_out=False):
+            start = now[0]
+            while now[0] - start < time_out:
+                now[0] += 1.0
+                yield notice if now[0] <= 25.0 else self.ready
+
+        self.task.active_time = lambda: now[0]
+        self.task.loop = Mock(side_effect=fake_loop)
+        frame, free = self.inc._queue()
+        self.assertIs(frame, self.ready)
+        self.assertEqual(free, 4)
+        self.assertGreater(now[0], 25.0)
+
+        # 持续遮挡达到上限后仍会正常超时退出。
+        now[0] = 0.0
+
+        def persistent_loop(time_out, raise_if_time_out=False):
+            start = now[0]
+            while now[0] - start < time_out:
+                now[0] += 1.0
+                yield notice
+
+        self.task.loop = Mock(side_effect=persistent_loop)
+        with self.assertRaises(WaitFailedException):
+            self.inc._queue()
+        self.assertGreaterEqual(now[0], self.inc.nav.NOTICE_GRACE_SECONDS)
