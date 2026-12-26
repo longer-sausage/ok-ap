@@ -155,7 +155,15 @@ Promise 是本次运行中的回访请求。`Run` 在内存中保存成员、下
 
 常驻任务期间，框架无法按常规轮询触发任务，外部一次性任务也可能一直排在后面。
 启动前检查已有任务、待启动任务、编辑作业与独占状态。运行期间在启动入口拦截冲突请求，明确提示「加入队列或停止当前运行」，避免排队后意外补跑。
-另需检查[自动冲刺](../../src/tasks/trigger/auto_sprint_task.py)等独立监听器的输入权限，交接时取消旧回调，保留用户原开关。
+「一键日常」和「超级队列」（含路线/巡游管理页经该宿主发起的单独运行）声明
+`suspend_trigger_tasks = True`，由
+[trigger_suspension_patch](../../src/patches/trigger_suspension_patch.py) 与
+[trigger_suspension](../../src/core/trigger_suspension.py) 在入队待执行及运行
+期间临时停用全部触发任务，并停止[自动冲刺](../../src/tasks/trigger/auto_sprint_task.py)、
+[自动战斗](../../src/tasks/trigger/auto_combat_task.py) E/R 监听与
+[辅助星结](../../src/tasks/trigger/star_link_assist_task.py) 后台轮询，期间界面开关
+同步关闭且不改写磁盘上的 `_enabled` 配置；正常结束、异常、手动停止或退出前自动恢复
+原开启状态（内层日常成员结束不会提前恢复外层队列的停用状态）。
 成员内部的战斗监控和睡眠检查仍按原有生命周期启停。
 
 ### 同步执行中如何收到让位请求

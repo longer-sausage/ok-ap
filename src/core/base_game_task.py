@@ -95,6 +95,7 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
     support_multi_account = False
     ensure_main_on_start: bool = True
     start_ensure_main_timeout: float = 90.0
+    suspend_trigger_tasks: bool = False
     default_config: dict[str, TaskConfigValue]
     config_type: dict[str, ConfigTypeSpec]
 

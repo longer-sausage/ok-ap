@@ -30,6 +30,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/user_data.py` | 角色模板、战斗方案、路线及其调度配置、路线方案、子路线开关、账号覆盖、按键映射和日常汇总的持久化路径 |
 | `src/core/subroute_settings.py` | 在 `user_data/configs/subroute_settings.json` 中独立持久化路线与巡游的子路线启用状态，不修改路线或巡游目录文件；子路线变更或工坊更新后自动丢弃旧配置 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
+| `src/core/trigger_suspension.py` | 按执行器管理触发任务的临时停用与恢复计数，配合 `src/patches/trigger_suspension_patch.py` 在一键日常和超级队列期间关闭触发开关及后台监听且不改写磁盘配置 |
 | `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
 | `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、优先级列表与元数据校验。`Combat` 按优先级依次匹配实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
@@ -171,6 +172,11 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 经 `DailyFeature` 调用的子任务不经过执行器入口，不会重复归位。
 仅启动游戏或仅运行触发任务时，执行器会在首次调度前检查是否刚拉起游戏或处于登录、加载、小月卡阶段，
 仅在这些状态下完成登录并返回主界面，避免在游戏内误触返回。
+`src/patches/trigger_suspension_patch.py` 配合
+`src/core/trigger_suspension.py`，在声明 `suspend_trigger_tasks = True` 的任务
+（`DailyTask` 与 `SuperQueueTask`，含路线/巡游单次运行）入队为下一项及执行期间
+临时停用全部触发任务并停止后台按键监听，期间拦截外部重新启用并同步界面开关，
+不改写磁盘上的 `_enabled` 配置，待正常结束、异常、手动停止或排队取消后恢复原开启状态。
 
 任务可用 `self.is_loading_screen()` 判断当前画面是否正在加载。
 在 `self.loop()` 中调用 `self.is_loading_screen(frame)` 可复用本次取帧。

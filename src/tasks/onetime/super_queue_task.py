@@ -11,6 +11,7 @@ from src.core.game_lifecycle import wait_with_game_closed
 from src.core.game_window import capture_manual_frame
 from src.core.local_meta import local_package
 from src.core.subroute_settings import runnable_subroutes, subroute_settings
+from src.core.trigger_suspension import suspend_trigger_tasks
 from src.data.page import Page
 from src.home.forge import ForgeTargetingOccupiedError
 from src.home.market import SaleWindow
@@ -36,6 +37,7 @@ class SuperQueueTask(BaseRouteTask):
 
     ensure_main_on_start = False
     owns_game = True
+    suspend_trigger_tasks = True
     scroll_cursor_delay = 0.06
     once_sleep_time = 0.45
 
@@ -231,29 +233,30 @@ class SuperQueueTask(BaseRouteTask):
         plan, self.pending_plan = self.pending_plan, None
         key, self.single_route_key = self.single_route_key, None
         failure = None
-        try:
-            if key:
-                return self._single(key)
-            if plan is None:
-                raise ValueError(self.tr("请从超级队列或家园终端启动。"))
-            self._retry_storage(lambda: self._load(plan))
-            self._dispatch()
-        except BaseException as exc:
-            failure = exc
-            raise
-        finally:
+        with suspend_trigger_tasks(self.executor):
             try:
-                if self._queue is not None:
-                    self._finish_queue(failure)
+                if key:
+                    return self._single(key)
+                if plan is None:
+                    raise ValueError(self.tr("请从超级队列或家园终端启动。"))
+                self._retry_storage(lambda: self._load(plan))
+                self._dispatch()
+            except BaseException as exc:
+                failure = exc
+                raise
             finally:
-                self._queue = None
-                self._home_terminal = None
-                self.sale_window = None
-                self.close_game_after = None
-                self._timing = None
-                self._tasks.clear()
-                self.single_kind = ""
-                self.trial = False
+                try:
+                    if self._queue is not None:
+                        self._finish_queue(failure)
+                finally:
+                    self._queue = None
+                    self._home_terminal = None
+                    self.sale_window = None
+                    self.close_game_after = None
+                    self._timing = None
+                    self._tasks.clear()
+                    self.single_kind = ""
+                    self.trial = False
 
     def _finish_queue(self, failure):
         state = self.queue.state
