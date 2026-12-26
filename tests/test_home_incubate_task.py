@@ -265,6 +265,17 @@ class HomeIncubateTests(unittest.TestCase):
                     self.assertEqual(second[0].name, FeatureList.confirm_button_2)
                     self.assertEqual(first[1], second[1])
 
+    def test_1080p_checked_icon_with_high_frequency_noise(self):
+        checked = self.checked.copy()
+        icon = checked[546:566, 879:900]
+        noise = (np.indices(icon.shape[:2]).sum(axis=0) % 2 * 2 - 1) * 90
+        icon[:] = np.clip(icon + noise[:, :, None], 0, 255)
+        egg = next(e for e in visible_eggs(self.ready) if e.selected)
+        self.replay(self.ready, self.ready, self.prompt, checked, self.started, self.started)
+        self.inc._queue(after_start=4, egg=egg)
+        self.assertEqual(self.click.call_count, 3)
+        self.assertEqual(self.click.call_args.args[0].name, FeatureList.confirm_button_2)
+
     def test_delayed_success_does_not_resend_confirmation(self):
         egg = next(e for e in visible_eggs(self.ready) if e.selected)
         self.task.active_time = Mock(return_value=0.0)
@@ -345,7 +356,7 @@ class HomeIncubateTests(unittest.TestCase):
         )
 
     def test_ambiguous_checkbox_never_confirms(self):
-        with patch.object(self.task, "find_one", side_effect=[Mock(), Mock(confidence=0.72), Mock(confidence=0.69)]):
+        with patch.object(self.inc, "_remember_icon", side_effect=[Mock(confidence=0.72), Mock(confidence=0.69)]):
             dialog = self.inc._card_dialog(self.checked)
             assert dialog is not None
             self.assertIsNone(dialog[0])
