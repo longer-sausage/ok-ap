@@ -1420,3 +1420,24 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(session.wait(), scheduler.State.BLOCKED)
         assert session.failure is not None
         self.assertEqual(session.failure[0], "locked")
+
+    def test_repeated_shortage_exclusion_survives_replan_and_attributes_materials(self):
+        self.setup_wood()
+        self.scan.return_value = {300000: 3, 350000: 0}
+        self.panel.open_recipe.side_effect = [InsufficientMaterials("red"), InsufficientMaterials("red")]
+        status, detail = self.once()
+        self.assertEqual(status, "blocked")
+        assert detail is not None
+        self.assertEqual(detail[0], "materials")
+        self.assertEqual(self.panel.open_recipe.call_count, 2)
+        self.panel.start_batch.assert_not_called()
+
+    def test_missing_recipe_exclusion_survives_replan_and_attributes_recipe(self):
+        self.setup_wood()
+        self.panel.open_recipe.side_effect = RecipeNotFoundError("missing")
+        status, detail = self.once()
+        self.assertEqual(status, "blocked")
+        assert detail is not None
+        self.assertEqual(detail[0], "recipe")
+        self.panel.open_recipe.assert_called_once()
+        self.panel.start_batch.assert_not_called()

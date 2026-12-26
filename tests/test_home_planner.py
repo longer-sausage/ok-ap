@@ -173,6 +173,29 @@ class PlanningTests(unittest.TestCase):
         self.assertEqual(result.degradation, 1)
         self.assertEqual(result.missing, Counter({300000: 3}))
 
+    def test_prefix_shortage_survives_failed_or_empty_prefix_schedule(self):
+        snapshot = state({300000: 3}, (350000, 2), (350001, 1))
+        real_balance = planner._balance
+        empty = planner.Plan((), Counter({300000: 3}), "optimal", None)
+        for scheduled, expected_status in ((None, "unknown"), (empty, "optimal")):
+            with self.subTest(scheduled=scheduled):
+                calls = 0
+
+                def expire_full_balance(*args, **kwargs):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 1:
+                        raise planner._BudgetExpired
+                    return real_balance(*args, **kwargs)
+
+                with (
+                    patch.object(planner, "_balance", side_effect=expire_full_balance),
+                    patch.object(planner, "_schedule", return_value=(scheduled, expected_status)),
+                ):
+                    result = plan(snapshot, executing=True)
+                self.assertEqual(result.degradation, 2)
+                self.assertEqual(result.missing, Counter({300000: 3}))
+
     def test_execution_timeout_retains_funded_batch_and_accounts_for_running_output(self):
         building = HomeBuilding.SMELTERY
         obs = {(building, 0): BuildingObservation(building, 0, 0, Box(0, 0, 1, 1), 2)}

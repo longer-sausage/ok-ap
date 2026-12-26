@@ -717,17 +717,15 @@ def plan(
             if not level:
                 shortage = result.missing
                 steps = result.steps
+            elif shortage is None:
+                shortage = result.missing
             if lightweight:
                 return result
             scheduled, status = _schedule(
                 snapshot, graph, result, counts, observations, now, primary, excluded, executing, options
             )
             if scheduled and (not level or scheduled.steps):
-                return replace(
-                    scheduled,
-                    degradation=level,
-                    missing=result.missing if shortage is None else shortage,
-                )
+                return replace(scheduled, degradation=level, missing=shortage)
         except _BudgetExpired:
             continue
     resolved_shortage = Counter() if shortage is None else shortage
