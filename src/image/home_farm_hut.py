@@ -120,6 +120,9 @@ class SeedCard:
     def deposit_number(self, frame):
         return frame[765:793, self.x - 42 : self.x + 42]
 
+    def number(self, frame):
+        return frame[1007:1028, self.x - 34 : self.x + 34]
+
 
 def card_centers(frame) -> tuple[int, ...] | None:
     """定位浅色卡面下方的深色数量条。边缘半张卡留给相邻视口读取。"""
