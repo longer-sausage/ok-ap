@@ -195,6 +195,16 @@ class PlanningTests(unittest.TestCase):
                     result = plan(snapshot, executing=True)
                 self.assertEqual(result.degradation, 2)
                 self.assertEqual(result.missing, Counter({300000: 3}))
+                self.assertEqual(result.status, "unknown")
+
+    def test_empty_prefix_schedule_does_not_overwrite_full_failure_status(self):
+        snapshot = state({300000: 3}, (350000, 2), (350001, 1))
+        empty = planner.Plan((), Counter({300000: 3}), "optimal", None)
+        with patch.object(planner, "_schedule", side_effect=[(None, "infeasible"), (empty, "optimal")]):
+            result = plan(snapshot, executing=True)
+        self.assertEqual(result.degradation, 2)
+        self.assertEqual(result.status, "infeasible")
+        self.assertEqual(result.missing, Counter({300000: 3, 300001: 3}))
 
     def test_execution_timeout_retains_funded_batch_and_accounts_for_running_output(self):
         building = HomeBuilding.SMELTERY

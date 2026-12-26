@@ -721,9 +721,11 @@ def plan(
                 shortage = result.missing
             if lightweight:
                 return result
-            scheduled, status = _schedule(
+            scheduled, level_status = _schedule(
                 snapshot, graph, result, counts, observations, now, primary, excluded, executing, options
             )
+            if not level:
+                status = level_status
             if scheduled and (not level or scheduled.steps):
                 return replace(scheduled, degradation=level, missing=shortage)
         except _BudgetExpired:
@@ -982,10 +984,14 @@ def select_orders(snapshot, cards, kiln):
     raise OrderSelectionTimeout("Order selection timed out")
 
 
-def production_steps(snapshot, include_equipment, unavailable, *, limit=None, options=DEFAULT_OPTIONS):
-    result = plan(
+def production_plan(snapshot, include_equipment, unavailable, *, limit=None, options=DEFAULT_OPTIONS):
+    return plan(
         snapshot, include_equipment, unavailable, executing=True, keep_dependencies=True, limit=limit, options=options
     )
+
+
+def production_steps(snapshot, include_equipment, unavailable, *, limit=None, options=DEFAULT_OPTIONS):
+    result = production_plan(snapshot, include_equipment, unavailable, limit=limit, options=options)
     return [step for step in result.steps if isinstance(step.recipe, HomeRecipe)]
 
 
