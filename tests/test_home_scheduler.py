@@ -1354,3 +1354,69 @@ class SchedulingTests(unittest.TestCase):
         state = self.t.read()
         self.assertEqual([(r["item"], r["remaining"]) for r in state["requests"]], [(50045, 1)])
         self.assertEqual(available_stock(state)[50045], 4)
+
+    def test_wait_attributes_unknown_plan_to_planning_not_building(self):
+        self.setup_wood()
+        unknown = planner.Plan((), Counter(), "unknown", None, 2)
+        with (
+            patch.object(scheduler, "production_steps", return_value=[]),
+            patch.object(scheduler, "plan", return_value=unknown),
+        ):
+            status, detail = self.once()
+        self.assertEqual(status, "blocked")
+        self.assertEqual(detail[0], "planning")
+
+    def test_wait_ignores_stale_rescanned_and_recipe_exclusions(self):
+        building = self.setup_wood()
+        memory = scheduler._ProductionMemory(self.t.account)
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            False,
+            scheduler._BuildingSession(self.task),
+            memory,
+            rescanned={300000},
+            recipe_excluded={(999999, building, 0)},
+            snapshot=self.t.read(),
+            demand=[planner.Step(350000, TERMINAL_RECIPES[350000], 1, ((300000, 3),), 1)],
+            current_plan=planner.Plan((), Counter(), "optimal", None),
+        )
+        self.assertEqual(session.wait(), scheduler.State.BLOCKED)
+        assert session.failure is not None
+        self.assertEqual(session.failure[0], "building")
+
+        session.failure = None
+        session.recipe_excluded.add((TERMINAL_RECIPES[350000].recipe_id, building, 0))
+        self.assertEqual(session.wait(), scheduler.State.BLOCKED)
+        assert session.failure is not None
+        self.assertEqual(session.failure[0], "recipe")
+
+        session.failure = None
+        session.shortage_excluded.add((TERMINAL_RECIPES[350000].recipe_id, building, 0))
+        self.assertEqual(session.wait(), scheduler.State.BLOCKED)
+        assert session.failure is not None
+        self.assertEqual(session.failure[0], "materials")
+
+    def test_wait_reports_locked_even_when_other_request_misses_materials(self):
+        self.t.add_request(50045, 1)
+        self.t.add_request(350000, 1)
+        stock = dict.fromkeys(required_items(self.t.read()), 0)
+        self.load(stock)
+        self.forge.open_recipe.side_effect = ForgeRecipeLockedError("locked")
+        memory = scheduler._ProductionMemory(self.t.account)
+        memory.locked.update({7, 8, 19, 6})
+        session = scheduler.ProductionSession(
+            self.task,
+            self.t,
+            self.scanned,
+            True,
+            scheduler._BuildingSession(self.task),
+            memory,
+            snapshot=self.t.read(),
+            demand=[],
+            current_plan=planner.Plan((), Counter({300000: 3}), "optimal", None),
+        )
+        self.assertEqual(session.wait(), scheduler.State.BLOCKED)
+        assert session.failure is not None
+        self.assertEqual(session.failure[0], "locked")

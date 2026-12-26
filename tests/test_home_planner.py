@@ -156,6 +156,23 @@ class PlanningTests(unittest.TestCase):
             self.assertEqual([(s.item, s.runs) for s in result.steps], [(350000, 2)])
         self.assertFalse(plan(snapshot, observations={}).steps)
 
+    def test_prefix_preserves_own_shortage_when_full_balance_expires(self):
+        snapshot = state({300000: 3}, (350000, 2), (350001, 1))
+        real_balance = planner._balance
+        calls = 0
+
+        def expire_full_balance(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise planner._BudgetExpired
+            return real_balance(*args, **kwargs)
+
+        with patch.object(planner, "_balance", side_effect=expire_full_balance):
+            result = plan(snapshot)
+        self.assertEqual(result.degradation, 1)
+        self.assertEqual(result.missing, Counter({300000: 3}))
+
     def test_execution_timeout_retains_funded_batch_and_accounts_for_running_output(self):
         building = HomeBuilding.SMELTERY
         obs = {(building, 0): BuildingObservation(building, 0, 0, Box(0, 0, 1, 1), 2)}

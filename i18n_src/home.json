@@ -905,6 +905,12 @@
     "ja_JP": "生産数",
     "ko_KR": "생산 수량"
   },
+  "生产规划超时或未完成": {
+    "zh_TW": "生產規劃逾時或未完成",
+    "en_US": "Production planning timed out or did not finish",
+    "ja_JP": "生産計画がタイムアウトまたは未完了です",
+    "ko_KR": "생산 계획 시간이 초과되었거나 완료되지 않았습니다"
+  },
   "生产计划": {
     "zh_TW": "生產計劃",
     "en_US": "Crafting plan",
