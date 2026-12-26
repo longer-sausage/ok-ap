@@ -6,6 +6,7 @@ import numpy as np
 from ok import Logger, WaitFailedException
 
 from src.core.base_mixin._typing import TaskMixinBase
+from src.data.feature_list import FeatureList
 from src.data.page import (
     Page,
     PageAction,
@@ -63,6 +64,17 @@ class UIMixin(TaskMixinBase):
             logger.info("Dismissing bond level-up popup")
             self.click(self.safe_box)
             self._last_bond_click = self.active_time()
+        return True
+
+    def _handle_cpu_warning(self, frame) -> bool:
+        """登录时核对 Intel 兼容性提示正文，避免误点其他弹窗的确认勾。"""
+        button = self.find_one(
+            FeatureList.confirm_button_3, frame=frame, horizontal_variance=0.02, vertical_variance=0.015
+        )
+        if not button or not self.ocr(0.26, 0.44, 0.74, 0.58, frame=frame, match=self.lang.login.cpu_warning):
+            return False
+        logger.info("Continuing login after Intel CPU compatibility warning")
+        self.click(button)
         return True
 
     def _ui_route_page(self, destination: Page, frame) -> Page | None:
@@ -154,6 +166,15 @@ class UIMixin(TaskMixinBase):
                     main_since = None
                 if current_page is None:
                     now = self.active_time()
+                    if (
+                        settling_login
+                        and dest_page is page_main
+                        and now >= next_input
+                        and self._handle_cpu_warning(frame)
+                    ):
+                        page_not_found_time = None
+                        next_input = self.active_time() + max(interval, 0.5)
+                        continue
                     if page_not_found_time is None:
                         page_not_found_time = now
                     # 等转场过去再查退出入口。每次都复查目标和弹窗，节流只限制输入。
