@@ -95,16 +95,13 @@ class SeedShop:
                     return entering
                 continue
             now = self.task.active_time()
-            confirm = self.task.find_one(
-                F.confirm_button_2, box=self.task.box_of_screen(0.565, 0.58, 0.61, 0.65), frame=frame
-            )
-            if confirm:
+            if (action := self.task.confirm_dialog_action(frame)) is not None:
                 prompt = (0.27, 0.43, 0.73, 0.56)
                 direction = bool(self.task._map_text(frame, "enter_home", prompt))
                 if not direction and (entering_only or not self.task._map_text(frame, "leave_home", prompt)):
                     continue
-                if entering is None or (direction == entering and now >= retry_at):
-                    if self.task.click(confirm) is not False:
+                if action != "ambiguous" and (entering is None or (direction == entering and now >= retry_at)):
+                    if self.task.handle_confirm(frame) and action == "confirm":
                         entering = direction
                     retry_at = now + 1
             elif entering is None and now >= retry_at and self.task._map_hud(frame):

@@ -33,7 +33,6 @@ _CLAIM_FEATURES = (
 )
 _CLAIM_RESULT_TIMEOUT = 5.0
 _CLAIM_LOOP_TIMEOUT = 50.0 + len(_CLAIM_FEATURES) * _CLAIM_RESULT_TIMEOUT
-_CONFIRM_BUTTON_BOX = (0.565, 0.58, 0.61, 0.65)
 _CONFIRM_RETRY_INTERVAL = 0.5
 
 
@@ -70,15 +69,11 @@ def claim_home(task):
                 pending = None
                 pending_confirmed = False
             task.click(close)
-        elif confirm := task.find_one(
-            FeatureList.confirm_button_2,
-            box=task.box_of_screen(*_CONFIRM_BUTTON_BOX),
-            frame=frame,
-        ):
+        elif (action := task.confirm_dialog_action(frame)) is not None:
             # 部分元素微粒达到存储上限时，一键领取会先弹出确认框。
             now = task.active_time()
-            if now >= confirm_at:
-                if task.click(confirm) is not False and pending is not None:
+            if action != "ambiguous" and now >= confirm_at:
+                if task.handle_confirm(frame) and action == "confirm" and pending is not None:
                     pending_confirmed = True
                 confirm_at = now + _CONFIRM_RETRY_INTERVAL
         elif task.find_one(FeatureList.home_kibo_manage, frame=frame):

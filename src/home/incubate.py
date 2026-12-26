@@ -1,12 +1,9 @@
 """孵化桩补蛋。同一颗蛋的选择和开工逐帧核实，确认空位减少后再选下一颗。"""
 
 import re
-from functools import partial
 
-import cv2
-from ok import Box, WaitFailedException
+from ok import WaitFailedException
 
-from src.data.feature_list import FeatureList
 from src.home.hatch import HatchCollector
 from src.home.production import IDLE_SLOT_BOX, QUEUE_CAPACITY, count_idle_slots
 from src.home.reading import clean
@@ -17,74 +14,6 @@ from src.image.stability import changed_pixel_ratio, stability_sample
 from src.interaction.cloud_game import cloud_scroll_budget
 
 _EGG_BOOK_BOX = (0.268, 0.156, 0.630, 0.870)
-
-
-def _join_prompt_boxes(boxes) -> str:
-    """按阅读顺序拼接弹窗文本，忽略夹在文中的低置信度星结卡图标噪点，并去除横向重叠框的重复字。"""
-    if not boxes:
-        return ""
-    if any(b.width <= 1 or b.height <= 1 for b in boxes):
-        return clean("".join(b.name for b in boxes))
-
-    def overlaps_y(a: Box, b: Box) -> bool:
-        return min(a.y + a.height, b.y + b.height) > max(a.y, b.y)
-
-    kept: list[Box] = []
-    for box in boxes:
-        text = clean(box.name)
-        if len(text) <= 1 and box.confidence < 0.85:
-            cx = box.x + box.width / 2
-            left_boxes = [
-                other for other in boxes if other is not box and overlaps_y(other, box) and other.x + other.width <= cx
-            ]
-            right_boxes = [other for other in boxes if other is not box and overlaps_y(other, box) and other.x >= cx]
-            if left_boxes and right_boxes:
-                left_neighbor = max(left_boxes, key=lambda item: item.x + item.width)
-                right_neighbor = min(right_boxes, key=lambda item: item.x)
-                # 只忽略夹在普通正文之间的图标噪点，绝不删掉可能紧邻乘号或数字的数量位。
-                if not re.search(r"[*×xX0-9]$", clean(left_neighbor.name)) and not re.match(
-                    r"^[0-9]", clean(right_neighbor.name)
-                ):
-                    continue
-        kept.append(box)
-    if not kept:
-        return ""
-
-    lines: list[list[Box]] = []
-    for box in sorted(kept, key=lambda item: (item.y + item.height / 2, item.x)):
-        cy = box.y + box.height / 2
-        for line in lines:
-            ref = line[0]
-            ref_cy = ref.y + ref.height / 2
-            if abs(cy - ref_cy) <= 0.5 * max(ref.height, box.height):
-                line.append(box)
-                break
-        else:
-            lines.append([box])
-
-    parts: list[str] = []
-    for line in lines:
-        line.sort(key=lambda item: item.x)
-        merged = ""
-        prev: Box | None = None
-        for box in line:
-            piece = clean(box.name)
-            if not piece:
-                continue
-            if prev is not None and merged:
-                overlap_px = (prev.x + prev.width) - box.x
-                char_w = box.width / max(len(piece), 1)
-                if overlap_px > 0.35 * char_w:
-                    max_dup = min(len(merged), len(piece), max(1, round(overlap_px / char_w)))
-                    for count in range(max_dup, 0, -1):
-                        head = piece[:count]
-                        if merged.endswith(head) and not any(ch.isdigit() or ch in "*×xX" for ch in head):
-                            piece = piece[count:]
-                            break
-            merged += piece
-            prev = box
-        parts.append(merged)
-    return "".join(parts)
 
 
 class _EggPreviewTimeout(WaitFailedException):
@@ -181,8 +110,6 @@ class HatchIncubator(HatchCollector):
         confirmed_start = False
         submitted = False
         dialog_seen = False
-        prompt = None
-        prompt_mismatch = 0
         confirmations = 0
         start_at = check_at = confirm_at = 0.0
         observe_only = False
@@ -190,14 +117,12 @@ class HatchIncubator(HatchCollector):
             if frame is None:
                 previous = None
                 prev_shelf = None
-                prompt_mismatch = 0
                 if dialog_seen and (confirmations or observe_only):
                     observe_only = True
                 continue
             if task.is_loading_screen(frame) or self._notice_visible(frame):
                 previous = None
                 prev_shelf = None
-                prompt_mismatch = 0
                 if dialog_seen:
                     observe_only = True
                 continue
@@ -206,51 +131,31 @@ class HatchIncubator(HatchCollector):
             free = count_idle_slots(task, frame) if self._on_station(frame) else None
             if after_start is not None and free is not None and free != after_start:
                 observe_only = True
-            dialog = self._card_dialog(frame) if submitted else None
-            if dialog is not None:
+            action = task.confirm_dialog_action(frame) if submitted else None
+            if action is not None:
                 dialog_seen = True
                 previous = None
                 prev_shelf = None
                 if observe_only:
                     continue
-                # 首次确认前，空帧、漏检、正文不可读、勾选未知或单帧正文不一致只跳过当前帧。
-                action, text = dialog
-                confirming = action is not None and action.name == FeatureList.confirm_button_2
-                if text is None:
-                    prompt_mismatch = 0
-                    if confirmations:
-                        observe_only = True
-                    continue
-                if prompt is None:
-                    prompt = text
-                if text != prompt:
-                    if confirmations:
-                        observe_only = True
-                    else:
-                        prompt_mismatch += 1
-                        if prompt_mismatch >= 2:
-                            observe_only = True
-                    continue
-                prompt_mismatch = 0
-                if confirmations and not confirming:
+                if confirmations and action != "confirm":
                     observe_only = True
                     continue
-                if action is None:
+                if action == "ambiguous":
                     continue
-                if confirming and task.active_time() >= confirm_at:
-                    if task.click(action, after_sleep=0) is not False:
+                now = task.active_time()
+                if action == "confirm" and now >= confirm_at:
+                    if task.handle_confirm(frame):
                         confirmations += 1
                         observe_only = confirmations == 2
                     confirm_at = task.active_time() + 1.5
-                elif not confirming and task.active_time() >= check_at:
-                    task.click(action, after_sleep=0)
+                elif action == "checkbox" and now >= check_at:
+                    task.handle_confirm(frame)
                     check_at = task.active_time() + 0.5
                 continue
 
-            if dialog_seen:
-                prompt_mismatch = 0
-                if confirmations or observe_only:
-                    observe_only = True
+            if dialog_seen and (confirmations or observe_only):
+                observe_only = True
             if free is None:
                 previous = None
                 prev_shelf = None
@@ -363,9 +268,9 @@ class HatchIncubator(HatchCollector):
                 break
         return None
 
-    def _matched_text(self, frame, area, key, *, prompt: bool = False):
+    def _matched_text(self, frame, area, key):
         boxes = self.task.ocr(*area, frame=frame, threshold=0.6)
-        text = _join_prompt_boxes(boxes) if prompt else clean("".join(b.name for b in boxes))
+        text = clean("".join(b.name for b in boxes))
         if any(re.search(p, text) for p in self.task.lang.home_production.matchers_for_all_locales(key)):
             return text
         return None
@@ -407,40 +312,3 @@ class HatchIncubator(HatchCollector):
             task.sleep(0.12)
         task.logger.warning(f"自动孵蛋：预览超时，目标格 ({egg.x}, {egg.y})，特殊标志 {egg.special}，空位 {free}")
         raise _EggPreviewTimeout(task.tr("未能确认选中的奇波蛋可以孵化。"))
-
-    def _card_dialog(self, frame) -> tuple[Box | None, str | None] | None:
-        """没有弹窗返回 None。弹窗可见时分别返回本帧允许的操作和已核对的消耗正文。"""
-        task = self.task
-        confirm = task.find_one(
-            FeatureList.confirm_button_2, box=task.box_of_screen(0.565, 0.58, 0.61, 0.65), frame=frame
-        )
-        if not confirm:
-            return None
-        # 日文问句会换行，勾选框也随之下移。正文还可能被卡片图标分成两段。
-        text = self._matched_text(frame, (0.27, 0.443, 0.73, 0.502), "hatch_card_prompt", prompt=True)
-        if not text:
-            return None, None
-        band = task.box_of_screen(0.34, 0.494, 0.49, 0.55)
-        checked = self._remember_icon(frame, band, FeatureList.dialog_remember_check)
-        empty = self._remember_icon(frame, band, FeatureList.dialog_remember_uncheck)
-        checked_score = checked.confidence if checked else 0
-        empty_score = empty.confidence if empty else 0
-        if checked_score >= 0.65 and checked_score - empty_score >= 0.1:
-            action = confirm
-        elif empty_score >= 0.8 and empty_score - checked_score >= 0.1:
-            action = empty
-        else:
-            action = None
-        return action, text
-
-    def _remember_icon(self, frame, band: Box, feature: FeatureList) -> Box | None:
-        best = self.task.find_one(feature, box=band, frame=frame, threshold=0.55)
-        # 1080p 的勾选图标也只有约 18 像素。相邻像素取均值可补偿半像素偏移和高频噪声。
-        if frame.shape[0] <= 1080:
-            for kernel in ((2, 1), (1, 2), (2, 2)):
-                match = self.task.find_one(
-                    feature, box=band, frame=frame, threshold=0.55, frame_processor=partial(cv2.blur, ksize=kernel)
-                )
-                if match and (not best or match.confidence > best.confidence):
-                    best = match
-        return best

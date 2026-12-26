@@ -6,7 +6,6 @@ import numpy as np
 from ok import Logger, WaitFailedException
 
 from src.core.base_mixin._typing import TaskMixinBase
-from src.data.feature_list import FeatureList
 from src.data.page import (
     Page,
     PageAction,
@@ -68,14 +67,12 @@ class UIMixin(TaskMixinBase):
 
     def _handle_cpu_warning(self, frame) -> bool:
         """登录时核对 Intel 兼容性提示正文，避免误点其他弹窗的确认勾。"""
-        button = self.find_one(
-            FeatureList.confirm_button_3, frame=frame, horizontal_variance=0.02, vertical_variance=0.015
-        )
-        if not button or not self.ocr(0.26, 0.44, 0.74, 0.58, frame=frame, match=self.lang.login.cpu_warning):
+        if not self.find_confirm_button(frame) or not self.ocr(
+            0.26, 0.44, 0.74, 0.58, frame=frame, match=self.lang.login.cpu_warning
+        ):
             return False
         logger.info("Continuing login after Intel CPU compatibility warning")
-        self.click(button)
-        return True
+        return self.handle_confirm(frame)
 
     def _ui_route_page(self, destination: Page, frame) -> Page | None:
         if destination is page_main:

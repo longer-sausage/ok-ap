@@ -9,6 +9,7 @@ from ok.feature.FeatureSet import FeatureSet
 
 from src.config import config
 from src.core.base_game_task import BaseGameTask
+from src.data.feature_list import FeatureList
 from src.data.lang import get_lang_accessor
 from src.data.page import PageNotFoundError, page_claim_popup, page_home, page_login, page_main, page_small_month_card
 from src.image.bond_level_up import bond_level_up_visible
@@ -154,8 +155,11 @@ class TestMainRecovery(unittest.TestCase):
     def test_cpu_warning_preempts_queue_close_and_retries(self):
         task = self.navigation_task()
         task.lang = get_lang_accessor(None)
+        task.box_of_screen = lambda *bounds: bounds
         button = object()
-        task.find_one = Mock(return_value=button)
+        task.find_one = Mock(
+            side_effect=lambda feature, **kw: button if feature == FeatureList.confirm_button_2 else None
+        )
         task.ocr = Mock(side_effect=lambda *args, match, **kwargs: match.search("Intel 第 13/14 代"))
         task.click = Mock()
         recover = Mock(return_value=True)
