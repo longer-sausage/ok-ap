@@ -101,6 +101,7 @@ class Combat:
         self.task = task
         self.team_manager = team_manager if team_manager is not None else default_team_manager
         self._use_selected_plan = meta is None
+        self._explicit_custom_plan = meta is not None and meta is not META
         self._plan_modules = ExitStack()
         self._audio_listener: AudioListener | None = None
         self._allow_audio = False
@@ -224,6 +225,35 @@ class Combat:
         self._audio_listener = self._plan_modules.enter_context(listener)
         self._plan_modules.callback(setattr, self, "_audio_listener", None)
         return self._audio_listener
+
+    def listen_character_audio(self) -> AudioListener | None:
+        """一次注册本场角色需要的音效。自定义方案可在 run() 中主动选择复用。"""
+        if not self.audio_enabled:
+            return None
+
+        from src.audio.character_cues import cue_templates
+
+        chars: list[BaseChar] = []
+        templates: dict[str, AudioTemplate] = {}
+        for char in self.chars:
+            cues = char.audio_cues()
+            if not cues:
+                continue
+            try:
+                group = cue_templates(*cues)
+            except (OSError, ValueError) as exc:
+                self.task.logger.warning(f"Cannot load audio cues for {char.name}: {exc}")
+                continue
+            templates.update((template.name, template) for template in group)
+            chars.append(char)
+        if not templates:
+            return None
+        listener = self.listen_audio(*templates.values())
+        if listener is not None:
+            for char in chars:
+                char.cue_listener = listener
+                self._plan_modules.callback(setattr, char, "cue_listener", None)
+        return listener
 
     def _create_scheduler(self) -> BaseScheduler:
         scheduler = self.meta["scheduler"](self)
@@ -1006,6 +1036,9 @@ class Combat:
     def _run_scheduler(self, scheduler: BaseScheduler) -> None:
         policy = scheduler.policy
         self.state.set_policy(policy)
+        # Custom plans own their single registration, even when reusing DefaultScheduler.
+        if not self._explicit_custom_plan and not self.plan_key:
+            self.listen_character_audio()
         self._last_break_press = -inf
         if self.state.hud_visible:
             self._read_optional_hud(self.task.frame)

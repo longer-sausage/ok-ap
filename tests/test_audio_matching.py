@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
 import io
+import json
 import unittest
 import wave
+import zlib
 from threading import Event
 from time import perf_counter
 from types import SimpleNamespace
@@ -65,6 +68,62 @@ def fingerprint(template, spectrum):
 
 
 class AudioMatchingTests(unittest.TestCase):
+    def test_json_fingerprint_preserves_spectrum_settings_and_matches(self):
+        samples = np.resize(chirp(SAMPLE_RATE, 800, 5600), int(_MAX_SECONDS * SAMPLE_RATE))
+        template = AudioTemplate.from_samples("rise", samples, SAMPLE_RATE, threshold=0.827, cooldown=0.45)
+        encoded = template.to_json().encode()
+        data = json.loads(encoded)["spectrum"]["data"]
+        raw = template.spectrum.astype("<f4").tobytes()
+        self.assertEqual(zlib.decompress(base64.b64decode(data)), b"".join(raw[i::4] for i in range(4)))
+        restored = AudioTemplate.from_fingerprint(io.BytesIO(encoded))
+        self.assertEqual(restored.spectrum.tobytes(), template.spectrum.tobytes())
+        self.assertFalse(restored.spectrum.flags.writeable)
+        self.assertEqual((restored.name, restored.threshold, restored.cooldown), ("rise", 0.827, 0.45))
+        packet = AudioPacket(pcm(samples), 12.5)
+        hits = StreamMatcher((template,)).push(packet)
+        self.assertTrue(hits)
+        self.assertEqual(hits, StreamMatcher((restored,)).push(packet))
+
+    def test_json_fingerprint_rejects_invalid_layout_settings_and_compressed_payloads(self):
+        template = AudioTemplate.from_samples("test", chirp(SAMPLE_RATE, 750, 4400), SAMPLE_RATE)
+        doc = json.loads(template.to_json())
+        spec = doc["spectrum"]
+        packed = base64.b64decode(spec["data"])
+        invalid = [
+            {"threshold": True},
+            {"cooldown": float("inf")},
+            {"threshold": 0},
+            {"name": []},
+            {"version": True},
+            {"match_sample_rate": 44100},
+            {"bins": [3, 120]},
+        ]
+        for bad in invalid:
+            with self.subTest(setting=bad), self.assertRaises(ValueError):
+                AudioTemplate.from_fingerprint(io.BytesIO(json.dumps(doc | bad).encode()))
+        invalid_layout = [
+            {"shape": [True, 118]},
+            {"shape": [150, 118]},
+            {"shape": [10, 117]},
+            {"byte_order": "big"},
+            {"shuffle": "none"},
+            {"data": "!!"},
+        ]
+        for payload in (
+            packed + b"trailing",
+            packed[:-1],
+            zlib.compress(bytes(1024 * 1024)),
+            zlib.compress(bytes(template.spectrum.nbytes)),
+            zlib.compress(bytes([255]) * template.spectrum.nbytes),
+        ):
+            invalid_layout.append({"data": base64.b64encode(payload).decode()})
+        for bad in invalid_layout:
+            with self.subTest(layout=bad), self.assertRaises(ValueError):
+                source = json.dumps(doc | {"spectrum": spec | bad}).encode()
+                AudioTemplate.from_fingerprint(io.BytesIO(source))
+        with self.assertRaisesRegex(ValueError, "too large"):
+            AudioTemplate.from_fingerprint(io.BytesIO(b"{" + b" " * (128 * 1024)))
+
     def test_fingerprint_accepts_the_maximum_duration_and_bounds_expanded_arrays(self):
         samples = np.resize(chirp(SAMPLE_RATE, 800, 5600), int(_MAX_SECONDS * SAMPLE_RATE))
         template = AudioTemplate.from_samples("rise", samples, SAMPLE_RATE)

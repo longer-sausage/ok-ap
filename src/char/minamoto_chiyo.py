@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from src.audio.character_cues import CHIYO_CHARGE_2, AudioCue
 from src.char.base_char import BaseChar, SkillCastResult, SwitchPriority
 from src.combat.combat_events import InterruptKind
 from src.image.minamoto_chiyo_fire import read_minamoto_chiyo_fire
@@ -54,9 +55,12 @@ class MinamotoChiyo(BaseChar):
             self.state.policy.collect_element_marks and int(self.state.element_marks.get("dark", 0)) < 2
         )
 
+    def audio_cues(self) -> tuple[AudioCue, ...]:
+        return (CHIYO_CHARGE_2,)
+
     def _perform_heavy(self) -> bool:
         with self.combat.uninterruptible(InterruptKind.PREEMPT):
-            return self.hold_attack(self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE)
+            return self.hold_for_cue(CHIYO_CHARGE_2, self.HEAVY_DOWN_TIME, settle=self.HEAVY_SETTLE)
 
     def _cast_burst_r(self) -> bool:
         with self.combat.uninterruptible(InterruptKind.PREEMPT):

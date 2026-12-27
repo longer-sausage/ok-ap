@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from src.audio.character_cues import LURUKA_CHARGE_1, LURUKA_CHARGE_2, AudioCue
 from src.char.base_char import BaseChar
 
 
 class Luruka(BaseChar):
     display_name = "璐璐卡"
 
+    CHARGE_CUES = {"half": LURUKA_CHARGE_1, "full": LURUKA_CHARGE_2}
     HALF_HEAVY_DURATION = 1.6
     FULL_HEAVY_DURATION = 3.2
     HEAVY_SETTLE = 0.25
@@ -40,6 +42,10 @@ class Luruka(BaseChar):
             return False
         return not r_ready or self._has_burst_mark()
 
+    def audio_cues(self) -> tuple[AudioCue, ...]:
+        mode = self.combat.meta.get("luruka_heavy_mode")
+        return (self.CHARGE_CUES[mode],) if isinstance(mode, str) and mode in self.CHARGE_CUES else ()
+
     def cast_heavy_debuff(
         self,
         *,
@@ -58,7 +64,7 @@ class Luruka(BaseChar):
             return False
         duration = self.HALF_HEAVY_DURATION if mode == "half" else self.FULL_HEAVY_DURATION
         wait = self.HEAVY_SETTLE if settle is None else settle
-        if not self.hold_attack(duration, settle=wait):
+        if not self.hold_for_cue(self.CHARGE_CUES[mode], duration, settle=wait):
             return False
         self._mark_def_shred()
         return True

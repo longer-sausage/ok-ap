@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import wave
 from dataclasses import dataclass
 from io import BytesIO
 from math import isfinite, prod
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+from zlib import compress, decompressobj
 from zlib import error as ZlibError
 
 import cv2
@@ -26,6 +29,72 @@ _MAX_SPECTRUM_BYTES = _MAX_SPECTRUM_FRAMES * _BIN_COUNT * np.dtype(np.longdouble
 _MAX_FIELD_BYTES = 4 * 1024
 _NPY_HEADER_BUDGET = 10 * 1024
 _MAX_FINGERPRINT_BYTES = _MAX_SPECTRUM_BYTES + 128 * 1024
+_MAX_JSON_BYTES = 128 * 1024
+_FLOAT32_LE = np.dtype("<f4")
+_JSON_FORMAT = {
+    "version": 1,
+    "match_sample_rate": SAMPLE_RATE,
+    "window_samples": _WINDOW,
+    "hop_samples": _HOP,
+}
+_JSON_LAYOUT = {
+    "dtype": "float32",
+    "byte_order": "little",
+    "order": "C",
+    "shuffle": "byte_shuffle",
+    "compression": "zlib",
+    "encoding": "base64",
+}
+
+
+def _json_fingerprint(data: bytes) -> tuple[str, float, float, np.ndarray]:
+    if len(data) > _MAX_JSON_BYTES:
+        raise ValueError("Audio fingerprint JSON is too large")
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Invalid audio fingerprint JSON") from exc
+    if not isinstance(doc, dict) or any(type(doc.get(k)) is not int or doc[k] != v for k, v in _JSON_FORMAT.items()):
+        raise ValueError("Incompatible audio fingerprint format")
+    bins = doc.get("bins")
+    if bins != [_BINS.start, _BINS.stop] or any(type(v) is not int for v in bins):
+        raise ValueError("Incompatible audio fingerprint bins")
+    name = doc.get("name")
+    if not isinstance(name, str) or any(type(doc.get(k)) not in (int, float) for k in ("threshold", "cooldown")):
+        raise ValueError("Invalid audio fingerprint settings")
+    try:
+        threshold, cooldown = float(doc["threshold"]), float(doc["cooldown"])
+    except OverflowError as exc:
+        raise ValueError("Invalid audio fingerprint settings") from exc
+
+    spec = doc.get("spectrum")
+    if not isinstance(spec, dict) or any(spec.get(k) != v for k, v in _JSON_LAYOUT.items()):
+        raise ValueError("Unsupported audio fingerprint spectrum layout")
+    shape = spec.get("shape")
+    if (
+        not isinstance(shape, list)
+        or len(shape) != 2
+        or any(type(v) is not int for v in shape)
+        or not 1 <= shape[0] <= _MAX_SPECTRUM_FRAMES
+        or shape[1] != _BIN_COUNT
+    ):
+        raise ValueError("Invalid audio fingerprint spectrum shape")
+
+    encoded = spec.get("data")
+    if not isinstance(encoded, str):
+        raise ValueError("Missing audio fingerprint spectrum data")
+    size = shape[0] * _BIN_COUNT * _FLOAT32_LE.itemsize
+    try:
+        compressed = base64.b64decode(encoded, validate=True)
+        decoder = decompressobj()
+        shuffled = decoder.decompress(compressed, size + 1)
+    except (ValueError, ZlibError) as exc:
+        raise ValueError("Invalid compressed audio fingerprint spectrum") from exc
+    if len(shuffled) != size or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+        raise ValueError("Unexpected decompressed audio fingerprint size or trailing data")
+    planes = np.frombuffer(shuffled, np.uint8).reshape(_FLOAT32_LE.itemsize, -1)
+    spectrum = np.frombuffer(planes.T.tobytes(), _FLOAT32_LE).reshape(shape)
+    return name, threshold, cooldown, spectrum
 
 
 def _fingerprint_array(archive: ZipFile, name: str, limit: int = _MAX_FIELD_BYTES) -> np.ndarray:
@@ -56,6 +125,26 @@ def _fingerprint_array(archive: ZipFile, name: str, limit: int = _MAX_FIELD_BYTE
     return np.frombuffer(data, dtype=dtype, offset=offset).reshape(shape, order="F" if fortran_order else "C")
 
 
+def _npz_fingerprint(encoded: bytes) -> tuple[str, float, float, np.ndarray]:
+    try:
+        with ZipFile(BytesIO(encoded)) as archive:
+            if (
+                int(_fingerprint_array(archive, "version").item()) != 1
+                or int(_fingerprint_array(archive, "match_sample_rate").item()) != SAMPLE_RATE
+                or int(_fingerprint_array(archive, "window_samples").item()) != _WINDOW
+                or int(_fingerprint_array(archive, "hop_samples").item()) != _HOP
+                or not np.array_equal(_fingerprint_array(archive, "bins"), [_BINS.start, _BINS.stop])
+            ):
+                raise ValueError("Incompatible audio fingerprint format")
+            name = str(_fingerprint_array(archive, "name").item())
+            threshold = float(_fingerprint_array(archive, "threshold").item())
+            cooldown = float(_fingerprint_array(archive, "cooldown").item())
+            raw = _fingerprint_array(archive, "spectrum", _MAX_SPECTRUM_BYTES)
+    except (BadZipFile, EOFError, KeyError, TypeError, ZlibError) as exc:
+        raise ValueError("Invalid NPZ audio fingerprint") from exc
+    return name, threshold, cooldown, raw
+
+
 def _spectra(frames: np.ndarray) -> np.ndarray:
     return np.abs(np.fft.rfft(frames * _HANN, axis=-1)[..., _BINS]).astype(np.float32)
 
@@ -67,9 +156,32 @@ class AudioTemplate:
     threshold: float
     cooldown: float
 
+    def to_json(self) -> str:
+        """Serialize a portable fingerprint without PCM or a source path."""
+        spectrum = np.ascontiguousarray(self.spectrum, dtype=_FLOAT32_LE)
+        # Group equal byte positions before compression, preserving every float32 bit.
+        planes = spectrum.view(np.uint8).reshape(-1, _FLOAT32_LE.itemsize).T
+        compressed = compress(planes.tobytes(), level=9)
+        doc = {
+            **_JSON_FORMAT,
+            "bins": [_BINS.start, _BINS.stop],
+            "name": self.name,
+            "threshold": float(self.threshold),
+            "cooldown": float(self.cooldown),
+            "spectrum": {
+                **_JSON_LAYOUT,
+                "shape": spectrum.shape,
+                "data": base64.b64encode(compressed).decode("ascii"),
+            },
+        }
+        encoded = json.dumps(doc, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > _MAX_JSON_BYTES:
+            raise ValueError("Audio fingerprint JSON is too large")
+        return encoded
+
     @classmethod
     def from_fingerprint(cls, source: str | Path | BytesIO) -> AudioTemplate:
-        """Load a magnitude spectrum saved for this version of the matcher."""
+        """Load a JSON or NPZ magnitude spectrum saved for this version of the matcher."""
         if isinstance(source, (str, Path)):
             with Path(source).open("rb") as stream:
                 encoded = stream.read(_MAX_FINGERPRINT_BYTES + 1)
@@ -78,23 +190,8 @@ class AudioTemplate:
         if len(encoded) > _MAX_FINGERPRINT_BYTES:
             raise ValueError("Audio fingerprint archive is too large")
 
-        try:
-            with ZipFile(BytesIO(encoded)) as archive:
-                if (
-                    int(_fingerprint_array(archive, "version").item()) != 1
-                    or int(_fingerprint_array(archive, "match_sample_rate").item()) != SAMPLE_RATE
-                    or int(_fingerprint_array(archive, "window_samples").item()) != _WINDOW
-                    or int(_fingerprint_array(archive, "hop_samples").item()) != _HOP
-                    or not np.array_equal(_fingerprint_array(archive, "bins"), [_BINS.start, _BINS.stop])
-                ):
-                    raise ValueError("Incompatible audio fingerprint format")
-                name = str(_fingerprint_array(archive, "name").item())
-                threshold = float(_fingerprint_array(archive, "threshold").item())
-                cooldown = float(_fingerprint_array(archive, "cooldown").item())
-                raw = _fingerprint_array(archive, "spectrum", _MAX_SPECTRUM_BYTES)
-        except (BadZipFile, EOFError, KeyError, TypeError, ZlibError) as exc:
-            raise ValueError("Invalid NPZ audio fingerprint") from exc
-
+        read = _json_fingerprint if encoded.lstrip().startswith(b"{") else _npz_fingerprint
+        name, threshold, cooldown, raw = read(encoded)
         if not name or not 0 < threshold <= 1 or not isfinite(cooldown) or cooldown < 0:
             raise ValueError("Invalid audio fingerprint settings")
         if raw.dtype.kind not in "biuf" or raw.ndim != 2 or raw.shape[1] != _BIN_COUNT:

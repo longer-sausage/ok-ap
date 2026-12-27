@@ -13,6 +13,8 @@ from src.interaction.key import release_held_input
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from src.audio.character_cues import AudioCue
+    from src.audio.listener import AudioListener
     from src.combat.combat import Combat
     from src.combat.combat_state import CombatState
     from src.core.base_game_task import BaseGameTask
@@ -49,6 +51,7 @@ class BaseChar:
     defer_opening = False
     ATTACK_DOWN_TIME = 0.045
     ATTACK_INTERVAL = 0.28
+    cue_listener: AudioListener | None = None
 
     def __init__(
         self,
@@ -212,6 +215,19 @@ class BaseChar:
                 return not interval or self.wait_action(interval)
             next_attack = self.task.active_time() + interval
         return False
+
+    def audio_cues(self) -> tuple[AudioCue, ...]:
+        """本场原有动作会用到的内置音效。"""
+        return ()
+
+    def hold_for_cue(self, cue: AudioCue, duration: float, *, settle: float = 0.0) -> bool:
+        """提示音只允许提前松键，未就绪或未命中时沿用原定时。"""
+        audio = self.cue_listener
+        if audio is None or not audio.ready:
+            return self.hold_attack(duration, settle=settle)
+        return self.hold_attack(
+            duration, settle=settle, release_when=lambda pressed: cue.poll(audio, since=pressed) is not None
+        )
 
     def hold_attack(
         self,

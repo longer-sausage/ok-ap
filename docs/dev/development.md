@@ -32,6 +32,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/core/trigger_suspension.py` | 按执行器管理触发任务的临时停用与恢复计数，配合 `src/patches/trigger_suspension_patch.py` 在一键日常和超级队列期间关闭触发开关及后台监听且不改写磁盘配置 |
 | `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
+| `src/audio/` | 游戏进程与子会话音频采集、频谱匹配、战斗音效监听与内置角色音效接口 |
 | `src/char/` | 角色身份、专属动作 `BaseChar.do_perform()` 和切入条件 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、优先级列表与元数据校验。`Combat` 按优先级依次匹配实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
@@ -77,6 +78,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/image/raid_notice.py` | 识别左侧「危机讨伐」通知的倒计时，供孵化桩和种子小铺共用 |
 | `src/data/lang/` | `assets/lang/*.json` 的读取器 |
 | `ok_templates/` | 内置模板页截取的完整游戏画面和源标注 `coco_annotations.json` |
+| `assets/audio/` | 随应用发布的角色音效频谱指纹 |
 | `assets/templates/` | 随应用发布的拆分模板，每个 PNG 保存一个标注区域 |
 | `assets/home/items/` | 家园物品的无损 WebP 图标，供配方、矿场预览、背包和订单共用 |
 | `assets/home/recipes/` | 完整配方表（含基础生产时间） |
@@ -1215,14 +1217,76 @@ META = {
 
 ### 战斗音效触发
 
-在设置的「声音检测」里开启「使用声音检测」后，调度器可以在 `run()` 中调用
-`combat.listen_audio(*templates)`，一次注册本场需要的全部样例。设置默认关闭，在下次入战时读取。
-关闭时接口返回 `None`，方案按自己的定时流程处理。
-监听器随战斗结束关闭。Windows 本机捕捉当前游戏进程树，子会话在 Agent 内捕捉同一目标。
-子会话监听使用本场 Windows 授权，随监听结束撤销。
-子会话的游戏音频通过现有 Agent 连接传给宿主，信任范围是同一 Windows 账户。
-声音检测开关控制 OK-AP 的战斗调度。
-采集的 PCM、计算用的频谱和待消费的命中都保存在内存，战斗线程通过 `poll()` 读结果。
+战斗方案可以根据游戏音效判断出招时机，例如在普攻末段转入蓄力，或在蓄力完成时松开左键。
+先在「设置 → 声音检测」中开启「使用声音检测」。开关默认关闭，下次入战时生效。
+
+#### 复用内置音效
+
+沿用角色已有的动作时，只需在调度器的 `run()` 开头调用一次 `self.combat.listen_character_audio()`。
+
+```python
+from src.combat import DefaultScheduler
+
+
+class AudioScheduler(DefaultScheduler):
+    def run(self):
+        self.combat.listen_character_audio()
+        super().run()
+```
+
+在 `meta.py` 中将 `META` 的 `scheduler` 设为 `AudioScheduler`。
+角色通过 `audio_cues()` 声明所需音效，`hold_for_cue()` 在提示音命中时提前松键。
+关闭检测、监听未就绪或未命中时，仍按原定时松键。复用内置音效的工坊方案无需附带指纹文件。
+
+#### 自行判断出招时机
+
+如果要自己决定何时接招，或需要混用自制音效，在 `run()` 中改用 `combat.listen_audio()`。
+**每场战斗只注册一次**。用 `cue_templates()` 取得去重后的内置模板，和自制模板一起注册。
+
+下例在入战时调用 `listen_for_charge()`，需要蓄力时再调用 `charge()`。
+`hold_attack()` 在确认按下左键后把时间传给 `ready()`，用它排除本次蓄力之前的声音。
+
+```python
+from src.audio.character_cues import CHIYO_CHARGE_2, cue_templates
+
+
+def listen_for_charge(combat):
+    if not combat.audio_enabled:
+        return None
+    return combat.listen_audio(*cue_templates(CHIYO_CHARGE_2))
+
+
+def charge(chiyo, audio):
+    if audio is None or not audio.ready:
+        return chiyo.hold_attack(chiyo.HEAVY_DOWN_TIME, settle=chiyo.HEAVY_SETTLE)
+
+    def ready(pressed):
+        return CHIYO_CHARGE_2.poll(audio, since=pressed) is not None
+
+    return chiyo.hold_attack(
+        chiyo.HEAVY_DOWN_TIME, settle=chiyo.HEAVY_SETTLE, release_when=ready
+    )
+```
+
+识别普攻末段时，用首次成功发出普攻时的 `time.perf_counter()` 作为 `since`。
+转入蓄力后重新计时。`AudioCue.poll()` 会过滤过早和过期的命中，同组任一模板命中即可。
+
+#### 内置音效一览
+
+以下常量从 `src.audio.character_cues` 导入。指纹首次使用时加载并缓存。
+
+| 角色 | 常量 | 对应动作 |
+| --- | --- | --- |
+| 源千代 | `CHIYO_FINISHER` | 普通或业火普攻末段 |
+| 源千代 | `CHIYO_CHARGE_2` | 二段蓄力完成 |
+| 璐璐卡 | `LURUKA_FINISHER` | 末段前的衔接音或普攻末段 |
+| 璐璐卡 | `LURUKA_CHARGE_1` | 加速或普通一段蓄力完成 |
+| 璐璐卡 | `LURUKA_CHARGE_2` | 二段蓄力完成 |
+
+默认方案只在源千代原有的重击中监听二段提示音，未命中时仍长按 1.6 秒。
+璐璐卡默认不打重击。自定义方案复用角色动作时，可在 `META` 中将
+`luruka_heavy_mode` 设为 `"half"` 或 `"full"`，分别监听一段或二段提示音。
+普攻末段音效供自定义方案自行判断接招时机。
 
 #### 制作音效模板
 
@@ -1235,124 +1299,55 @@ META = {
 如果目标声和对照声音的分数重叠，优先重新选取片段。`threshold` 控制最低匹配分数，`cooldown`
 控制同一模板两次触发之间的最短秒数。
 
-在仓库根目录用项目环境运行下面示例，将 `cue.wav` 换成裁好的音效，将 `my_plan` 换成战斗方案目录名。
-导出的 `.npz` 保存在方案的 `audio/` 子目录，可通过
-`AudioTemplate.from_fingerprint()` 加载。
+在仓库根目录用项目环境执行下例。将 `my_plan` 换成战斗方案目录名，`cue.wav` 换成裁好的音效。
+`to_json()` 只导出匹配需要的频谱和参数。工坊投稿时将 `audio/` 和 `meta.py` 一起打包，原始录音留在方案目录外。
 
 ```python
 from pathlib import Path
-
-import numpy as np
-
-from src.audio.matching import SAMPLE_RATE, AudioTemplate, _BINS, _HOP, _WINDOW
-
-template = AudioTemplate.from_wav(
-    "example_cue",
-    Path("cue.wav"),
-    threshold=0.85,
-    cooldown=0.25,
-)
-plan_audio = Path("user_data/combat/my_plan/audio")
-plan_audio.mkdir(parents=True, exist_ok=True)
-output = plan_audio / f"{template.name}.npz"
-np.savez_compressed(
-    output,
-    version=1,
-    name=template.name,
-    spectrum=template.spectrum,
-    threshold=template.threshold,
-    cooldown=template.cooldown,
-    match_sample_rate=SAMPLE_RATE,
-    window_samples=_WINDOW,
-    hop_samples=_HOP,
-    bins=(_BINS.start, _BINS.stop),
-)
-AudioTemplate.from_fingerprint(output)
-```
-
-#### 千代示例
-
-按上节步骤从实机声音制作两份模板，放在战斗方案自己的 `audio/` 子目录。
-制作普攻末段模板时，将 `from_wav()` 的 `name` 设为 `chiyo_normal_finisher`。
-制作二段蓄力模板时，将 `name` 设为 `chiyo_charge_2`。
-导出脚本用该名称生成 `.npz` 文件名，同时写入文件内部供 `poll()` 查询。
-将该子目录与 `meta.py` 一同打包，工坊安装或回退方案时会带上该版本的模板。
-二段提示音用普通重击做对照，普攻末段用其他普攻片段做对照。
-以下是实测用的文件名和参考参数。
-
-- `chiyo_normal_finisher.npz` 对应普攻最后一段，片段长 230 ms，阈值 0.827。
-- `chiyo_charge_2.npz` 对应二段蓄力提示音，片段长 150 ms，阈值 0.850。
-
-在调度器的 `run()` 中调用 `listen_for_chiyo()`，将返回值交给千代本轮的动作逻辑。
-下面演示没有通过 E 或 R 获得加速时的普攻分支。
-进入尾刀识别后最多等待 7 秒、输入 14 次普攻，开场普攻单独计数。
-`normal_hold` 和 `fast_hold` 由方案提供，作为对应蓄力的超时。
-
-```python
-from pathlib import Path
-from time import perf_counter, sleep
 
 from src.audio.matching import AudioTemplate
-from src.interaction.key import release_held_input
 
-FINISHER = "chiyo_normal_finisher"
-CHARGE_TWO = "chiyo_charge_2"
-PLAN_AUDIO = Path(__file__).with_name("audio")
-
-
-def listen_for_chiyo(combat):
-    if not combat.audio_enabled:
-        return None
-    try:
-        finisher = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{FINISHER}.npz")
-        charge_two = AudioTemplate.from_fingerprint(PLAN_AUDIO / f"{CHARGE_TWO}.npz")
-        if (finisher.name, charge_two.name) != (FINISHER, CHARGE_TWO):
-            raise ValueError("请按文档设置两个模板的内部名称")
-    except (OSError, ValueError) as exc:
-        combat.task.log_info(f"无法加载千代音效模板，使用定时蓄力。{exc}")
-        return None
-    return combat.listen_audio(finisher, charge_two)
-
-
-def charge_after_normals(chiyo, audio, *, normal_hold, fast_hold):
-    if audio is None:
-        return chiyo.hold_attack(normal_hold)
-
-    first_press = None
-    next_attack = 0.0
-    attacks_sent = 0
-    max_hold = normal_hold
-
-    for _ in chiyo.action_frames(7.0):
-        if first_press is not None:
-            if audio.poll(FINISHER, since=first_press) is not None:
-                max_hold = fast_hold
-                break
-        if attacks_sent >= 14 or chiyo.task.active_time() < next_attack:
-            continue
-
-        with chiyo.combat.input_lock:
-            interaction = chiyo.task.executor.interaction
-            try:
-                if interaction.mouse_down(key="left") is False:
-                    continue
-                if first_press is None:
-                    first_press = perf_counter()
-                sleep(chiyo.ATTACK_DOWN_TIME)
-            finally:
-                release_held_input(interaction, "left", mouse=True)
-        attacks_sent += 1
-        next_attack = chiyo.task.active_time() + chiyo.ATTACK_INTERVAL
-
-    def charge_ready(pressed_at):
-        return audio.poll(CHARGE_TWO, since=pressed_at) is not None
-
-    return chiyo.hold_attack(max_hold, release_when=charge_ready)
+template = AudioTemplate.from_wav("example_cue", Path("cue.wav"), threshold=0.85)
+folder = Path("user_data/combat/my_plan/audio")
+folder.mkdir(parents=True, exist_ok=True)
+output = folder / "example_cue.json"
+output.write_text(template.to_json(), encoding="utf-8")
 ```
 
-`poll()` 只消费新鲜命中，可用 `since` 排除输入确认前开始的声音。
-`ready`、`peak` 和 `error` 可用于检查是否收到采样、最新分块的峰值音量、采集故障。
-子会话的静音状态和应用自身的游戏音效设置需要在实机上验证。
+方案里用相对路径定位指纹。下例在调度器的 `run()` 中调用一次，后续通过
+`audio.poll("example_cue", since=pressed_at)` 读取命中。若返回的监听器为空或未就绪，沿用方案的定时流程。
+混用内置和自制模板时，一次注册全部模板，各模板的 `name` 必须唯一。
+
+```python
+from pathlib import Path
+
+from src.audio.matching import AudioTemplate
+
+
+def listen_for_action(combat):
+    if not combat.audio_enabled:
+        return None
+    path = Path(__file__).with_name("audio") / "example_cue.json"
+    try:
+        template = AudioTemplate.from_fingerprint(path)
+    except (OSError, ValueError) as exc:
+        combat.task.log_info(f"音效模板不可用，改用定时流程。{exc}")
+        return None
+    return combat.listen_audio(template)
+```
+
+内置和自制指纹使用相同的 JSON 格式。频谱按小端 Float32、C 顺序排列，
+将每个数相同位置的字节分组后用 zlib 压缩，再用 Base64 编码写入 `spectrum.data`。
+读取时检查采样参数、矩阵形状和数据长度。单个指纹的 JSON 文件最多 128 KiB。
+
+#### 采集范围与诊断
+
+Windows 本机只采集当前游戏进程树的声音。子会话由 Agent 采集同一目标，
+通过现有连接传给宿主，信任范围为同一 Windows 账户。战斗结束时自动关闭监听，
+同时撤销本场的子会话音频采集授权。
+
+实战采集的 PCM、计算用的频谱和待消费的命中只保存在内存中。
+监听器的 `ready`、`peak` 和 `error` 分别表示采样是否就绪、最新分块的峰值音量和采集故障。
 
 ## 自动收集
 
