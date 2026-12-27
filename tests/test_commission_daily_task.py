@@ -1,8 +1,9 @@
 import gettext
 import logging
+import threading
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import cv2
 import numpy as np
@@ -837,6 +838,32 @@ class TestCommissionGoal(unittest.TestCase):
                 self.progress_read.assert_not_called()
                 self.supply.bind_world.assert_not_called()
 
+    def test_child_session_launched_by_host_keeps_original_commission(self):
+        self.task.executor.device_manager.in_child_session = True
+        self.wallet.side_effect = [69, 0]
+        self.task.run()
+        self.battle.assert_called_once_with()
+        self.supply.bind_world.assert_not_called()
+
+    def test_stale_start_button_after_submission_does_not_restart_battle(self):
+        self.task.loop = Mock(return_value=iter([object(), object(), object()]))
+        self.task._game_auto_combat_enabled = Mock(side_effect=[None, None, True])
+        self.task.box_of_screen = Mock(return_value=Box(0, 0, 32, 32))
+        self.task.find_button = Mock(return_value=Box(2, 4, 10, 20))
+        self.task.sleep = Mock()
+        self.assertTrue(self.task._enter_daily(object(), ["银光闪闪"], supply=self.supply))
+        self.supply.start_battle.assert_called_once()
+        self.task.find_button.assert_called_once()
+
+    def test_restart_checks_last_battle_before_refilling(self):
+        self.progress_read.return_value = self.progress(150, 20, 0)
+        self.supply.pair.return_value = 2
+        self.supply.reconcile_battle.return_value = False
+        with self.assertRaises(RuntimeError):
+            self.task.run()
+        self.supply.replenish.assert_not_called()
+        self.battle.assert_not_called()
+
     def test_last_round_only_and_stale_counter(self):
         before = self.progress(180, 60, 0)
         for end, wallet, accepted in (
@@ -965,6 +992,13 @@ class TestInventorySupply(unittest.TestCase):
         self.addCleanup(directory.stop)
         directory.start()
         self.task = Mock()
+        self.task.executor.exit_event.is_set.return_value = False
+        self.task.executor.blocked_by_pause.return_value = False
+        self.task.executor.current_task.paused = False
+        self.task.executor.interaction.input_lock = threading.RLock()
+        self.task.executor.device_manager.hwnd_window.hwnd = 5
+        self.gui = self.replace("win32gui")
+        self.gui.WindowFromPoint.return_value = 5
         self.task.commission_name = "银光闪闪"
         self.task.runtime_locale = "zh_CN"
         self.task.executor.device_manager.hwnd_window.exe_full_path = "C:/Game/AzurPromilia.exe"
@@ -1046,6 +1080,180 @@ class TestInventorySupply(unittest.TestCase):
         with self.assertRaises(self.supply.ReviewRequired):
             self.session.replenish(self.goal, 0, 30)
         self.task.click.assert_not_called()
+
+    def test_exit_when_reacquiring_input_lock_does_not_leave_a_pending_dose(self):
+        def locked():
+            if self.quantity.call_count == 4:
+                self.task.executor.exit_event.is_set.return_value = True
+
+        lock = MagicMock()
+        lock.__enter__.side_effect = locked
+        self.task.executor.interaction.input_lock = lock
+        with self.assertRaises(self.supply.FinishedException):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertEqual(self.task.click.call_count, 3)
+        self.assertFalse(self.session.pending.exists())
+
+    def test_resume_cannot_reuse_a_cleared_frame(self):
+        def paused(*_):
+            if self.task._sub_task_cfg.call_count == 3:
+                self.task.executor._frame = None
+            return True
+
+        self.task._sub_task_cfg.side_effect = paused
+        with self.assertRaises(self.supply.ReviewRequired):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertFalse(self.session.pending.exists())
+        self.assertEqual(self.task.click.call_count, 3)
+
+    def test_replaced_job_and_covered_point_stop_before_submission(self):
+        executor = self.task.executor
+        for changed in ("task", "job", "session", "point", "frame", "pause"):
+            with self.subTest(changed=changed):
+                self.detail.side_effect = [supply_item(2, (90, 60))] * 2
+                self.task.click.reset_mock()
+                self.task._sub_task_cfg.reset_mock()
+
+                def change(*_, case=changed):
+                    if self.task._sub_task_cfg.call_count == 3:
+                        if case == "task":
+                            executor.current_task = object()
+                        elif case == "job":
+                            executor.current_job = object()
+                        elif case == "session":
+                            executor.device_manager.in_child_session = True
+                        elif case == "point":
+                            self.gui.WindowFromPoint.return_value = 100
+                        elif case == "frame":
+                            executor._last_frame_time -= 5
+                        else:
+                            executor.blocked_by_pause.return_value = True
+                    return True
+
+                self.task._sub_task_cfg.side_effect = change
+                with self.assertRaises(self.supply.ReviewRequired):
+                    self.session.replenish(self.goal, 21, 30)
+                self.assertFalse(self.session.pending.exists())
+                self.assertEqual(self.task.click.call_count, 3)
+                executor.current_task = self.session.runner
+                executor.current_job = self.session.job
+                executor.device_manager.in_child_session = False
+                executor.blocked_by_pause.return_value = False
+                self.gui.WindowFromPoint.return_value = 5
+
+    def test_rejected_submission_does_not_block_future_review(self):
+        self.task.click.side_effect = [True, True, True, False]
+        with self.assertRaises(self.supply.ReviewRequired):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertFalse(self.session.pending.exists())
+        self.assertEqual(self.task.click.call_count, 4)
+
+    def test_cancel_after_dispatch_preserves_intent(self):
+        def click(*point):
+            if point == (70, 35):
+                self.task.executor.exit_event.is_set.return_value = True
+            return True
+
+        self.task.click.side_effect = click
+        with self.assertRaises(self.supply.FinishedException):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertEqual(self.task.click.call_count, 4)
+        self.task.executor.exit_event.is_set.return_value = False
+        restart = self.supply.SupplySession(self.task)
+        restart.role = self.actor
+        self.assertFalse(restart.replenish(self.goal, 21, 30))
+        self.assertTrue(restart.pending.exists())
+        self.assertEqual(self.task.click.call_count, 4)
+
+    def test_dose_review_crosses_four_am_without_replay(self):
+        from datetime import UTC, datetime, timedelta
+
+        # Two seconds apart, crossing the daily reset at 04:00 UTC+8.
+        when = datetime(2026, 12, 26, 19, 59, 59, tzinfo=UTC)
+        with (
+            patch.object(self.supply, "datetime") as date,
+            patch.object(self.supply.time, "time_ns", return_value=int(when.timestamp()) * 10**9),
+        ):
+            date.now.return_value = when
+            self.session.day = self.supply._game_day()
+            self.assertTrue(self.session.replenish(self.goal, 21, 30))
+            after = when + timedelta(seconds=2)
+            date.now.return_value = after
+            with self.assertRaises(self.supply.ReviewRequired):
+                self.session.check()
+            restart = self.supply.SupplySession(self.task)
+            restart.role = self.actor
+            self.task.click.reset_mock()
+            with (
+                patch.object(self.supply.time, "time_ns", return_value=int(after.timestamp()) * 10**9),
+                patch.object(self.supply.time, "time", return_value=after.timestamp()),
+            ):
+                self.assertFalse(restart.reconcile(self.goal, 81))
+                self.assertFalse(restart.replenish(self.goal, 21, 30))
+            self.assertTrue(restart.pending.exists())
+            self.task.click.assert_not_called()
+
+    def test_prior_day_uncertain_battle_blocks_dose_only_for_its_owner(self):
+        from datetime import timedelta
+
+        self.session.battle.parent.mkdir(parents=True)
+        previous = self.session.pending.with_suffix(f".{self.session.day - timedelta(days=1)}.battle")
+        previous.write_bytes(b"150 20 37 30\n")
+        # A new day's verified natural energy remains available.
+        self.assertTrue(self.session.reconcile_battle(self.goal, 37))
+        self.assertFalse(self.session.replenish(self.goal, 7, 30))
+        self.task.click.assert_not_called()
+        self.session.role = "b" * 64
+        self.assertFalse(self.session._open_battle())
+        self.assertTrue(previous.exists())
+
+    def test_new_unresolved_battle_at_confirmation_blocks_dose(self):
+        def point(*_):
+            if self.quantity.call_count == 4:
+                self.session.battle.write_bytes(b"150 20 37 30\n")
+            return 5
+
+        self.gui.WindowFromPoint.side_effect = point
+        with self.assertRaises(self.supply.ReviewRequired):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertTrue(self.session.battle.exists())
+        self.assertFalse(self.session.pending.exists())
+        self.assertEqual(self.task.click.call_count, 3)
+
+    def test_battle_input_wait_does_not_renew_stale_frame(self):
+        frame = next(iter(self.task.loop()))
+        self.session.planned = self.goal, 30
+        self.session.before_battle = 37
+
+        def refreshed(*_):
+            self.task.executor._last_frame_time += 0.01
+
+        with (
+            patch.object(self.supply.os, "fsync", side_effect=refreshed),
+            self.assertRaises(self.supply.ReviewRequired),
+        ):
+            self.session.start_battle(frame, Box(30, 40, 20, 20))
+        self.task.click.assert_not_called()
+        self.assertFalse(self.session.battle.exists())
+
+    def test_battle_restart_requires_both_wallet_and_progress(self):
+        from src.tasks.commission_power import DailyPower
+
+        frame = next(iter(self.task.loop()))
+        start = Mock()
+        start.center.return_value = (65, 27)
+        self.session.planned = (DailyPower(150, 20, 0), 30)
+        self.session.before_battle = 37
+        self.session.start_battle(frame, start)
+        restart = self.supply.SupplySession(self.task)
+        restart.role = self.actor
+        self.assertTrue(restart.battle.exists())
+        self.assertFalse(restart.reconcile_battle(DailyPower(150, 20, 0), 7))
+        self.assertFalse(restart.reconcile_battle(DailyPower(180, 20, 0), 37))
+        self.assertFalse(restart.replenish(self.goal, 7, 30))
+        self.task.click.assert_called_once_with(65, 27)
+        self.assertTrue(restart.reconcile_battle(DailyPower(180, 20, 0), 7))
+        self.assertFalse(restart.battle.exists())
 
     def test_revoked_setting_blocks_last_click(self):
         self.task._sub_task_cfg.side_effect = [True, True, False]

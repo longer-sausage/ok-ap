@@ -12,6 +12,7 @@ from pathlib import Path, PureWindowsPath
 import psutil
 import win32gui
 import win32process
+from ok import FinishedException
 
 from src.core.game_window import local_capture_hwnd
 from src.core.user_data import USER_DATA
@@ -30,6 +31,7 @@ from src.image.frame_processes import make_hsv_isolator, uid_rect
 from src.image.hsv_config import HSVRange
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
 from src.interaction.cloud_game import CloudCapture
+from src.tasks.commission_power import DailyPower
 from src.tasks.queue_members import ReviewRequired
 
 
@@ -44,6 +46,7 @@ def supports_inventory(task):
         return False
     return (
         PureWindowsPath(path).name.casefold() == "azurpromilia.exe"
+        and getattr(device, "in_child_session", False) is not True
         and not is_child_session_window(window)
         and not is_child_session_interaction(task.executor.interaction)
         and not isinstance(device.capture_method, CloudCapture)
@@ -52,12 +55,19 @@ def supports_inventory(task):
     )
 
 
+def _game_day():
+    # 国服每日在北京时间 04:00 刷新。
+    return (datetime.now(UTC) + timedelta(hours=4)).date()
+
+
 def _window(task):
     device = task.executor.device_manager
     hwnd = local_capture_hwnd(device.hwnd_window)
     if (
         not hwnd
         or not device.capture_method
+        or task.executor.interaction.hwnd_window is not device.hwnd_window
+        or task.executor.interaction.hwnd != hwnd
         or not win32gui.IsWindowVisible(hwnd)
         or not win32gui.IsWindowEnabled(hwnd)
         or hwnd != win32gui.GetForegroundWindow()
@@ -68,8 +78,6 @@ def _window(task):
     proc = psutil.Process(pid)
     if proc.name().casefold() != "azurpromilia.exe":
         return None
-    # 国服每日在北京时间 04:00 刷新。
-    day = (datetime.now(UTC) + timedelta(hours=4)).date()
     return (
         hwnd,
         pid,
@@ -77,7 +85,7 @@ def _window(task):
         device.capture_method,
         task.executor.interaction,
         task.current_account_id,
-        day,
+        _game_day(),
     )
 
 
@@ -106,18 +114,45 @@ def _role(task, frame):
 class SupplySession:
     def __init__(self, task):
         self.task = task
+        self.executor = task.executor
+        self.runner = self.executor.current_task
+        self.job = self.executor.current_job
+        self.device = self.executor.device_manager
+        self.day = _game_day()
+        self.observation = None
+        self.committing_dose = False
         self.window = _window(task)
         self.role = None
         self.last_use = None
         self.before_battle = None
+        self.planned = None
         self.context = vars(task).get("queue_context")
         self.message = task.tr("请核对委托体力和道具库存，已停止自动操作。")
         self.check()
         if self.context and self.context.pending_review:
             raise ReviewRequired(self.message)
 
+    def _active(self):
+        executor = self.executor
+        if executor.exit_event.is_set():
+            raise FinishedException()
+        executor.check_enabled(check_pause=False)
+        if (
+            self.task.executor is not executor
+            or self.runner is None
+            or executor.current_task is not self.runner
+            or executor.current_job is not self.job
+            or executor.device_manager is not self.device
+            or executor.blocked_by_pause()
+            or self.runner.paused
+            or self.context is not vars(self.task).get("queue_context")
+            or (self.context and self.context.host.skip_id == self.context.run.id)
+            or self.day != _game_day()
+        ):
+            raise ReviewRequired(self.message)
+
     def check(self):
-        self.task.executor.check_enabled()
+        self._active()
         if self.context:
             self.context.check()
             self.context.check_target()
@@ -196,6 +231,7 @@ class SupplySession:
         return stamp
 
     def pair(self, inspect):
+        self.observation = None
         previous = None
         for frame in self.task.loop(10, raise_if_time_out=False):
             if frame is None or self.task.is_loading_screen(frame):
@@ -216,14 +252,116 @@ class SupplySession:
                 and reading == previous[1]
                 and 0 < start - previous[2] < 2.5
             ):
+                self.observation = frame, start
                 return reading
             previous = frame, reading, start
         return None
 
     def click(self, point):
+        self.dispatched = False
         self.check()
-        if not point or self.task.click(*point) is False:
+        if not point or self.observation is None:
             raise ReviewRequired(self.message)
+        frame, stamp = self.observation
+        self.observation = None
+        # 同一输入锁内重验。暂停会清除执行器缓存，不允许恢复后使用原点。
+        with self.executor.interaction.input_lock:
+            hwnd = self.device.hwnd_window.hwnd
+            x, y = point
+            if win32gui.WindowFromPoint(win32gui.ClientToScreen(hwnd, (int(x), int(y)))) != hwnd:
+                raise ReviewRequired(self.message)
+            if self.committing_dose and self._open_battle():
+                raise ReviewRequired(self.message)
+            self.check()
+            if self.context and self.context.pending_review:
+                raise ReviewRequired(self.message)
+            if self.fresh(frame) != stamp:
+                raise ReviewRequired(self.message)
+            self.dispatched = True
+            if self.task.click(*point) is False:
+                self.dispatched = False
+                raise ReviewRequired(self.message)
+
+    def _submit(self, path, record, prepare):
+        """永久记录只对已交给输入层或无法确定是否送达的请求生效。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.dispatched = False
+        with path.open("xb") as out:
+            try:
+                out.write(record)
+                out.flush()
+                os.fsync(out.fileno())
+            except BaseException:
+                out.close()
+                path.unlink()
+                raise
+        try:
+            point = prepare()
+            self.committing_dose = path == self.pending
+            if self.committing_dose and self._open_battle():
+                raise ReviewRequired(self.message)
+            # 自定义输入适配器若未明确拒绝，交接后只能按未知处理。
+            self.dispatched = True
+            self.click(point)
+        except BaseException:
+            if not self.dispatched and path.read_bytes() == record:
+                path.unlink()
+            raise
+        finally:
+            self.committing_dose = False
+
+    @property
+    def battle(self) -> Path:
+        return self.pending.with_suffix(f".{self.day}.battle")
+
+    def _open_battle(self):
+        # 天然体力按当天任务核对，但补药不能越过本角色前一天未核销的战斗。
+        marker = self.pending
+        if not marker.parent.is_dir():
+            return False
+        return any(p.name.startswith(marker.stem + ".") and p.suffix == ".battle" for p in marker.parent.iterdir())
+
+    def start_battle(self, frame, button):
+        if not self.planned:
+            raise ReviewRequired(self.message)
+        stamp = self.fresh(frame)
+        previous, debit = self.planned
+        record = f"{previous.used} {previous.score} {self.before_battle} {debit}\n".encode()
+
+        def start():
+            self.authorize_use()
+            self.same_role(frame)
+            self.observation = frame, stamp
+            return button.center()
+
+        self._submit(self.battle, record, start)
+
+    def reconcile_battle(self, progress, balance):
+        """独立委托重启后也要先对账。进度未更新时不能补药或重开。"""
+        path = self.battle
+        if not path.exists():
+            return True
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 64:
+            return False
+        record = path.read_bytes()
+        try:
+            used, score, power, debit = map(int, record.split())
+        except ValueError:
+            return False
+        previous = DailyPower(used, score, 0)
+        if (
+            type(balance) is not int
+            or debit not in (30, 60, 90)
+            or debit != previous.multiplier(30, power) * 30
+            or balance != power - debit
+            or not progress.advanced(previous, debit)
+        ):
+            return False
+        self.check()
+        if path.read_bytes() != record:
+            return False
+        path.unlink()
+        return True
 
     def _entry(self, frame):
         if self.task._ui_page_appear_in_frame(page_menu, frame):
@@ -250,7 +388,7 @@ class SupplySession:
         """仅点两次不同页面的「使用」各一次。不得用购买原初之流的加号。"""
         if not progress.units(cost) or cost != 30 or type(power) is not int or not 0 <= power < cost:
             return False
-        if self.pending.exists():
+        if self.pending.exists() or self._open_battle():
             return False
         if self.context and self.context.pending_review:
             raise ReviewRequired(self.message)
@@ -286,22 +424,17 @@ class SupplySession:
         confirm = self.pair(quote)
         if not confirm:
             raise ReviewRequired(self.message)
-        # 在确认前持久化。只有明确尚未发出，或三种回执齐全时才可撤回。
-        self.pending.parent.mkdir(parents=True, exist_ok=True)
-        with self.pending.open("x", encoding="ascii") as out:
-            kind = 2 if choice.name == self.task.lang.commission.timed_droplet else 1
-            out.write(f"{kind} {time.time_ns()} {power} {choice.stock} {progress.used} {progress.score}\n")
-            out.flush()
-            os.fsync(out.fileno())
-        try:
+
+        def submit():
             if self.pair(quote) != confirm:
                 raise ReviewRequired(self.message)
             self.authorize_use()
-        except BaseException:
-            self.pending.unlink()
-            raise
-        self.last_use = time.monotonic()
-        self.click(confirm)
+            self.last_use = time.monotonic()
+            return confirm
+
+        kind = 2 if choice.name == self.task.lang.commission.timed_droplet else 1
+        record = f"{kind} {time.time_ns()} {power} {choice.stock} {progress.used} {progress.score}\n".encode()
+        self._submit(self.pending, record, submit)
         self.click(self.pair(lambda f: read_gain(self.task, f)))
         if detail.stock == 1:
 

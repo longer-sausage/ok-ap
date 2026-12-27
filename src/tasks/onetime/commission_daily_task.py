@@ -407,25 +407,34 @@ class CommissionDailyTask(BaseGameTask):
                 continue
             next_input = self.active_time() + 0.8
 
-    def _enter_daily(self, page, names):
+    def _enter_daily(self, page, names, *, supply=None):
         self.ui_ensure(page)
         scroll_box = self.scroll_box
         title_box = self.box_of_screen(*COMMISSION_TITLE_BOX)
         listing = OcrDetector(match=names, box=scroll_box)
+        started = False
 
         for frame in self.loop(120):
             if frame is None:
                 continue
             initial_auto = self._game_auto_combat_enabled(frame)
             if initial_auto is not None:
+                if supply is not None and not started:
+                    raise ReviewRequired(supply.message)
                 return initial_auto
+            if started:
+                continue
 
             if box := self.find_button(
                 self.box_of_screen(*COMMISSION_START_BOX),
                 frame=frame,
                 thresholds=COMMISSION_START_BUTTON,
             ):
-                self.click(box)
+                if supply is None:
+                    self.click(box)
+                else:
+                    supply.start_battle(frame, box)
+                    started = True
                 self.sleep(0.1)
                 continue
 
@@ -465,7 +474,7 @@ class CommissionDailyTask(BaseGameTask):
             event, initial_auto = entry
             cost = event.cost
         else:
-            initial_auto = self._enter_daily(COMMISSION_PAGES[group], names)
+            initial_auto = self._enter_daily(COMMISSION_PAGES[group], names, supply=supply)
             cost = COMMISSION_COSTS[group]
 
         if not use_game_auto:
@@ -641,6 +650,8 @@ class CommissionDailyTask(BaseGameTask):
             power = supply.pair(self._read_daily_wallet)
             if power is None:
                 raise ReviewRequired(supply.message)
+            if not supply.reconcile_battle(progress, power):
+                raise ReviewRequired(message)
             if supply.pending.exists():
                 try:
                     supply.reconcile(progress, power)
@@ -667,11 +678,16 @@ class CommissionDailyTask(BaseGameTask):
             limit = progress.multiplier(cost, power)
             supply.check()
             supply.before_battle = power
+            supply.planned = progress, limit * cost
             debit = self.run_once(limit=limit, supply=supply)
             if debit != cost * limit or supply.pair(self._read_daily_wallet) != power - debit:
                 raise ReviewRequired(message)
             current = self._daily_progress(supply)
-            if not current or not current.advanced(progress, debit):
+            if (
+                not current
+                or not current.advanced(progress, debit)
+                or not supply.reconcile_battle(current, power - debit)
+            ):
                 raise ReviewRequired(message)
             if supply.context:
                 supply.context.pending_review = ""
