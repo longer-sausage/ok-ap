@@ -21,6 +21,7 @@ def install_startup_patches():
     from src.patches.task_config_lock_patch import install_task_config_lock_patch
     from src.patches.task_login_patch import install_task_login_patch
     from src.patches.trigger_suspension_patch import install_trigger_suspension_patch
+    from src.patches.wgc_close_error_patch import install_wgc_close_error_patch
 
     ensure_mo_compiled()
     install_cascade_dropdown_patch()
@@ -35,4 +36,5 @@ def install_startup_patches():
     install_task_config_lock_patch()
     install_task_login_patch()
     install_trigger_suspension_patch()
+    install_wgc_close_error_patch()
     _PATCH_INSTALLED = True

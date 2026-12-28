@@ -7,7 +7,8 @@ from unittest.mock import Mock, call, patch
 import numpy as np
 import ok
 import win32con
-from ok.device.capture_methods import bitblt, bitblt_utils, update
+from ok.device import DeviceManager
+from ok.device.capture_methods import bitblt, bitblt_utils, browser, update
 from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 from ok.feature.Box import Box
 from ok.util import window
@@ -17,8 +18,9 @@ from src.patches import window_capture_patch as capture
 
 class TestWindowCapturePatch(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.object(ok, "windows_graphics_available"))
-        self.enterContext(patch.object(update, "windows_graphics_available"))
+        self.probes = (ok, update, window, DeviceManager, browser)
+        for module in self.probes:
+            self.enterContext(patch.object(module, "windows_graphics_available"))
         self.enterContext(patch.object(bitblt, "capture_by_bitblt"))
         self.enterContext(patch.object(bitblt_utils, "capture_by_bitblt"))
 
@@ -123,20 +125,21 @@ class TestWindowCapturePatch(unittest.TestCase):
     def test_windows_10_probes_wgc_at_startup_and_connection(self):
         with patch.object(window, "WINDOWS_BUILD_NUMBER", 19045):
             capture.install_window_capture_patch()
+            DeviceManager.windows_graphics_available = Mock(return_value=False)
             capture.install_window_capture_patch()
-        self.assertIs(ok.windows_graphics_available, capture._bordered_wgc_available)
-        self.assertIs(update.windows_graphics_available, capture._bordered_wgc_available)
+        for module in self.probes:
+            self.assertIs(module.windows_graphics_available, capture._bordered_wgc_available)
         with patch("ok.rotypes.roapi.GetActivationFactory", return_value=Mock()):
             self.assertTrue(ok.windows_graphics_available())
         with patch("ok.rotypes.roapi.GetActivationFactory", side_effect=OSError("unavailable")):
             self.assertFalse(update.windows_graphics_available())
 
     def test_other_builds_keep_framework_probe(self):
-        original = ok.windows_graphics_available, update.windows_graphics_available
+        original = [module.windows_graphics_available for module in self.probes]
         for build in (19040, 20348, 26100):
             with patch.object(window, "WINDOWS_BUILD_NUMBER", build):
                 capture.install_window_capture_patch()
-            self.assertEqual((ok.windows_graphics_available, update.windows_graphics_available), original)
+            self.assertEqual([module.windows_graphics_available for module in self.probes], original)
 
     def mock_drawing(self):
         capture.install_window_capture_patch()

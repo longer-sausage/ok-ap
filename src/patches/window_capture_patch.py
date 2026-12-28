@@ -196,9 +196,15 @@ def install_window_capture_patch():
     # OK 初始化时会先过滤截图选项，必须在构造 OK 之前安装。设备连接还会再检查一次。
     if window.WGC_MIN_BUILD <= window.WINDOWS_BUILD_NUMBER < window.WGC_NO_BORDER_MIN_BUILD:
         import ok
+        from ok.device import DeviceManager
+        from ok.device.capture_methods import browser
 
+        # 3.0.27 在模块导入时分别缓存探测函数，重复安装时也要同步这些引用。
+        window.windows_graphics_available = _bordered_wgc_available
         ok.windows_graphics_available = _bordered_wgc_available
         update.windows_graphics_available = _bordered_wgc_available
+        DeviceManager.windows_graphics_available = _bordered_wgc_available
+        browser.windows_graphics_available = _bordered_wgc_available
 
     # 主窗口在 bitblt 中直接导入函数，附属窗口由 bitblt_utils 合成。
     for module in (bitblt, bitblt_utils):
