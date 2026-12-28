@@ -37,7 +37,7 @@ class BuildingLayout:
 
     @property
     def counts(self):
-        return Counter(b for page in self.pages for b, _, _, overlap in page if not overlap)
+        return Counter(b for page in self.pages for b, _, _, overlap in page if not overlap and b in BUILDINGS)
 
     def match(self, page: int, live: list[tuple[HomeBuilding, Box]]):
         """Allow the whole viewport to shift vertically, never a single replacement card."""

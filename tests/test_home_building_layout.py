@@ -209,10 +209,19 @@ class LayoutTests(TestCase):
         self.assertEqual(len(self.session.probe_all([KILN])[KILN]), 1)
         self.scans.assert_not_called()
 
+    def test_non_production_page_anchors_and_exact_limit(self):
+        self.pages = [[MILL], [SHOP], [KILN], [SHOP], [HomeBuilding.HATCH_STATION]]
+        self.prime()
+        self.page = 4
+        rows = self.session.probe_all([MILL])
+        self.scans.assert_not_called()
+        self.assertEqual(rows[MILL][0].page, 0)
+        self.opens.assert_called_once()
+
     def test_unknown_target_and_scan_limit_do_not_replace_good_layout(self):
         path = self.prime()
         original = path.read_bytes()
-        self.pages.extend([[SHOP], [HomeBuilding.FURNACE]])
+        self.pages.extend([[SHOP], [HomeBuilding.FURNACE], [KILN]])
         rows = self.session.probe_all([HomeBuilding.FURNACE])
         self.assertEqual(len(rows[HomeBuilding.FURNACE]), 1)
         self.scans.assert_called_once()

@@ -210,8 +210,8 @@ class BuildingNavigator:
             )
         raise WaitFailedException("Missing building grid after scrolling")
 
-    def first_page(self) -> None:
-        for _ in range(self.MAX_SCROLLS):
+    def first_page(self, *, extra_scroll: bool = False) -> None:
+        for _ in range(self.MAX_SCROLLS + int(extra_scroll)):
             if self.scroll(down=False):
                 return
         raise WaitFailedException("Could not verify first building page")
@@ -219,7 +219,7 @@ class BuildingNavigator:
     def seek(self, current: int, target: int) -> None:
         """逐页确认位移。末页滚动距离可能被截断，回退时先找页首。"""
         if target < current:
-            self.first_page()
+            self.first_page(extra_scroll=current == self.MAX_SCROLLS)
             current = 0
         for _ in range(current, target):
             if self.scroll(down=True):
@@ -229,11 +229,21 @@ class BuildingNavigator:
     def cloud(self) -> bool:
         return isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
 
+    def _layout_page(self, frame):
+        cards = {b: self.cards(b, frame) for b in BUILDINGS}
+        if not any(cards.values()):
+            # A collection-only page still needs an anchor to distinguish it from a missed frame.
+            for building in HomeBuilding:
+                if building not in cards and building.template and (anchors := self.cards(building, frame)):
+                    cards[building] = anchors
+                    break
+        return cards
+
     def layout_cards(self, layout: BuildingLayout):
         frame = self.list_frame()
         if frame.shape[:2] != layout.size:
             raise LayoutChanged
-        return [(b, card) for b in BUILDINGS for card in self.cards(b, frame).values()]
+        return [(b, card) for b, cards in self._layout_page(frame).items() for card in cards.values()]
 
     def index_buildings(
         self,
@@ -277,8 +287,8 @@ class BuildingNavigator:
                 else:
                     layout.size = frame.shape[:2]
                     layout.pages.append([])
-            for building in BUILDINGS if layout is not None else targets:
-                cards = self.cards(building, frame)
+            detected = self._layout_page(frame) if layout is not None else {b: self.cards(b, frame) for b in targets}
+            for building, cards in detected.items():
                 if building in targets:
                     visible[building] = max(visible[building], len(cards))
                 for target in cards.values():
@@ -296,8 +306,16 @@ class BuildingNavigator:
             if not exhaustive and (ready(locations) if ready is not None else all(b in locations for b in targets)):
                 break
         else:
-            # Reaching MAX_SCROLLS alone does not establish the end of the list.
-            layout = None
+            # The fifth page can be the last. Only a verified boundary permits saving it.
+            if layout is not None and not self.scroll(down=True):
+                layout = None
+                current_page += 1
+        if record_layout:
+            if layout is None or not all(layout.pages):
+                self.task.log_info(f"Building layout incomplete at page {current_page + 1}, keeping prior index")
+                layout = None
+            else:
+                self.task.log_info(f"Building layout cards per page: {[len(cards) for cards in layout.pages]}")
         self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in locations.items()} }")
         return BuildingIndex(locations, visible, current_page, layout)
 
