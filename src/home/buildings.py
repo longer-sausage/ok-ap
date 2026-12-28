@@ -241,8 +241,8 @@ class BuildingNavigator:
             )
         raise WaitFailedException("Missing building grid after scrolling")
 
-    def first_page(self, *, extra_scroll: bool = False) -> None:
-        for _ in range(self.MAX_SCROLLS + int(extra_scroll)):
+    def first_page(self) -> None:
+        for _ in range(self.MAX_SCROLLS):
             if self.scroll(down=False):
                 return
         raise WaitFailedException("Could not verify first building page")
@@ -250,7 +250,7 @@ class BuildingNavigator:
     def seek(self, current: int, target: int) -> None:
         """逐页确认位移。末页滚动距离可能被截断，回退时先找页首。"""
         if target < current:
-            self.first_page(extra_scroll=current == self.MAX_SCROLLS)
+            self.first_page()
             current = 0
         for _ in range(current, target):
             if self.scroll(down=True):
@@ -260,13 +260,13 @@ class BuildingNavigator:
     def cloud(self) -> bool:
         return isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
 
-    def _layout_page(self, frame):
-        cards = {b: self.cards(b, frame) for b in BUILDINGS}
-        if not any(cards.values()):
+    def _index_page(self, frame, targets: Collection[HomeBuilding], *, anchors: bool):
+        cards = {b: self.cards(b, frame) for b in targets}
+        if anchors and not any(cards.values()):
             # A collection-only page still needs an anchor to distinguish it from a missed frame.
             for building in HomeBuilding:
-                if building not in cards and building.template and (anchors := self.cards(building, frame)):
-                    cards[building] = anchors
+                if building not in cards and building.template and (matches := self.cards(building, frame)):
+                    cards[building] = matches
                     break
         # The detector walks columns, but within each column peak scores can swap between frames.
         return {
@@ -279,7 +279,7 @@ class BuildingNavigator:
             raise LayoutChanged
         return [
             (b, card, cloud is not None and cloud.duplicate(b, card))
-            for b, cards in self._layout_page(frame).items()
+            for b, cards in self._index_page(frame, BUILDINGS, anchors=True).items()
             for card in cards.values()
         ]
 
@@ -314,7 +314,7 @@ class BuildingNavigator:
                 else:
                     layout.size = frame.shape[:2]
                     layout.pages.append([])
-            detected = self._layout_page(frame) if layout is not None else {b: self.cards(b, frame) for b in targets}
+            detected = self._index_page(frame, BUILDINGS if layout is not None else targets, anchors=layout is not None)
             for building, cards in detected.items():
                 if building in targets:
                     visible[building] = max(visible[building], len(cards))
@@ -327,10 +327,8 @@ class BuildingNavigator:
             if not exhaustive and (ready(locations) if ready is not None else all(b in locations for b in targets)):
                 break
         else:
-            # The fifth page can be the last. Only a verified boundary permits saving it.
-            if layout is not None and not self.scroll(down=True):
-                layout = None
-                current_page += 1
+            # Reaching the scan limit does not prove the boundary. Do not move beyond the indexed pages.
+            layout = None
         if record_layout:
             if layout is None or not all(layout.pages):
                 self.task.log_info(f"Building layout incomplete at page {current_page + 1}, keeping prior index")

@@ -162,6 +162,21 @@ class LayoutTests(TestCase):
             cards = dict(reversed(cards.items()))
         self.scans.assert_called_once()
 
+    def test_full_scan_without_cache_uses_the_same_instance_numbers(self):
+        self.visit(None)
+        self.pages = [[MILL, MILL]]
+        cards = {(1, 0): Box(240, 507, 124, 112), (0, 0): Box(240, 200, 124, 112)}
+        self.nav.cards = Mock(return_value=cards)
+        rows = self.session.probe_all([MILL])[MILL]
+        self.assertEqual([(o.number, o.card.y) for o in rows], [(0, 200), (1, 507)])
+
+    def test_limit_does_not_scroll_into_a_sixth_page_between_probes(self):
+        self.pages = [[SHOP]] * 5 + [[MILL]]
+        for _ in range(2):
+            self.assertEqual(self.session.probe_all([KILN], keep_last_open=True)[KILN], [])
+            self.assertEqual(self.page, 4)
+        self.assertFalse(list(self.directory.glob("*.json")))
+
     def test_invalid_layout_fields_and_excessive_nesting(self):
         path = self.prime()
         _, payload = json.loads(path.read_bytes())
@@ -249,10 +264,10 @@ class LayoutTests(TestCase):
         self.assertEqual(len(self.session.probe_all([KILN])[KILN]), 1)
         self.scans.assert_not_called()
 
-    def test_non_production_page_anchors_and_exact_limit(self):
-        self.pages = [[MILL], [SHOP], [KILN], [SHOP], [HomeBuilding.HATCH_STATION]]
+    def test_non_production_page_anchors(self):
+        self.pages = [[MILL], [SHOP], [KILN], [HomeBuilding.HATCH_STATION]]
         self.prime()
-        self.page = 4
+        self.page = 3
         rows = self.session.probe_all([MILL])
         self.scans.assert_not_called()
         self.assertEqual(rows[MILL][0].page, 0)

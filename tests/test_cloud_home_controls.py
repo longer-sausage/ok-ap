@@ -122,7 +122,7 @@ class CloudBuildingTests(unittest.TestCase):
         cards = [Mock(), Mock(), Mock()]
         for box, y in zip(cards, (618, 584, 891), strict=True):
             box.center.return_value = (303, y)
-        self.nav.cards = Mock(side_effect=[{1: cards[0]}, {1: cards[1], 2: cards[2]}])
+        self.nav.cards = Mock(side_effect=[{(1, 0): cards[0]}, {(1, 0): cards[1], (2, 0): cards[2]}])
         with patch.object(self.nav, "MAX_SCROLLS", 2):
             index = self.nav.index_buildings({HomeBuilding.WORKSHOP}, exhaustive=True)
         self.assertEqual(index.locations[HomeBuilding.WORKSHOP], [(0, cards[0]), (1, cards[2])])
