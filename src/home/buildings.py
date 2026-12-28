@@ -13,6 +13,7 @@ from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
 from src.data.page import page_home, page_home_buildings, page_main, page_menu
+from src.home.building_layout import BUILDINGS, BuildingLayout, LayoutChanged
 from src.home.reading import HomeReadError
 from src.image.home_buildings import (
     BUILDING_GRID,
@@ -32,6 +33,11 @@ class BuildingIndex:
     locations: dict[HomeBuilding, list[tuple[int, Box]]]
     visible: Counter[HomeBuilding]
     page: int
+    layout: BuildingLayout | None = None
+
+
+class PageUnreachable(WaitFailedException):
+    pass
 
 
 class BuildingNavigator:
@@ -204,24 +210,37 @@ class BuildingNavigator:
             )
         raise WaitFailedException("Missing building grid after scrolling")
 
+    def first_page(self) -> None:
+        for _ in range(self.MAX_SCROLLS):
+            if self.scroll(down=False):
+                return
+        raise WaitFailedException("Could not verify first building page")
+
     def seek(self, current: int, target: int) -> None:
         """逐页确认位移。末页滚动距离可能被截断，回退时先找页首。"""
         if target < current:
-            for _ in range(self.MAX_SCROLLS):
-                if self.scroll(down=False):
-                    break
-            else:
-                raise WaitFailedException("Could not verify first building page")
+            self.first_page()
             current = 0
         for _ in range(current, target):
             if self.scroll(down=True):
-                raise WaitFailedException("Could not reach indexed building page")
+                raise PageUnreachable("Could not reach indexed building page")
+
+    @property
+    def cloud(self) -> bool:
+        return isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
+
+    def layout_cards(self, layout: BuildingLayout):
+        frame = self.list_frame()
+        if frame.shape[:2] != layout.size:
+            raise LayoutChanged
+        return [(b, card) for b in BUILDINGS for card in self.cards(b, frame).values()]
 
     def index_buildings(
         self,
         buildings: Collection[HomeBuilding],
         *,
         exhaustive: bool = False,
+        record_layout: bool = False,
         ready: Callable[[Mapping[HomeBuilding, list[tuple[int, Box]]]], bool] | None = None,
     ) -> BuildingIndex:
         """Scan building management pages for target cards, deduplicating overlapping cloud views."""
@@ -231,7 +250,8 @@ class BuildingNavigator:
         if not targets:
             return BuildingIndex(locations, visible, 0)
         self.ensure_list()
-        cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
+        cloud = self.cloud
+        layout = BuildingLayout(cloud) if record_layout and exhaustive else None
         previous = None
         seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
         offset = 0
@@ -245,26 +265,41 @@ class BuildingNavigator:
                 if previous is not None:
                     distance = building_scroll_distance(previous, frame)
                     if distance is None:
+                        layout = None
                         seen.clear()
                         offset = 0
                     else:
                         offset += distance
                 previous = frame.copy()
-            for building in targets:
+            if layout is not None:
+                if page and layout.size != frame.shape[:2]:
+                    layout = None
+                else:
+                    layout.size = frame.shape[:2]
+                    layout.pages.append([])
+            for building in BUILDINGS if layout is not None else targets:
                 cards = self.cards(building, frame)
-                visible[building] = max(visible[building], len(cards))
+                if building in targets:
+                    visible[building] = max(visible[building], len(cards))
                 for target in cards.values():
+                    overlap = False
                     if cloud:
                         x, y = target.center()
                         y += offset
-                        if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building]):
-                            continue
-                        seen[building].append((x, y))
-                    locations.setdefault(building, []).append((page, target))
+                        overlap = any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building])
+                        if not overlap:
+                            seen[building].append((x, y))
+                    if layout is not None:
+                        layout.pages[-1].append((building, *target.center(), overlap))
+                    if building in targets and not overlap:
+                        locations.setdefault(building, []).append((page, target))
             if not exhaustive and (ready(locations) if ready is not None else all(b in locations for b in targets)):
                 break
+        else:
+            # Reaching MAX_SCROLLS alone does not establish the end of the list.
+            layout = None
         self.task.log_info(f"Terminal building positions: { {b.value: len(v) for b, v in locations.items()} }")
-        return BuildingIndex(locations, visible, current_page)
+        return BuildingIndex(locations, visible, current_page, layout)
 
     def leave_to_home(self) -> None:
         """Leave Building Management and confirm the game has returned to the home page."""

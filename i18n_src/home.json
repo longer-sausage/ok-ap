@@ -353,6 +353,12 @@
     "ja_JP": "0 の作物は植えません。すべて 0 の場合は小屋を変更しません。",
     "ko_KR": "0으로 설정한 작물은 심지 않습니다. 모두 0이면 오두막을 변경하지 않습니다."
   },
+  "复用生产建筑位置": {
+    "zh_TW": "重用生產建築位置",
+    "en_US": "Reuse production building locations",
+    "ja_JP": "生産施設の位置を再利用",
+    "ko_KR": "생산 건물 위치 재사용"
+  },
   "子会话代理未连接，保持游戏运行等待。": {
     "zh_TW": "子工作階段代理未連線，保持遊戲執行等待。",
     "en_US": "Child-session agent is not connected; keeping the game open while waiting.",
@@ -394,6 +400,12 @@
     "en_US": "Home order",
     "ja_JP": "農園の注文",
     "ko_KR": "홈 주문"
+  },
+  "家园设置": {
+    "zh_TW": "家園設定",
+    "en_US": "Home settings",
+    "ja_JP": "農園設定",
+    "ko_KR": "홈 설정"
   },
   "小铺已有待购买商品，请清空后重试。": {
     "zh_TW": "小舖已有待購買商品，請清空後重試。",
@@ -556,6 +568,12 @@
     "en_US": "Buy discounted character and Kibo growth items at MAX. Only buy the rainbow Starlink card.",
     "ja_JP": "キャラとキボの育成セール品を最大数購入します。カードは虹色のみ購入します。",
     "ko_KR": "캐릭터 및 키보 육성 할인 상품을 최대 수량으로 구매합니다. 카드는 무지개 등급만 구매합니다."
+  },
+  "按账号保存建筑布局，回访时核对当前页面。关闭后每次重新扫描。": {
+    "zh_TW": "依帳號儲存建築配置，回訪時核對目前頁面。關閉後每次重新掃描。",
+    "en_US": "Save the layout per account and verify the current page on each visit. Turn off to rescan every time.",
+    "ja_JP": "アカウントごとに施設の配置を保存し、再訪時に現在のページを確認します。オフにすると毎回スキャンします。",
+    "ko_KR": "계정별로 건물 배치를 저장하고 재방문 시 현재 페이지를 확인합니다. 끄면 매번 다시 검색합니다."
   },
   "按部位与套装或品质选择目标装备，自动按优先级选用常规原料配方，不消耗织造图谱。": {
     "zh_TW": "按部位與套裝或品質選擇目標裝備，自動按優先順序選用常規原料配方，不消耗織造圖鑑。",

@@ -7,7 +7,8 @@ from ok.feature.Box import Box
 
 from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HomeBuilding
-from src.home.buildings import BuildingNavigator
+from src.home.building_layout import BuildingLayout, LayoutChanged
+from src.home.buildings import BuildingNavigator, PageUnreachable
 from src.home.forge import ForgePanel
 from src.home.production import ProductionPanel, find_claim_baskets
 
@@ -27,7 +28,14 @@ class BuildingObservation:
 class BuildingSession:
     """Reuse list positions and a confirmed open panel until leave()."""
 
-    def __init__(self, task: BaseGameTask, navigator: Callable[[BaseGameTask], BuildingNavigator] = BuildingNavigator):
+    def __init__(
+        self,
+        task: BaseGameTask,
+        navigator: Callable[[BaseGameTask], BuildingNavigator] = BuildingNavigator,
+        *,
+        account: str | None = None,
+    ):
+        self.account = account
         self.task = task
         self._navigator = navigator
         self.nav: BuildingNavigator | None = None
@@ -36,7 +44,7 @@ class BuildingSession:
         self.current: tuple[HomeBuilding, int] | None = None
         self._needs_close = False
 
-    def _index(self, targets: set[HomeBuilding]) -> None:
+    def _index(self, targets: set[HomeBuilding]) -> BuildingLayout | None:
         if self.nav is None:
             self.nav = self._navigator(self.task)
         else:
@@ -44,10 +52,48 @@ class BuildingSession:
             if self.page:
                 self.nav.seek(self.page, 0)
                 self.page = 0
-        result = self.nav.index_buildings(targets, exhaustive=True)
+        if self.account is None:
+            result = self.nav.index_buildings(targets, exhaustive=True)
+        else:
+            result = self.nav.index_buildings(targets, exhaustive=True, record_layout=True)
         for building in targets:
             self.locations[building] = result.locations.get(building, [])
         self.page = result.page
+        return result.layout
+
+    def _revisit(self, layout: BuildingLayout, targets: Collection[HomeBuilding]):
+        assert self.nav is not None
+        observations = {b: [] for b in targets}
+        self.locations = {b: [] for b in targets}
+        self.close_panel()
+        live = self.nav.layout_cards(layout)
+        matches = [i for i in range(len(layout.pages)) if layout.match(i, live) is not None]
+        if not matches:
+            raise LayoutChanged
+        if len(matches) == 1:
+            self.page = matches[0]
+        else:
+            # Identical pages cannot establish the instance number without a known origin.
+            self.nav.first_page()
+            self.page = 0
+            live = self.nav.layout_cards(layout)
+        for page, cards in enumerate(layout.pages):
+            if not any(b in observations and not overlap for b, _, _, overlap in cards):
+                continue
+            if page != self.page:
+                self.close_panel()
+                self.nav.seek(self.page, page)
+                self.page = page
+                live = self.nav.layout_cards(layout)
+            verified = layout.match(page, live)
+            if verified is None:
+                raise LayoutChanged
+            for building, card in verified:
+                if building in observations:
+                    rows = observations[building]
+                    self.locations[building].append((page, card))
+                    rows.append(self.probe(building, len(rows), page, card))
+        return observations
 
     def open(self, building: HomeBuilding, number: int, target_page: int, card: Box) -> None:
         location = building, number
@@ -82,16 +128,46 @@ class BuildingSession:
     def probe_all(
         self, targets: Collection[HomeBuilding], *, keep_last_open: bool = False
     ) -> dict[HomeBuilding, list[BuildingObservation]]:
-        """Refresh the full target index, then probe each instance in index order."""
+        """Resolve list positions and read every requested instance, preserving per-type order."""
         observations = {building: [] for building in targets}
         if not observations:
             return observations
-        self._index(set(observations))
+        previous = None
+        if self.account is not None:
+            if self.nav is None:
+                self.nav = self._navigator(self.task)
+                self.nav.ensure_list()
+            previous = BuildingLayout.load(self.account, self.nav.cloud)
+            if previous and previous.fresh and observations.keys() <= previous.counts.keys():
+                try:
+                    rows_by_type = self._revisit(previous, observations)
+                except (LayoutChanged, PageUnreachable):
+                    self.task.log_info("Building layout changed, refreshing positions")
+                else:
+                    if not keep_last_open:
+                        self.close_panel()
+                    return rows_by_type
+            self.close_panel()
+            # The list may already have been open at a nonzero offset.
+            self.nav.first_page()
+            self.page = 0
+        layout = self._index(set(observations))
+        if previous and layout and previous.counts - layout.counts:
+            # A missed card or premature boundary must not replace a known instance.
+            candidate = layout
+            layout = self._index(set(observations))
+            if layout is None or layout.counts != candidate.counts or len(layout.pages) != len(candidate.pages):
+                layout = None
         for building, rows in observations.items():
             for number, (page, card) in enumerate(self.locations[building]):
                 rows.append(self.probe(building, number, page, card))
         if not keep_last_open:
             self.close_panel()
+        if self.account is not None and layout is not None:
+            try:
+                layout.save(self.account)
+            except OSError:
+                self.task.log_warning("Could not save building layout")
         return observations
 
     def close_panel(self) -> None:

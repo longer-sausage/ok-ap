@@ -48,6 +48,7 @@ from src.home.planner import (
 from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
 from src.home.reading import HomeReadError
 from src.home.sales import HomeSales
+from src.home.settings import reuse_building_layout
 from src.home.terminal import (
     CONSUMERS,
     HomeTerminal,
@@ -351,8 +352,8 @@ def _commit(task, terminal, snapshot, step, machine_eta, start):
 
 
 class _BuildingSession(BuildingSession):
-    def __init__(self, task):
-        super().__init__(task, BuildingNavigator)
+    def __init__(self, task, account=None):
+        super().__init__(task, BuildingNavigator, account=account)
 
 
 def _due_items(snapshot, batches, now):
@@ -996,7 +997,7 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DE
         terminal,
         scanned,
         include_equipment,
-        _BuildingSession(task),
+        _BuildingSession(task, terminal.account if reuse_building_layout() else None),
         memory,
         options=options,
     ).run()

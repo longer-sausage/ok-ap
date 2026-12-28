@@ -314,10 +314,11 @@ class SchedulingTests(unittest.TestCase):
         self.task.loop.side_effect = lambda *a, **kw: iter(range(25))
         self.claim = self.enterContext(patch("src.home.scheduler.claim_home"))
         self.scan = self.enterContext(patch("src.home.scheduler.HomeInventory")).return_value.scan_tabs
+        self.enterContext(patch("src.home.building_layout.HOME_LAYOUT_DIR", self.path.parent))
         self.nav = self.enterContext(patch("src.home.scheduler.BuildingNavigator")).return_value
         self.nav.task = self.task
         self.nav.index_buildings.return_value = SimpleNamespace(
-            locations={b: [(0, object())] for b in HomeBuilding}, page=0
+            locations={b: [(0, object())] for b in HomeBuilding}, page=0, layout=None
         )
         self.panel = self.enterContext(patch("src.home.scheduler.ProductionPanel")).return_value
         self.panel.read_queue.return_value = (object(), 4)
