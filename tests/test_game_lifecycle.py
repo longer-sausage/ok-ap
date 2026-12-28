@@ -85,6 +85,10 @@ class GameStartupTests(unittest.TestCase):
         self.admin = self.enterContext(patch.object(game_lifecycle.framework, "is_admin", return_value=True))
         self.execute = self.enterContext(patch.object(game_lifecycle, "execute", return_value=True))
         self.processes = self.enterContext(patch.object(game_process.psutil, "process_iter", return_value=[]))
+        self.app = SimpleNamespace(args={})
+        self.enterContext(patch.object(og, "ok", self.app))
+        self.mutex = self.enterContext(patch.object(game_process.win32event, "CreateMutex"))
+        self.last_error = self.enterContext(patch.object(game_process.win32api, "GetLastError", return_value=0))
         self.lifecycle = lifecycle_for(self.dm)
 
     def test_existing_client_without_window_in_this_session_only(self):
@@ -102,8 +106,96 @@ class GameStartupTests(unittest.TestCase):
             self.execute.assert_not_called()
         self.admin.return_value = True
         with patch.object(game_process.win_api, "process_session_id", return_value=self.lifecycle.local.session + 1):
+            self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+            self.execute.assert_not_called()
+
+    def _desktop_game(self):
+        self.dm.in_child_session = True
+        self.lifecycle.local.session = 3
+        self.app.args.update(task=1, exit=True)
+        self.controller._task_start_exit_after = True
+        proc = Mock(pid=42, info={"pid": 42, "name": self.exe.name})
+        proc.exe.return_value = str(self.exe).upper()
+        proc.username.return_value = "PC\\User"
+        proc.wait.side_effect = lambda timeout: setattr(self.processes, "return_value", [])
+        self.processes.return_value = [proc]
+        self.enterContext(patch.object(game_process.win_api, "current_session_id", return_value=3))
+        self.enterContext(patch.object(game_process.win_api, "process_session_id", return_value=1))
+        self.enterContext(patch.object(game_process.win32ts, "WTSGetActiveConsoleSessionId", return_value=1))
+        current = self.enterContext(patch.object(game_process.psutil, "Process"))
+        current.return_value.username.return_value = "PC\\user"
+        return proc
+
+    def test_manager_restarts_verified_desktop_game_in_existing_child_session(self):
+        proc = self._desktop_game()
+        events = Mock()
+        events.attach_mock(proc.kill, "close_desktop")
+        events.attach_mock(proc.wait, "confirm_exit")
+        events.attach_mock(self.execute, "start_child")
+        self.assertEqual(self.lifecycle.start(self.controller), (True, True))
+        self.assertEqual([c[0] for c in events.mock_calls], ["close_desktop", "confirm_exit", "start_child"])
+        proc.wait.assert_called_once_with(timeout=5)
+        self.controller._wait_until_device_ready.assert_called_once()
+        self.mutex.return_value.Close.assert_called_once()
+
+    def test_manual_desktop_revisit_and_cancel_never_take_over(self):
+        proc = self._desktop_game()
+        for args in ({}, {"task": 1}, {"exit": True}):
+            with patch.object(og.ok, "args", args):
+                self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        with patch.object(self.controller, "_task_start_exit_after", False):
+            self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        with patch.object(self.dm, "in_child_session", False):
+            self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.assertEqual(self.lifecycle.start(self.controller, revisit=True), (False, False))
+        self.controller.exit_event.set()
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.execute.assert_not_called()
+        proc.kill.assert_not_called()
+
+    def test_ambiguous_or_unverified_desktop_client_is_preserved(self):
+        proc = self._desktop_game()
+        for attr, value in (
+            (proc.exe, r"E:\other\AzurPromilia.exe"),
+            (proc.username, "someone else"),
+            (game_process.win_api.process_session_id, None),
+            (game_process.win32ts.WTSGetActiveConsoleSessionId, 2),
+            (self.processes, [proc, Mock(info={"pid": 43, "name": self.exe.name})]),
+            (self.last_error, game_process.winerror.ERROR_ALREADY_EXISTS),
+        ):
+            with patch.object(attr, "return_value", value):
+                self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        proc.kill.assert_not_called()
+        self.execute.assert_not_called()
+
+    def test_failed_close_or_new_desktop_game_prevents_dispatch(self):
+        proc = self._desktop_game()
+        proc.kill.side_effect = game_process.psutil.AccessDenied(proc.pid)
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        proc.kill.side_effect = None
+        proc.wait.side_effect = game_process.psutil.TimeoutExpired(5)
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        proc.wait.side_effect = None
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.execute.assert_not_called()
+
+    def test_explicit_agent_launch_requires_current_child_session_before_takeover(self):
+        proc = self._desktop_game()
+        self.dm.in_child_session = False
+        self.dm.uses_child_session.return_value = True
+        client = Mock()
+        client.try_call.return_value = {"session": 9}
+        client.call.return_value = {"ok": True}
+        self.dm.child_session_client = lambda: client
+        self.dm.hwnd_window = Mock(is_child_session=True, exists=False)
+        self.dm.hwnd_window.info.return_value = {"session": 9, "exists": False}
+        with patch.object(game_process.win_api, "child_session_id", return_value=10) as child:
+            self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+            proc.kill.assert_not_called()
+            child.return_value = 9
             self.assertEqual(self.lifecycle.start(self.controller), (True, True))
-            self.execute.assert_called_once()
+        proc.kill.assert_called_once()
+        client.call.assert_called_once()
 
     def test_exit_after_task_only_stops_same_session_and_exact_path(self):
         matches = Mock(info={"pid": 11, "name": self.exe.name, "exe": str(self.exe)})
@@ -275,7 +367,7 @@ class GameStartupTests(unittest.TestCase):
         )
         self.controller._wait_until_started_window_stable.assert_called_once()
         self.execute.assert_not_called()
-        self.processes.assert_not_called()
+        self.processes.assert_called_once_with(["pid", "name"])
 
     def test_child_session_change_during_connection_or_window_wait_fails_closed(self):
         client = Mock()

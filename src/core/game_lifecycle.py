@@ -26,7 +26,7 @@ from ok.core.start_controller import StartController
 from ok.util.process import execute, is_admin
 
 from src.config import config as app_config
-from src.core.game_process import PROCESS_START_GRACE, LaunchState, SessionGame
+from src.core.game_process import PROCESS_START_GRACE, LaunchState, SessionConflict, SessionGame, session_launch
 from src.interaction.child_session import (
     child_session_launch_arguments,
     device_uses_child_session,
@@ -464,6 +464,12 @@ _NO_PATH = "Game path does not exist, Please open game manually!"
 _START_FAILED = "Start game failed, please start game first"
 
 
+def _unattended_launch(controller) -> bool:
+    # 命令行参数在进程内一直存在。后续手动启动不能沿用先前任务的退出标志。
+    args = getattr(og.ok, "args", None) or {}
+    return bool(args.get("task") and args.get("exit") and getattr(controller, "_task_start_exit_after", False) is True)
+
+
 class GameLifecycle:
     """One coordinator per device manager. Only the owner touches the controller's login gate."""
 
@@ -535,7 +541,7 @@ class GameLifecycle:
             return False, False
         child = backend is GameBackend.CHILD_SESSION
         if child:
-            state, wait_window = self._start_child(controller)
+            state, wait_window = self._start_child(controller, revisit=revisit)
         else:
             device = self.dm.get_preferred_device()
             if not device or device.get("device") != "windows":
@@ -606,14 +612,25 @@ class GameLifecycle:
             args = controller._launch_arguments(device)
             if not self._can_continue(controller, GameBackend.WINDOWS):
                 return False
-            logger.info(f"starting game {path} {args or ''}")
-            if not execute(path, arguments=args, start_method=controller.start_method):
+            # OK-Manager 在已有子会话中使用本机后端。普通桌面和离线回访都不接管游戏。
+            takeover = (
+                not revisit and getattr(self.dm, "in_child_session", False) is True and _unattended_launch(controller)
+            )
+            try:
+                with session_launch(self.local.session, names, path, takeover=takeover):
+                    if not self._can_continue(controller, GameBackend.WINDOWS):
+                        return False
+                    logger.info(f"starting game {path} {args or ''}")
+                    if not execute(path, arguments=args, start_method=controller.start_method):
+                        return _fail(controller, _START_FAILED)
+            except SessionConflict as exc:
+                logger.error(f"game launch blocked: {exc}")
                 return _fail(controller, _START_FAILED)
             return True
 
         return self.local.ensure_started(names, path, launch)
 
-    def _start_child(self, controller):
+    def _start_child(self, controller, *, revisit=False):
         client = self.dm.child_session_client()
         ping = client.try_call("ping")
         if ping is None:
@@ -648,7 +665,14 @@ class GameLifecycle:
         if not self._can_continue(controller, GameBackend.CHILD_SESSION, check_session=True):
             return LaunchState.FAILED, False
         try:
-            state = self._launch_child(client, session, path, args)
+            state = self._launch_child(
+                client,
+                session,
+                path,
+                args,
+                takeover=not revisit and _unattended_launch(controller),
+                controller=controller,
+            )
         except AgentError as exc:
             logger.error(f"child session launch failed: {exc}")
             state = LaunchState.FAILED
@@ -657,8 +681,15 @@ class GameLifecycle:
         return state, True
 
     @staticmethod
-    def _launch_child(client, session, path, args):
-        reply = client.call("launch", session=session, path=path, args=args or "", cwd=os.path.dirname(path))
+    def _launch_child(client, session, path, args, *, takeover=False, controller=None):
+        try:
+            with session_launch(session, app_config["windows"]["exe"], path, takeover=takeover, via_agent=True):
+                if controller is not None and _cancelled(controller):
+                    return LaunchState.FAILED
+                reply = client.call("launch", session=session, path=path, args=args or "", cwd=os.path.dirname(path))
+        except SessionConflict as exc:
+            logger.error(f"child session launch blocked: {exc}")
+            return LaunchState.FAILED
         if not reply or not reply.get("ok"):
             return LaunchState.FAILED
         if reply.get("already_running"):

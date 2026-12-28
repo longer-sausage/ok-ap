@@ -737,6 +737,23 @@ class TestTaskLoginPatch(unittest.TestCase):
                 executor.device_manager.interaction.on_run.assert_not_called()
                 self.assertEqual(trigger.ran, 1)
 
+    def test_task_exit_flag_is_limited_to_current_start_even_after_failure(self):
+        executor = _make_executor(paused=True)
+        daily = self._build_task(DailyTask, executor)
+        executor.onetime_tasks = [daily]
+        controller = self._make_controller(executor, connected=False)
+        flags = []
+
+        def fail_start(**kwargs):
+            flags.append(getattr(controller, "_task_start_exit_after", None))
+            return False
+
+        with patch.object(controller, "start_device", side_effect=fail_start):
+            self.assertFalse(controller.do_start(daily, exit_after=True))
+            self.assertFalse(getattr(controller, "_task_start_exit_after", None))
+            self.assertFalse(controller.do_start(daily))
+        self.assertEqual(flags, [True, False])
+
     def test_onetime_start_does_not_arm_trigger_startup_login(self):
         executor = _make_executor(paused=True)
         daily = self._build_task(DailyTask, executor)

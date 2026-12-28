@@ -319,9 +319,12 @@ def install_task_login_patch():
         _start_state.in_do_start = True
         _start_state.armed = True
         _start_state.launched = False
+        previous_exit_after = getattr(self, "_task_start_exit_after", False)
+        self._task_start_exit_after = task is not None and exit_after
         try:
             return original_do_start(self, task=task, exit_after=exit_after)
         finally:
+            self._task_start_exit_after = previous_exit_after
             # A cancelled or failed launch never reaches SuperQueueTask.run() to consume the request.
             if (
                 task is not None
