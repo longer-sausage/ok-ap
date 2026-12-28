@@ -146,6 +146,7 @@ class BuildingSession:
                 else:
                     if not keep_last_open:
                         self.close_panel()
+                    self.task.log_info(f"Reused building layout: {sum(map(len, rows_by_type.values()))} instances")
                     return rows_by_type
             self.close_panel()
             # The list may already have been open at a nonzero offset.

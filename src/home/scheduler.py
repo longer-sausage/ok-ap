@@ -352,8 +352,8 @@ def _commit(task, terminal, snapshot, step, machine_eta, start):
 
 
 class _BuildingSession(BuildingSession):
-    def __init__(self, task, account=None):
-        super().__init__(task, BuildingNavigator, account=account)
+    def __init__(self, task):
+        super().__init__(task, BuildingNavigator)
 
 
 def _due_items(snapshot, batches, now):
@@ -486,6 +486,7 @@ class ProductionSession:
     options: PlanningOptions = DEFAULT_OPTIONS
 
     def __post_init__(self):
+        self.session.account = self.terminal.account if reuse_building_layout() else None
         if self.memory.account != self.terminal.account:
             self.memory.clear()
             self.memory.account = self.terminal.account
@@ -997,7 +998,7 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DE
         terminal,
         scanned,
         include_equipment,
-        _BuildingSession(task, terminal.account if reuse_building_layout() else None),
+        _BuildingSession(task),
         memory,
         options=options,
     ).run()

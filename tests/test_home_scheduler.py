@@ -617,6 +617,16 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(self.nav.index_buildings.call_count, 3)
         self.assertEqual(self.nav.leave_to_home.call_count, 3)
 
+    def test_production_session_binds_layout_for_all_hosts(self):
+        terminal = HomeTerminal("named")
+        for enabled in (True, False):
+            with patch("src.home.scheduler.reuse_building_layout", return_value=enabled):
+                buildings = scheduler._BuildingSession(self.task)
+                scheduler.ProductionSession(
+                    self.task, terminal, set(), True, buildings, scheduler._ProductionMemory(terminal.account)
+                )
+                self.assertEqual(buildings.account, terminal.account if enabled else None)
+
     def test_memory_changes_account_before_using_scan_or_locations(self):
         building = self.setup_wood()
         memory = scheduler._ProductionMemory("other", {42: (building, 0)}, {(building,): 2}, {"locked"})
