@@ -8,7 +8,7 @@ from ok.feature.Box import Box
 from src.core.base_game_task import BaseGameTask
 from src.data.home_buildings import HomeBuilding
 from src.home.building_layout import BuildingLayout, LayoutChanged
-from src.home.buildings import BuildingNavigator, PageUnreachable
+from src.home.buildings import BuildingNavigator, CloudOverlap, PageUnreachable
 from src.home.forge import ForgePanel
 from src.home.production import ProductionPanel, find_claim_baskets
 
@@ -65,27 +65,14 @@ class BuildingSession:
         assert self.nav is not None
         observations = {b: [] for b in targets}
         self.locations = {b: [] for b in targets}
-        self.close_panel()
-        live = self.nav.layout_cards(layout)
-        matches = [i for i in range(len(layout.pages)) if layout.match(i, live) is not None]
-        if not matches:
-            raise LayoutChanged
-        if len(matches) == 1:
-            self.page = matches[0]
-        else:
-            # Identical pages cannot establish the instance number without a known origin.
-            self.nav.first_page()
-            self.page = 0
-            live = self.nav.layout_cards(layout)
-        for page, cards in enumerate(layout.pages):
-            if not any(b in observations and not overlap for b, _, _, overlap in cards):
-                continue
-            if page != self.page:
-                self.close_panel()
-                self.nav.seek(self.page, page)
-                self.page = page
-                live = self.nav.layout_cards(layout)
-            verified = layout.match(page, live)
+        cloud = CloudOverlap() if layout.cloud else None
+        pages = [i for i, cards in enumerate(layout.pages) if any(b in observations for b, *_ in cards)]
+        # Cloud deduplication needs every intermediate displacement, including overlap-only pages.
+        for page in range(pages[-1] + 1) if cloud else pages:
+            self.close_panel()
+            self.nav.seek(self.page, page)
+            self.page = page
+            verified = layout.match(page, self.nav.layout_cards(layout, cloud))
             if verified is None:
                 raise LayoutChanged
             for building, card in verified:
@@ -137,21 +124,24 @@ class BuildingSession:
             if self.nav is None:
                 self.nav = self._navigator(self.task)
                 self.nav.ensure_list()
+            self.close_panel()
+            # Matching content alone cannot prove an absolute page after insertions or removals.
+            self.nav.first_page()
+            self.page = 0
             previous = BuildingLayout.load(self.account, self.nav.cloud)
             if previous and previous.fresh and observations.keys() <= previous.counts.keys():
                 try:
                     rows_by_type = self._revisit(previous, observations)
                 except (LayoutChanged, PageUnreachable):
                     self.task.log_info("Building layout changed, refreshing positions")
+                    # A failed seek may already have moved several pages.
+                    self.nav.first_page()
+                    self.page = 0
                 else:
                     if not keep_last_open:
                         self.close_panel()
                     self.task.log_info(f"Reused building layout: {sum(map(len, rows_by_type.values()))} instances")
                     return rows_by_type
-            self.close_panel()
-            # The list may already have been open at a nonzero offset.
-            self.nav.first_page()
-            self.page = 0
         layout = self._index(set(observations))
         if previous and layout and previous.counts - layout.counts:
             # A missed card or premature boundary must not replace a known instance.

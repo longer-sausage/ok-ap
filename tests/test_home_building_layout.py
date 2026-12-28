@@ -1,3 +1,5 @@
+import hashlib
+import json
 from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -130,10 +132,48 @@ class LayoutTests(TestCase):
         with patch("src.home.buildings.building_scroll_distance", return_value=34):
             self.session.probe_all([MILL])
         self.session.leave()
-        rows = self.session.probe_all([MILL, KILN])
+        with patch("src.home.buildings.building_scroll_distance", return_value=34):
+            rows = self.session.probe_all([MILL, KILN])
         self.assertEqual([o.page for o in rows[MILL]], [0])
         self.assertEqual([o.page for o in rows[KILN]], [1])
         self.scans.assert_called_once()
+        self.assertIsNone(BuildingLayout.load("a", False))
+        self.session.leave()
+        with patch("src.home.buildings.building_scroll_distance", return_value=100):
+            rows = self.session.probe_all([MILL])
+        self.assertEqual(len(rows[MILL]), 2)
+        self.assertEqual(self.scans.call_count, 2)
+
+    def test_deleted_first_page_changes_absolute_numbers(self):
+        self.pages = [[SHOP], [MILL], [KILN]]
+        self.prime()
+        self.pages.pop(0)
+        rows = self.session.probe_all([MILL, KILN])
+        self.assertEqual([rows[b][0].page for b in (MILL, KILN)], [0, 1])
+
+    def test_peak_order_does_not_renumber_instances(self):
+        self.pages = [[MILL, MILL]]
+        cards = {(1, 0): Box(240, 507, 124, 112), (0, 0): Box(240, 200, 124, 112)}
+        self.nav.cards = Mock(side_effect=lambda b, _: cards if b == MILL else {})
+        for _ in range(2):
+            rows = self.session.probe_all([MILL])[MILL]
+            self.assertEqual([(o.number, o.card.y) for o in rows], [(0, 200), (1, 507)])
+            self.session.leave()
+            cards = dict(reversed(cards.items()))
+        self.scans.assert_called_once()
+
+    def test_invalid_layout_fields_and_excessive_nesting(self):
+        path = self.prime()
+        _, payload = json.loads(path.read_bytes())
+        for index, value in ((1, "x"), (2, None), (3, 1)):
+            card = payload[3][0][0]
+            saved = card[index]
+            card[index] = value
+            digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+            path.write_bytes(json.dumps([digest, payload]).encode())
+            self.assertIsNone(BuildingLayout.load("a", False))
+            card[index] = saved
+        path.write_bytes(b"[" * 2000 + b"]" * 2000)
         self.assertIsNone(BuildingLayout.load("a", False))
 
     def test_identical_pages_require_known_origin(self):
@@ -153,7 +193,7 @@ class LayoutTests(TestCase):
         row = self.session.probe_all([MILL])[MILL][0]
         self.assertEqual((row.free_slots, row.card.y), (4, 275))
         self.scans.assert_not_called()
-        self.scrolls.assert_not_called()
+        self.scrolls.assert_called_once_with(down=False)
         self.opens.assert_called_once_with(MILL, row.card)
         self.visit(None)
         with patch.object(BuildingLayout, "load") as load:
@@ -166,7 +206,7 @@ class LayoutTests(TestCase):
         self.prime()
         rows = self.session.probe_all([KILN, MILL], keep_last_open=True)
         self.assertEqual([(o.number, o.page) for o in rows[KILN]], [(0, 0), (1, 2)])
-        self.assertEqual(self.scrolls.call_count, 2)
+        self.assertEqual(self.scrolls.call_count, 3)
         self.assertEqual(self.session.current, (KILN, 1))
         self.assertEqual(self.opens.call_count, 3)
         self.session.leave()

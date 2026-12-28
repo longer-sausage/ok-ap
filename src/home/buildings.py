@@ -40,6 +40,37 @@ class PageUnreachable(WaitFailedException):
     pass
 
 
+class CloudOverlap:
+    """Measure overlap from consecutive frames in this visit only."""
+
+    def __init__(self):
+        self.previous = None
+        self.offset = 0
+        self.seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
+
+    def advance(self, frame) -> bool:
+        previous = self.previous
+        self.previous = frame.copy()
+        if previous is None:
+            return True
+        distance = building_scroll_distance(previous, frame)
+        if distance is None:
+            self.seen.clear()
+            self.offset = 0
+            return False
+        self.offset += distance
+        return True
+
+    def duplicate(self, building: HomeBuilding, card: Box) -> bool:
+        x, y = card.center()
+        y += self.offset
+        seen = self.seen[building]
+        if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen):
+            return True
+        seen.append((x, y))
+        return False
+
+
 class BuildingNavigator:
     MAX_SCROLLS: Final = 5
     QUEUE_THRESHOLD: Final = 0.94
@@ -237,13 +268,20 @@ class BuildingNavigator:
                 if building not in cards and building.template and (anchors := self.cards(building, frame)):
                     cards[building] = anchors
                     break
-        return cards
+        # The detector walks columns, but within each column peak scores can swap between frames.
+        return {
+            b: {cell: boxes[cell] for cell in sorted(boxes, key=lambda c: (c[1], c[0]))} for b, boxes in cards.items()
+        }
 
-    def layout_cards(self, layout: BuildingLayout):
+    def layout_cards(self, layout: BuildingLayout, cloud: CloudOverlap | None):
         frame = self.list_frame()
-        if frame.shape[:2] != layout.size:
+        if frame.shape[:2] != layout.size or (cloud and not cloud.advance(frame)):
             raise LayoutChanged
-        return [(b, card) for b, cards in self._layout_page(frame).items() for card in cards.values()]
+        return [
+            (b, card, cloud is not None and cloud.duplicate(b, card))
+            for b, cards in self._layout_page(frame).items()
+            for card in cards.values()
+        ]
 
     def index_buildings(
         self,
@@ -260,27 +298,16 @@ class BuildingNavigator:
         if not targets:
             return BuildingIndex(locations, visible, 0)
         self.ensure_list()
-        cloud = self.cloud
-        layout = BuildingLayout(cloud) if record_layout and exhaustive else None
-        previous = None
-        seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
-        offset = 0
+        cloud = CloudOverlap() if self.cloud else None
+        layout = BuildingLayout(cloud is not None) if record_layout and exhaustive else None
         current_page = 0
         for page in range(self.MAX_SCROLLS):
             if page and self.scroll(down=True):
                 break
             current_page = page
             frame = self.list_frame()
-            if cloud:
-                if previous is not None:
-                    distance = building_scroll_distance(previous, frame)
-                    if distance is None:
-                        layout = None
-                        seen.clear()
-                        offset = 0
-                    else:
-                        offset += distance
-                previous = frame.copy()
+            if cloud and not cloud.advance(frame):
+                layout = None
             if layout is not None:
                 if page and layout.size != frame.shape[:2]:
                     layout = None
@@ -292,13 +319,7 @@ class BuildingNavigator:
                 if building in targets:
                     visible[building] = max(visible[building], len(cards))
                 for target in cards.values():
-                    overlap = False
-                    if cloud:
-                        x, y = target.center()
-                        y += offset
-                        overlap = any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building])
-                        if not overlap:
-                            seen[building].append((x, y))
+                    overlap = cloud is not None and cloud.duplicate(building, target)
                     if layout is not None:
                         layout.pages[-1].append((building, *target.center(), overlap))
                     if building in targets and not overlap:

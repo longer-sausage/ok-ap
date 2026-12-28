@@ -39,7 +39,7 @@ class BuildingLayout:
     def counts(self):
         return Counter(b for page in self.pages for b, _, _, overlap in page if not overlap and b in BUILDINGS)
 
-    def match(self, page: int, live: list[tuple[HomeBuilding, Box]]):
+    def match(self, page: int, live: list[tuple[HomeBuilding, Box, bool]]):
         """Allow the whole viewport to shift vertically, never a single replacement card."""
         expected = self.pages[page]
         if len(live) != len(expected):
@@ -47,12 +47,13 @@ class BuildingLayout:
         height, _ = self.size
         result = []
         shift = None
-        for (kind, x, y, overlap), (building, box) in zip(expected, live, strict=True):
+        for (kind, x, y, overlap), (building, box, duplicate) in zip(expected, live, strict=True):
             cx, cy = box.center()
             if shift is None:
                 shift = cy - y
             if (
                 kind != building
+                or overlap != duplicate
                 or abs(cx - x) >= box.width / 2
                 or abs(cy - y - shift) >= box.height / 2
                 or abs(shift) >= height / 8
@@ -65,7 +66,7 @@ class BuildingLayout:
     def save(self, account: str):
         if not all(self.pages) or not self.counts:
             return
-        payload = [1, self.cloud, self.size, self.pages]
+        payload = [2, self.cloud, self.size, self.pages]
         digest = hashlib.sha256(json.dumps(payload).encode()).hexdigest()
         atomic_write(_path(account), json.dumps([digest, payload]).encode())
 
@@ -78,12 +79,20 @@ class BuildingLayout:
             if hashlib.sha256(json.dumps(payload).encode()).hexdigest() != digest:
                 return None
             version, mode, size, pages = payload
-            if version != 1 or mode is not cloud:
+            if version != 2 or mode is not cloud:
                 return None
             height, width = size
+            if not all(type(n) is int and n > 0 for n in size):
+                return None
             layout = cls(cloud, (height, width), fresh)
             for page in pages:
-                layout.pages.append([(HomeBuilding(b), x, y, overlap) for b, x, y, overlap in page])
+                layout.pages.append([])
+                for b, x, y, overlap in page:
+                    if type(x) is not int or type(y) is not int or type(overlap) is not bool:
+                        return None
+                    if not (0 <= x < width and 0 <= y < height) or (overlap and not cloud):
+                        return None
+                    layout.pages[-1].append((HomeBuilding(b), x, y, overlap))
             return layout if layout.counts and all(layout.pages) else None
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
             return None
