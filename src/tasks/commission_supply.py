@@ -35,7 +35,7 @@ from src.tasks.commission_power import DailyPower
 from src.tasks.queue_members import ReviewRequired
 
 
-def supports_inventory(task):
+def inventory_client(task):
     """Commission names persist in Chinese on all servers. Check the actual client and both locales."""
     if task.runtime_locale != "zh_CN" or task.lang.locale != "zh_CN":
         return False
@@ -50,9 +50,16 @@ def supports_inventory(task):
         and not is_child_session_window(window)
         and not is_child_session_interaction(task.executor.interaction)
         and not isinstance(device.capture_method, CloudCapture)
-        and isinstance(task.lang.commission.payment, re.Pattern)
-        and bool(task.lang.commission.daily_spend)
     )
+
+
+def inventory_language(task):
+    # LangAccessor 仅在整套简中识别词通过校验后才加载本地库存词。
+    return isinstance(task.lang.commission.payment, re.Pattern) and bool(task.lang.commission.daily_spend)
+
+
+def supports_inventory(task):
+    return inventory_client(task) and inventory_language(task)
 
 
 def _game_day():

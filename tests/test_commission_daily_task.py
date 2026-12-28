@@ -1,5 +1,7 @@
 import gettext
+import json
 import logging
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -772,6 +774,25 @@ class TestCommissionOcr(unittest.TestCase):
             self.assertIsNone(read_daily_power(task, frame))
 
 
+class TestCommissionInventoryLanguage(unittest.TestCase):
+    def test_inventory_text_stays_out_of_stage_names_and_other_locales(self):
+        from src.data.lang import SUPPORTED_LOCALES
+
+        root = Path(__file__).resolve().parents[1] / "assets" / "lang"
+        stages = json.loads((root / "commission.json").read_text(encoding="utf-8"))
+        inventory = json.loads((root / "manual/commission.json").read_text(encoding="utf-8"))
+        self.assertTrue(stages.keys().isdisjoint(inventory))
+        self.assertEqual(get_lang_accessor("zh_CN").commission.daily_spend, "消耗200点原初之流")
+        for locale in SUPPORTED_LOCALES:
+            commission = get_lang_accessor(locale).commission
+            self.assertTrue(commission.matchers_for_all_locales("silver_glimmer"))
+            for key, entry in inventory.items():
+                with self.subTest(locale=locale, key=key):
+                    self.assertEqual(entry.keys(), set(SUPPORTED_LOCALES))
+                    self.assertEqual(commission.matchers_for_all_locales(key), [])
+                    self.assertEqual(commission.get(key) is not None, locale == "zh_CN")
+
+
 class TestCommissionGoal(unittest.TestCase):
     def setUp(self):
         from src.tasks.commission_power import DailyPower
@@ -803,6 +824,40 @@ class TestCommissionGoal(unittest.TestCase):
         self.task.run()
         self.progress_read.assert_called_once()
         self.battle.assert_called_once()
+
+    def test_incomplete_inventory_never_consumes_or_falls_back_to_farming(self):
+        from src.tasks.commission_supply import supports_inventory
+
+        self.assertTrue(supports_inventory(self.task))
+        root = Path(__file__).resolve().parents[1] / "assets/lang"
+        inventory = json.loads((root / "manual/commission.json").read_text(encoding="utf-8"))
+        broken = {
+            "missing": None,
+            "truncated": "{",
+            "conflict": json.dumps(inventory | {"silver_glimmer": inventory["bag"]}),
+            "bad_pattern": json.dumps(inventory | {"payment": {"zh_CN": {"pattern": "["}}}),
+            "missing_locale": json.dumps(inventory | {"obtained": {"en_US": {"string": "Received"}}}),
+            "blank": json.dumps(inventory | {"close_gain": {"zh_CN": {"string": " "}}}),
+        }
+        for key in inventory:
+            broken[key] = json.dumps({k: v for k, v in inventory.items() if k != key})
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "assets/lang"
+            (folder / "manual").mkdir(parents=True)
+            (folder / "commission.json").write_bytes((root / "commission.json").read_bytes())
+            for reason, payload in broken.items():
+                with self.subTest(reason=reason):
+                    if payload is not None:
+                        (folder / "manual/commission.json").write_text(payload, encoding="utf-8")
+                    self.task.lang = get_lang_accessor("zh_CN")
+                    self.task.lang._repo_root = Path(tmp)
+                    self.assertEqual(self.task.lang.commission.silver_glimmer, "银光闪闪")
+                    self.assertFalse(supports_inventory(self.task))
+                    self.assertIs(self.task.run(), False)
+                    self.wallet.assert_not_called()
+                    self.battle.assert_not_called()
+                    self.supply.bind_world.assert_not_called()
+                    self.supply.replenish.assert_not_called()
 
     def test_other_locales_and_clients_retain_the_native_path(self):
         from PySide6.QtCore import QLocale

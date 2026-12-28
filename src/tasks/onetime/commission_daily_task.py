@@ -706,9 +706,12 @@ class CommissionDailyTask(BaseGameTask):
                 if previous is None:
                     return
         if self.commission_name == "银光闪闪" and self._sub_task_cfg("每日体力不足时使用库存体力药") is True:
-            from src.tasks.commission_supply import supports_inventory
+            from src.tasks.commission_supply import inventory_client, inventory_language
 
-            if supports_inventory(self):
+            if inventory_client(self):
+                if not inventory_language(self):
+                    self.log_info(self.tr("请核对委托体力和道具库存，已停止自动操作。"))
+                    return False
                 return self._run_daily_goal()
         self.ui_ensure(COMMISSION_PAGES[self.commission_type])
         while self._get_power() >= COMMISSION_COSTS[self.commission_type]:
