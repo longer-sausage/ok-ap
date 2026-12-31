@@ -1,4 +1,4 @@
-"""ok-script 3.0.27 任务启动登录补丁：任意任务启动前统一处理登录并返回主界面。
+"""ok-script 3.0.36 任务启动登录补丁：任意任务启动前统一处理登录并返回主界面。
 
 背景：原本只有一键日常（DailyTaskRunner）会在运行前调用 ensure_main() 处理登录页、
 加载画面、小月卡与领奖弹窗，其他一次性任务、自定义任务或仅通过顶部开始按钮启动
@@ -130,7 +130,9 @@ def _has_active_onetime_task(executor) -> bool:
 def _prepare_host_start(task, exit_after):
     if task.enabled and task.paused:
         return None
-    if any(getattr(task, key, None) is not None for key in ("pending_plan", "requested_terminal", "single_route_key")):
+    if getattr(task, "standalone_start", False) is True or any(
+        getattr(task, key, None) is not None for key in ("pending_plan", "requested_terminal", "single_route_key")
+    ):
         # A manual run shares the host with schedules. Do not inherit -e from a stopped run.
         task.exit_after_task = exit_after
         return None

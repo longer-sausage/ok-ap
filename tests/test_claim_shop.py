@@ -33,7 +33,7 @@ def draw_button(frame, rect, face, ink, glyphs):
 class TestClaimShop(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
     def setUp(self):
@@ -118,6 +118,17 @@ class TestClaimShop(unittest.TestCase):
         draw_button(listing, CARD, YELLOW, BROWN, 4)
         draw_button(detail, CONFIRM, YELLOW, BROWN, 4)
         return [(SHOP, listing), (SHOP, listing), (set(), detail)]
+
+    def test_slow_detail_after_card_click_is_not_left_open(self):
+        listing, detail = self.shop.copy(), self.empty.copy()
+        draw_button(listing, CARD, YELLOW, BROWN, 4)
+        draw_button(detail, CONFIRM, YELLOW, BROWN, 4)
+        # The card dims for two seconds before the dialog appears.
+        scenes = [(SHOP, listing), (SHOP, listing), *[(SHOP, self.shop)] * 8, (set(), detail)]
+        scenes += [({FeatureList.claim_popup}, self.empty), (SHOP, self.shop)]
+        task = self.replay(scenes)
+        self.assertEqual(task.click.call_count, 3)
+        task.send_key.assert_not_called()
 
     def test_stuck_free_confirmation_retries_then_recovers(self):
         for destination in (SHOP, {FeatureList.char_button}):

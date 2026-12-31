@@ -30,6 +30,7 @@ from src.super_queue.model import PRODUCTION, Plan
 from src.super_queue.scheduler import Defer, Done, Scheduler, State
 from src.super_queue.store import TimingStore, load_selected_plan
 from src.tasks.account_session import check_terminal_account
+from src.tasks.daily.home_config import HomeSettings
 from src.tasks.home_production import ProductionJob, has_production_work
 from src.tasks.queue_members import InvalidMember, MemberSession, ReviewRequired, registered
 from src.tasks.queue_recovery import MemberRecovery
@@ -57,6 +58,7 @@ class SuperQueueTask(BaseRouteTask):
         self._preparing_member = False
         self._queue = None
         self._home_terminal: HomeTerminal | None = None
+        self.sale_plan: dict[int, str] | None = None
         self.sale_window: SaleWindow | None = None
         self.close_game_after: float | None = None
         self._timing: TimingStore | None = None
@@ -90,11 +92,17 @@ class SuperQueueTask(BaseRouteTask):
         return super().next_frame()
 
     def _inspect_frame(self, frame):
-        # 归位和随队制作时没有路线移动，空帧交给页面循环跳过。
+        # 归位、随队制作和 Agent 接管时由各自的画面循环处理空帧。
         ctx = self.queue_context
-        if frame is None and (self._preparing_member or (ctx and (ctx.recovering or ctx.member == PRODUCTION))):
+        if frame is None and (
+            self._preparing_member
+            or (ctx and (ctx.recovering or ctx.member == PRODUCTION or ctx.agent_deadline is not None))
+        ):
             return
         super()._inspect_frame(frame)
+        # Include frames read directly by the agent's Python scripts on the executor.
+        if ctx and ctx.agent_deadline is not None and ctx.agent_on_frame is not None:
+            ctx.agent_on_frame(frame)
 
     def _prepare_member(self):
         self._logged_in = False
@@ -229,6 +237,7 @@ class SuperQueueTask(BaseRouteTask):
         self.skip_id = ""
         self.wait_message = ""
         self._home_terminal = HomeTerminal(plan.account)
+        self.sale_plan = None
         self.sale_window = None
         self.close_game_after = None
         self._publish()
@@ -255,6 +264,7 @@ class SuperQueueTask(BaseRouteTask):
                 finally:
                     self._queue = None
                     self._home_terminal = None
+                    self.sale_plan = None
                     self.sale_window = None
                     self.close_game_after = None
                     self._timing = None
@@ -415,7 +425,7 @@ class SuperQueueTask(BaseRouteTask):
             self.run_route(plan)
         else:
             self.run_patrol(plan.directory)
-        return ctx.result or Done()
+        return ctx.result or Done(detail=" ".join(ctx.blocked_segments.values()))
 
     def _produce(self, ctx):
         check_terminal_account(self, self.home_terminal)
@@ -442,7 +452,13 @@ class SuperQueueTask(BaseRouteTask):
         return entered
 
     def _advance_production(self, ctx):
-        job = ProductionJob(self.home_terminal, sale_window=self.sale_window)
+        if self.sale_plan is None:
+            # 队列可能先接手上次遗留的制作，尚未运行本轮日常。
+            from src.tasks.onetime.home_daily_task import HomeDailyTask
+
+            home = next((t for t in self.executor.onetime_tasks if isinstance(t, HomeDailyTask)), None)
+            self.sale_plan = HomeSettings.read(self.account_scope.config_for(home) if home else {}).sale_plan
+        job = ProductionJob(self.home_terminal, sale_window=self.sale_window, sale_plan=self.sale_plan)
         wake_at = 0
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             self.executor.check_enabled()

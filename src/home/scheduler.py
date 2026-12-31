@@ -22,7 +22,7 @@ from src.data.home_recipes import ForgingRecipe, HomeRecipe
 from src.data.home_tabs import item_tab_key
 from src.home import market
 from src.home import optimization as opt
-from src.home.building_session import BuildingObservation, BuildingSession
+from src.home.building_session import BuildingObservation, BuildingSession, queue_head_at
 from src.home.buildings import BuildingNavigator
 from src.home.forge import ForgePanel, ForgeRecipeLockedError, planned_slot_targets
 from src.home.harvest import claim_home
@@ -45,7 +45,13 @@ from src.home.planner import (
     ready_forging,
     select_orders,
 )
-from src.home.production import QUEUE_CAPACITY, InsufficientMaterials, ProductionPanel, RecipeNotFoundError
+from src.home.production import (
+    QUEUE_CAPACITY,
+    InsufficientMaterials,
+    ProductionPanel,
+    RecipeNotFoundError,
+    find_claim_baskets,
+)
 from src.home.reading import HomeReadError
 from src.home.sales import HomeSales
 from src.home.terminal import (
@@ -55,6 +61,7 @@ from src.home.terminal import (
     allocate_batches,
     available_stock,
     batch_outputs,
+    batch_remaining,
     remaining_inputs,
 )
 from src.home.workshop import Workshop
@@ -162,7 +169,15 @@ class CommitConflictError(RevisionChanged):
     """The game may already have applied this input. Never replay it."""
 
 
-def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None = None, collected_at=None):
+def process_sales(
+    task,
+    terminal,
+    scanned,
+    *,
+    window: market.SaleWindow | None = None,
+    collected_at=None,
+    sale_plan: dict[int, str] | None = None,
+):
     """合并本次到点和完工的目标，保留在办用料，按实际成交数量扣账。"""
     check_terminal_account(task, terminal)
     day = market.market_day()
@@ -197,11 +212,19 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
         if pending:
             terminal.finish_sales(snapshot["revision"], completed={r["id"] for r in pending})
         return
+
+    def selected(row):
+        # 旧待办和优先级配方可能包含多个星级，只允许本次清单选中的实际物品。
+        keys = output_ids(row["item"])
+        if sale_plan is None:
+            return dict.fromkeys(keys, row["sale"])
+        return {key: sale_plan[key] for key in keys if key in sale_plan}
+
     policies = dict.fromkeys(window.items, window.policy) if timed and window else {}
     completed = set()
     for row in pending:
         completed.add(row["id"])
-        policies.update(dict.fromkeys(output_ids(row["item"]), row["sale"]))
+        policies.update(selected(row))
     # 到点仍固定收菜。普通完工若已有行情，先排除未涨价的物品，避免为它们再次收菜和扫包。
     wanted = policies.keys()
     if not timed and not scanned.issuperset(wanted):
@@ -210,10 +233,12 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
         snapshot = refresh_inventory(task, terminal, wanted, scanned=scanned, collected_at=collected_at)
         # 收菜可能同时结清其他请求，只合并这次也核实了库存的产物。
         for row in ready_sales(snapshot):
-            keys = output_ids(row["item"])
+            keys = selected(row)
             if row["id"] not in completed and scanned.issuperset(keys):
                 completed.add(row["id"])
-                policies.update(dict.fromkeys(keys, row["sale"]))
+                policies.update(keys)
+    if sale_plan is not None:
+        policies = {key: policy for key, policy in sale_plan.items() if key in policies}
     stock = available_stock(snapshot)
     protected = required_items(snapshot, materials_only=True)
     policies = {k: mode for k, mode in policies.items() if k in scanned and stock[k] > 0 and k not in protected}
@@ -221,6 +246,7 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
     if day != market.market_day():
         raise HomeReadError("Market refreshed during collection")
     if policies:
+        daily_sale_recorded = timed
         require_increase = sales.requires_increase(policies)
         for group in batched(sales.eligible(policies), 16):
             check_terminal_account(task, terminal)
@@ -233,6 +259,10 @@ def process_sales(task, terminal, scanned, *, window: market.SaleWindow | None =
                         revision = terminal.finish_sales(revision, sold=sales.last_sold)
                     except (RevisionChanged, ValueError) as exc:
                         raise CommitConflictError(task.tr("出售结果待核对")) from exc
+            if sales.last_sold and not daily_sale_recorded:
+                # 只有确认成交才取消当天的定时出售，后续完工待办仍照常处理。
+                market.claim_daily_sale(account, day)
+                daily_sale_recorded = True
             if market.weekly_full(account):
                 break
         sales.leave()
@@ -284,7 +314,7 @@ def _start(nav, terminal, snapshot, step, runs, expected_free, machine_eta):
     panel = ProductionPanel(nav, building)
     frame, free = panel.read_queue("free production slots")
     if not free or free < expected_free:
-        return "full", free
+        return "full", (frame, free, len(find_claim_baskets(nav.task, frame)))
     frame = panel.open_recipe(frame, recipe)
     verify = Workshop(panel).select_materials(frame, recipe, step.item, step.inputs)
 
@@ -307,7 +337,7 @@ def _start_forge(nav, terminal, snapshot, step, runs, expected_free, machine_eta
     if baskets:
         return "collect", None
     if not free or free < expected_free:
-        return "full", free
+        return "full", (frame, free, baskets)
     frame = forge.open_recipe(frame, recipe)
     preferred = set(step.costs())
     slots = planned_slot_targets(recipe, preferred)
@@ -564,6 +594,22 @@ class ProductionSession:
         self.demand_status = result.status
         return [step for step in result.steps if isinstance(step.recipe, HomeRecipe)]
 
+    def _expected_slots(self, building, number):
+        # 老批次缺少实例号时，只能在同类建筑唯一时归入该队列。
+        loc = building, number
+        default = loc if len(self.session.locations[building]) == 1 else None
+        return sum(
+            batch_remaining(b) if "attempts" in b else 1
+            for b in self.snapshot["batches"]
+            if b["building"] == building and self.memory.locations.get(b["id"], default) == loc
+        )
+
+    def _probe(self, targets):
+        groups = self.session.probe_all(targets, keep_last_open=True, expected_slots=self._expected_slots)
+        self.observations = {(o.building, o.number): o for group in groups.values() for o in group}
+        self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+        return groups
+
     def probe_buildings(self):
         self.demand = self._production_steps()
         stock = available_stock(self.snapshot)
@@ -572,9 +618,7 @@ class ProductionSession:
             first_recipe = self.demand[0].recipe
             first_buildings = () if isinstance(first_recipe, dict) else first_recipe.buildings
             ordered = sorted(targets, key=lambda b: b in first_buildings)
-            groups = self.session.probe_all(ordered, keep_last_open=True)
-            self.observations = {(o.building, o.number): o for group in groups.values() for o in group}
-            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            self._probe(ordered)
             for key in list(self.memory.stall_count):
                 if any(o.free_slots and o.building in key for o in self.observations.values()):
                     del self.memory.stall_count[key]
@@ -632,7 +676,9 @@ class ProductionSession:
             case "changed":
                 return State.SYNC_INVENTORY
             case "full":
-                self.observations[location] = replace(obs, free_slots=detail)
+                frame, free, baskets = detail
+                at = queue_head_at(self.task, frame, obs.building, free, baskets, self._expected_slots(*location))
+                self.observations[location] = replace(obs, free_slots=free, baskets=baskets, head_at=at)
                 return State.PLAN
             case "collect":
                 return self._collect_products()
@@ -661,31 +707,66 @@ class ProductionSession:
             for s in result.steps
             if not isinstance(s.recipe, (dict, ForgingRecipe)) and s.building != HomeBuilding.FORGE
         ]
-        # Stable within each priority group. A serial successor may already be
-        # enqueued when its ingredients are on hand and a queue slot is free.
-        steps.sort(key=lambda s: (s.building, s.number) != self.session.current)
-        queued = {}
+        # 先按原计划顺序用当前现货与空位预留本轮可立即入队的步骤，
+        # 防止跨建筑重排时提前抢走其他建筑链路启动所需的原料；
+        # 再按建筑实例分组连续派发，避免 A -> B -> A 来回切换。
+        sim_stock = available_stock(self.snapshot)
+        sim_free = {loc: obs.free_slots for loc, obs in self.observations.items()}
+        sim_queued = {}
+        ready_steps = []
         for step in steps:
-            self.task.executor.check_enabled()
             assert step.building is not None and step.number is not None
             location = step.building, step.number
-            if step.start > 0 and step.start != queued.get(location):
+            if step.start > 0 and step.start != sim_queued.get(location):
                 continue
-            obs = self.observations[location]
-            if not obs.free_slots:
+            if not sim_free.get(location, 0):
                 continue
-            stock = available_stock(self.snapshot)
-            planned = step.runs
-            runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
+            costs = step.costs()
+            runs = min([step.runs, *(sim_stock[k] // n for k, n in costs.items())])
             if not runs:
                 continue
-            self.attempted_keys.add(step.key)
-            if transition := self._submit(step, runs):
-                self.current_plan = None
-                return transition
-            queued[location] = step.end
-            if runs < planned:
-                return State.SYNC_INVENTORY
+            ready_steps.append(step)
+            if runs < step.runs:
+                # 部分开工后会触发 SYNC_INVENTORY，不再越过它预留共享原料。
+                break
+            for k, n in costs.items():
+                sim_stock[k] -= n * runs
+            sim_free[location] -= 1
+            sim_queued[location] = step.end
+
+        grouped: dict[Location, list[Step]] = {}
+        order: list[Location] = []
+        for step in ready_steps:
+            assert step.building is not None and step.number is not None
+            location = step.building, step.number
+            if location not in grouped:
+                order.append(location)
+                grouped[location] = []
+            grouped[location].append(step)
+        order.sort(key=lambda loc: loc != self.session.current)
+
+        queued = {}
+        for location in order:
+            for step in grouped[location]:
+                self.task.executor.check_enabled()
+                assert step.building is not None and step.number is not None
+                if step.start > 0 and step.start != queued.get(location):
+                    continue
+                obs = self.observations[location]
+                if not obs.free_slots:
+                    break
+                stock = available_stock(self.snapshot)
+                planned = step.runs
+                runs = min([planned, *(stock[k] // n for k, n in step.costs().items())])
+                if not runs:
+                    continue
+                self.attempted_keys.add(step.key)
+                if transition := self._submit(step, runs):
+                    self.current_plan = None
+                    return transition
+                queued[location] = step.end
+                if runs < planned:
+                    return State.SYNC_INVENTORY
         if queued:
             if result.degraded:
                 return State.SYNC_INVENTORY
@@ -783,9 +864,7 @@ class ProductionSession:
         try:
             if stop := checkpoint():
                 return stop
-            rows = self.session.probe_all([building], keep_last_open=True)[building]
-            self.observations = {(building, o.number): o for o in rows}
-            self.machine_eta = self.memory.tails(self.snapshot["batches"], self.observations)
+            rows = self._probe([building])[building]
             if any(o.free_slots for o in rows):
                 self.memory.stall_count.pop((building,), None)
             if any(o.baskets for o in rows) and self._collect_products() == State.SYNC_INVENTORY:
@@ -802,7 +881,7 @@ class ProductionSession:
                     occupied |= bool(candidates)
                 else:
                     if occupied and not any("attempts" in b for b in self.snapshot["batches"]):
-                        self._backoff((building,), backoffs)
+                        self._queue_revisit((building,), self.observations.values(), backoffs)
                     return State.SYNC_INVENTORY if changed_recipe else None
                 step = replace(step, building=building, number=obs.number)
                 try:
@@ -824,7 +903,13 @@ class ProductionSession:
             self.observations.clear()
             self._leave()
 
-    def _backoff(self, key, times):
+    def _queue_revisit(self, key, candidates, times):
+        # 仅替代外部占槽的退避时间，已有批次和其他任务的唤醒时间照常生效。
+        heads = [o.head_at for o in candidates if o.head_at is not None]
+        if heads:
+            times.append(min(heads))
+            self.memory.stall_count.pop(key, None)
+            return
         count = self.memory.stall_count.get(key, 0)
         times.append(time.time() + (120, 300, 600)[count])
         self.memory.stall_count[key] = min(count + 1, 2)
@@ -838,7 +923,7 @@ class ProductionSession:
         batches = self.snapshot["batches"]
         backoffs = []
         stock = available_stock(self.snapshot)
-        stalled = set()
+        stalled = {}
         for step in self.demand:
             if isinstance(step.recipe, dict):
                 continue
@@ -862,12 +947,12 @@ class ProductionSession:
                 and (b["id"] not in self.memory.locations or self.memory.locations[b["id"]] in locations)
             ]
             if sum(b.get("attempts", 1) for b in occupied) < QUEUE_CAPACITY * len(candidates):
-                stalled.add(tuple(buildings))
+                stalled.setdefault(tuple(buildings), []).extend(candidates)
             if occupied:
                 # Keep the release deadline when forge_gap replaces observations.
                 backoffs.append(min(b["eta_at"] for b in occupied))
-        for key in stalled:
-            self._backoff(key, backoffs)
+        for key, candidates in stalled.items():
+            self._queue_revisit(key, candidates, backoffs)
         if not batches and not backoffs:
             fallback = ready_batches(
                 self.snapshot,
@@ -951,7 +1036,7 @@ class ProductionSession:
 _manual_memory = WeakKeyDictionary()
 
 
-def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS):
+def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DEFAULT_OPTIONS, sale_plan=None):
     """Advance production until the host must wait or resolve a blocker."""
     memory = _manual_memory.setdefault(terminal, _ProductionMemory(terminal.account))
     memory.locked.clear()
@@ -966,5 +1051,5 @@ def run_once(task, terminal, *, scanned=None, include_equipment=True, options=DE
         options=options,
     ).run()
     if terminal.read().get("sales"):
-        process_sales(task, terminal, scanned)
+        process_sales(task, terminal, scanned, sale_plan=sale_plan)
     return result

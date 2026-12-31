@@ -12,7 +12,7 @@ from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.home_orders import CRAFTS_BY_BUILDING
-from src.data.page import page_home, page_main, page_menu
+from src.data.page import page_home, page_home_buildings, page_main, page_menu
 from src.home.reading import HomeReadError
 from src.image.home_buildings import (
     BUILDING_GRID,
@@ -21,7 +21,6 @@ from src.image.home_buildings import (
     find_building_cards,
     matches_building_detail,
 )
-from src.image.raid_notice import raid_notice_visible
 from src.image.stability import RegionSettle, changed_pixel_ratio, stability_sample
 from src.interaction.cloud_game import CloudInteraction
 
@@ -37,7 +36,6 @@ class BuildingIndex:
 
 class BuildingNavigator:
     MAX_SCROLLS: Final = 5
-    NOTICE_GRACE_SECONDS: Final = 90
     QUEUE_THRESHOLD: Final = 0.94
     # 队列折角只出现在两处固定位置：普通生产/孵化桩（允许纵向上下滑入）与锻造铺倾斜队列。
     # 用大框叠加低阈值会在主界面 3D 场景、邮件、背包和弹窗边缘误匹配，导致误按 Esc 离开当前页。
@@ -88,17 +86,10 @@ class BuildingNavigator:
     def open(self, building: HomeBuilding, target: Box) -> None:
         """目录位置可能来自之前的遍历。每次都在同一格重新找建筑。"""
         x, y = target.center()
-        deadline = self.task.active_time() + 10
-        for frame in self.task.loop(10 + self.NOTICE_GRACE_SECONDS, raise_if_time_out=False):
+        for frame, blocked in self.task.loop_with_raid_notice(10):
             if self.on_building(frame, building):
                 return
-            now = self.task.active_time()
-            if now >= deadline:
-                break
-            # 通知也会遮住 list_ready 用于判断列表是否稳定的左侧纸面。
-            if frame is not None and raid_notice_visible(frame):
-                deadline = now + 10
-                self.task.sleep(0.2)
+            if blocked:
                 continue
             if self.list_ready(frame):
                 for card in self.cards(building, frame).values():
@@ -160,7 +151,7 @@ class BuildingNavigator:
         raise WaitFailedException("Could not leave Building Management")
 
     def ensure_list(self) -> None:
-        """复用已打开的列表，从生产详情返回，或从家园主页点击管理入口。"""
+        """复用已打开的列表，从生产详情返回，或通过页面路由进入建筑管理。"""
         frame = self.task.next_frame()
         if frame is None:
             raise WaitFailedException("Missing frame while opening Building Management")
@@ -172,21 +163,8 @@ class BuildingNavigator:
         if self.detail_visible(frame):
             self.close()
             return
-        if not self.task.ui_ensure(page_home):
-            raise WaitFailedException("Could not reach home")
-        # 家园淡入时入口已经可见，但游戏可能忽略第一次点击。只在同一帧
-        # 仍能确认家园和管理入口时重试，翻书或进入列表后不再点旧位置。
-        retry_at = 0.0
-        for frame in self.task.loop(10, raise_if_time_out=False):
-            if self.list_visible(frame):
-                return
-            now = self.task.active_time()
-            if frame is None or now < retry_at or not self.task._ui_page_appear_in_frame(page_home, frame):
-                continue
-            if target := self.task.find_one(FeatureList.home_building_manage, frame=frame):
-                self.task.click_box(target, after_sleep=0)
-                retry_at = now + 1
-        raise WaitFailedException("Building Management did not appear")
+        if not self.task.ui_ensure(page_home_buildings):
+            raise WaitFailedException("Building Management did not appear")
 
     def scroll(self, *, down: bool) -> bool:
         """滚动两行并等待列表停稳。观测到弹性回弹即确认边界，否则连续三次停回原页判定边界。"""

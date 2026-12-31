@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 from ok import og
-from ok.child_session import agent_input, agent_server, host, win_api
+from ok.child_session import agent_input, agent_server, host, protocol, win_api
 from ok.child_session.client import AgentClient
 from ok.child_session.protocol import AgentError
 from ok.core import start_controller
@@ -110,6 +110,41 @@ class _FakeChildWindow:
 
 
 class TestChildSessionConfig(unittest.TestCase):
+    def test_launch_helper_waits_for_user_token_before_starting_project_agent(self):
+        from ok.child_session import agent, launcher
+
+        # 登录早期 WTS 尚无用户令牌，只有服务账户的锚点。隔离所有进程和权限操作。
+        token = launcher.wintypes.HANDLE(1)
+        user = "S-1-5-21-1-2-3-1001"
+        with (
+            patch.object(child_session_agent, "_bootstrap"),
+            patch.object(child_session_agent, "install_agent_enhancements") as enhance,
+            patch.object(host, "agent_script", host.agent_script),
+            patch.object(agent, "_bootstrap"),
+            patch.object(agent, "_boot_log"),
+            patch.object(agent, "_use_physical_pixels"),
+            patch.object(agent, "time") as clock,
+            patch.object(launcher, "_kernel32"),
+            patch.object(launcher, "_advapi32") as advapi,
+            patch.object(launcher, "_try_get_linked_elevated_token", return_value=token) as linked,
+            patch.object(launcher, "_create_process_as_user", return_value=(True, 42, "ok")) as create,
+            patch.object(
+                launcher, "_token_user_sid", side_effect=["S-1-5-18", "S-1-5-19", "S-1-5-20", OSError(), user]
+            ),
+            patch.object(launcher, "launch_in_session") as launch,
+        ):
+            clock.monotonic.side_effect = lambda: clock.sleep.call_count * 0.4
+            launch.side_effect = lambda session, exe, args, working_dir, elevate: launcher._launch_from_token(
+                token, session, args, working_dir, elevate
+            )
+            self.assertEqual(child_session_agent.main(["--project", os.getcwd(), "--launch-in-session", "7"]), 0)
+            self.assertEqual(clock.sleep.call_count, 4)
+            linked.assert_called_once_with(token)
+            advapi.return_value.DuplicateTokenEx.assert_not_called()
+            create.assert_called_once()
+            self.assertIn(child_session_patch.child_session_agent_script(), create.call_args.args[2])
+            enhance.assert_not_called()
+
     def test_app_config_enables_child_session(self):
         cs_cfg = app_config.get("child_session")
         assert cs_cfg is not None
@@ -125,7 +160,67 @@ class TestChildSessionConfig(unittest.TestCase):
 
         dm_child = Mock()
         dm_child.uses_child_session.return_value = True
-        with patch.object(og, "device_manager", dm_child):
+        with patch.object(og, "device_manager", dm_child), patch.object(cs.win32api, "EnumDisplaySettings") as query:
+            self.assertEqual(
+                launch_args(),
+                "-start=azurpromilia_launcher -popupwindow -screen-fullscreen 0 -screen-width 1920 -screen-height 1080",
+            )
+            query.assert_not_called()
+
+    def test_queue_resize_is_passed_at_launch_only_inside_an_existing_child_session(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        default = "-start=azurpromilia_launcher"
+        for inside, size, expected in (
+            (True, (2560, 1440), f"{default} -popupwindow -screen-fullscreen 0 -screen-width 2560 -screen-height 1440"),
+            (True, None, default),
+            (False, (2560, 1440), default),
+        ):
+            dm = SimpleNamespace(in_child_session=inside, uses_child_session=lambda: False)
+            app = SimpleNamespace(args={"resize": size})
+            with (
+                self.subTest(inside=inside, size=size),
+                patch.object(og, "device_manager", dm),
+                patch.object(og, "ok", app),
+                patch.object(
+                    cs.win32api, "EnumDisplaySettings", return_value=SimpleNamespace(PelsWidth=1920, PelsHeight=1080)
+                ) as query,
+            ):
+                self.assertEqual(launch_args(), expected)
+                if not inside or size is None:
+                    query.assert_not_called()
+
+    def test_native_queue_size_starts_borderless_without_a_windowed_transition(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        dm = SimpleNamespace(in_child_session=True, uses_child_session=lambda: False)
+        app = SimpleNamespace(args={"resize": (1920, 1080)})
+        mode = SimpleNamespace(PelsWidth=1920, PelsHeight=1080)
+        with (
+            patch.object(og, "device_manager", dm),
+            patch.object(og, "ok", app),
+            patch.object(cs.win32api, "EnumDisplaySettings", return_value=mode) as query,
+        ):
+            self.assertEqual(
+                launch_args(),
+                "-start=azurpromilia_launcher -screen-fullscreen 1 -window-mode borderless -screen-width 1920 -screen-height 1080",
+            )
+            query.assert_called_once_with(None, cs.win32con.ENUM_CURRENT_SETTINGS)
+
+    def test_queue_keeps_windowed_arguments_on_display_query_failure(self):
+        launch_args = app_config["windows"].get("launch_arguments")
+        assert callable(launch_args)
+        dm = SimpleNamespace(in_child_session=True, uses_child_session=lambda: False)
+        app = SimpleNamespace(args={"resize": (1920, 1080)})
+        with (
+            patch.object(og, "device_manager", dm),
+            patch.object(og, "ok", app),
+            patch.object(
+                cs.win32api,
+                "EnumDisplaySettings",
+                side_effect=cs.pywintypes.error(87, "EnumDisplaySettings", "unavailable"),
+            ),
+        ):
             self.assertEqual(
                 launch_args(),
                 "-start=azurpromilia_launcher -popupwindow -screen-fullscreen 0 -screen-width 1920 -screen-height 1080",
@@ -354,7 +449,6 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
 
-        self.stack.enter_context(patch.object(host, "agent_script", host.agent_script))
         self.stack.enter_context(patch.object(agent_input.Input, "_key", agent_input.Input._key))
         self.stack.enter_context(patch.object(agent_input.Input, "_front", agent_input.Input._front))
         self.stack.enter_context(patch.object(agent_input.Input, "bring_to_front", agent_input.Input.bring_to_front))
@@ -371,8 +465,53 @@ class TestChildSessionAgentEnhancements(unittest.TestCase):
         self.stack.enter_context(patch.object(agent_server.Agent, "restart", agent_server.Agent.restart))
         self.stack.enter_context(patch.object(agent_server.Agent, "serve", agent_server.Agent.serve))
         self.stack.enter_context(patch.object(agent_server, "_relaunch_elevated", agent_server._relaunch_elevated))
+        self.stack.enter_context(patch.object(protocol, "write_json", protocol.write_json))
 
         child_session_agent.install_agent_enhancements()
+
+    def test_agent_restarts_and_elevates_through_project_wrapper(self):
+        agent = Mock(project_dir=r"C:\Game Project", elevated=True)
+        script = child_session_patch.child_session_agent_script()
+        with (
+            patch.object(host, "agent_script", return_value="upstream.py") as lookup,
+            patch.object(child_session_agent.subprocess, "Popen") as spawn,
+            patch.object(child_session_agent.ctypes.windll.shell32, "ShellExecuteW", return_value=33) as elevate,
+        ):
+            agent_server.Agent.restart(agent)
+            self.assertTrue(agent_server._relaunch_elevated(agent.project_dir, agent.log))
+            expected = f'"{script}" --project "{agent.project_dir}" --elevated'
+            self.assertIn(expected, spawn.call_args.args[0])
+            self.assertEqual(elevate.call_args.args[3], expected)
+            agent.exit_event.set.assert_called_once_with()
+            lookup.assert_not_called()
+
+    def test_agent_publication_retries_while_old_record_is_open(self):
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        path = protocol.agent_file(root)
+        protocol.write_json(path, {"pid": 1})
+        with (
+            open(path, "rb") as reader,
+            patch.object(child_session_agent.time, "sleep", side_effect=lambda _: reader.close()) as retry,
+        ):
+            protocol.write_json(path, {"pid": 2})
+        retry.assert_called_once()
+        self.assertEqual(protocol.read_json(path), {"pid": 2})
+
+    def test_agent_publication_gives_up_without_replacing_a_locked_record_or_retrying_config(self):
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        for path, retries in ((protocol.agent_file(root), 3), (protocol.config_file(root), 0)):
+            with self.subTest(path=path):
+                protocol.write_json(path, {"pid": 1})
+                with (
+                    open(path, "rb"),
+                    patch.object(child_session_agent.time, "sleep") as retry,
+                    self.assertRaises(PermissionError),
+                ):
+                    protocol.write_json(path, {"pid": 2})
+                self.assertEqual(retry.call_count, retries)
+                self.assertEqual(protocol.read_json(path), {"pid": 1})
 
     def test_move_relative_uses_send_input_with_steps(self):
         inp = cast(Any, object.__new__(agent_input.Input))
@@ -716,6 +855,7 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(child_session_patch, "recover_stale_logon_guard", return_value=False))
         self.stack.enter_context(patch.object(host, "agent_script", host.agent_script))
         self.stack.enter_context(patch.object(host, "StartupAppsLogonGuard", host.StartupAppsLogonGuard))
+        self.stack.enter_context(patch.object(host, "sign_out_child_session", host.sign_out_child_session))
         self.stack.enter_context(
             patch.object(ChildSessionTab, "_on_login_complete", ChildSessionTab._on_login_complete)
         )
@@ -723,6 +863,8 @@ class TestChildSessionHostPatch(unittest.TestCase):
         self.stack.enter_context(patch.object(ChildSessionTab, "_on_disconnected", ChildSessionTab._on_disconnected))
         self.stack.enter_context(patch.object(ChildSessionTab, "stop_session", ChildSessionTab.stop_session))
         self.stack.enter_context(patch.object(AgentClient, "frame", AgentClient.frame))
+        self.stack.enter_context(patch.object(AgentClient, "agent_info", AgentClient.agent_info))
+        self.stack.enter_context(patch.object(ChildSessionWindow, "info", ChildSessionWindow.info))
         self.stack.enter_context(
             patch.object(ChildSessionCaptureMethod, "do_get_frame", ChildSessionCaptureMethod.do_get_frame)
         )
@@ -760,6 +902,241 @@ class TestChildSessionHostPatch(unittest.TestCase):
             )
         )
         self.stack.enter_context(patch.object(child_session_patch, "_PATCH_INSTALLED", False))
+
+    def _isolated_client(self):
+        self.stack.enter_context(patch.object(og, "device_manager", None))
+        child_session_patch.install_child_session_patch()
+        root = self.stack.enter_context(tempfile.TemporaryDirectory())
+        self.stack.enter_context(patch.object(protocol, "state_dir", return_value=root))
+        self.stack.enter_context(patch.object(win_api, "child_session_id", return_value=None))
+        client = AgentClient(root)
+        self.stack.callback(client.close)
+        path = protocol.agent_file(root)
+        info = {
+            "pid": os.getpid(),
+            "session": win_api.current_session_id(),
+            "port": 43210,
+            "token": "test",
+            "started": time.time(),
+        }
+        protocol.write_json(path, info)
+        return client, path, info
+
+    def test_exited_agent_never_dials_and_replacement_is_immediately_visible(self):
+        client, path, info = self._isolated_client()
+        sock = client._sock = Mock()
+        with (
+            patch.object(cs.win32process, "GetExitCodeProcess", return_value=0),
+            patch("socket.create_connection") as connect,
+        ):
+            self.assertIsNone(client.try_call("window_info"))
+            self.assertIsNone(client.try_call("ping"))
+            connect.assert_not_called()
+        sock.close.assert_called_once()
+        self.assertFalse(os.path.exists(path))
+        protocol.write_json(path, info)
+        self.assertEqual(client.agent_info(), info)
+
+    def test_agent_permission_denied_and_wts_outage_do_not_delete_live_agent(self):
+        client, path, info = self._isolated_client()
+        with (
+            patch.object(win_api, "process_session_id", return_value=None),
+            patch.object(cs.win32api, "OpenProcess", side_effect=cs.pywintypes.error(5, "OpenProcess", "denied")),
+        ):
+            self.assertEqual(client.agent_info(), info)
+        with patch.object(win_api, "child_session_id", return_value=info["session"] + 1):
+            self.assertIsNone(client.agent_info())
+        self.assertEqual(protocol.read_json(path), info)
+
+    def test_missing_pid_is_rejected_even_if_file_is_locked(self):
+        client, path, info = self._isolated_client()
+        with (
+            patch.object(win_api, "process_session_id", return_value=None),
+            patch.object(cs.win32api, "OpenProcess", side_effect=cs.pywintypes.error(87, "OpenProcess", "missing")),
+            patch("socket.create_connection") as connect,
+        ):
+            with patch.object(cs.win32file, "CreateFile", side_effect=cs.pywintypes.error(32, "CreateFile", "busy")):
+                self.assertIsNone(client.try_call("window_info"))
+            self.assertEqual(protocol.read_json(path), info)
+            self.assertIsNone(client.try_call("ping"))
+            connect.assert_not_called()
+        self.assertFalse(os.path.exists(path))
+
+    def test_reused_pid_and_concurrent_agent_replacement(self):
+        client, path, info = self._isolated_client()
+        for stale in (dict(info, session=info["session"] + 1), dict(info, started=1)):
+            protocol.write_json(path, stale)
+            self.assertIsNone(client.agent_info())
+            self.assertFalse(os.path.exists(path))
+
+        def replace_before_cleanup(_):
+            protocol.write_json(path, info)
+            return True
+
+        protocol.write_json(path, dict(info, token="old"))
+        with patch.object(cs, "_agent_exited", side_effect=replace_before_cleanup):
+            self.assertIsNone(client.agent_info())
+        self.assertEqual(client.agent_info(), info)
+
+    def test_run_bar_does_not_wait_for_window_rpc_and_only_schedules_one_refresh(self):
+        from ok.ui.qt.shell.run_bar import compute_run_state
+        from PySide6.QtCore import QEventLoop, QTimer
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        client, _, _ = self._isolated_client()
+        stop = threading.Event()
+        window = ChildSessionWindow(client, stop)
+        window._info = {"exists": True}
+        capture = ChildSessionCaptureMethod(client, window, stop)
+        executor = SimpleNamespace(
+            paused=False, connected=capture.connected, current_task=None, active_trigger_task_count=lambda: 0
+        )
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+        results = []
+
+        def slow_call(cmd):
+            calls.append((cmd, threading.current_thread()))
+            started.set()
+            if not release.wait(2):
+                return {"timed_out": True}
+            return {"exists": False}
+
+        def tick():
+            try:
+                compute_run_state(executor, None)
+                results.append(started.wait(1))
+                # Live RPC holds the window lock. A second GUI read must return the snapshot.
+                results.append(window.exists)
+            finally:
+                release.set()
+                loop.quit()
+
+        loop = QEventLoop(app)
+        with patch.object(client, "call", side_effect=slow_call):
+            QTimer.singleShot(0, tick)
+            loop.exec()
+            for _, worker in calls:
+                if worker is not threading.current_thread():
+                    worker.join(2)
+            self.assertEqual(results, [True, True])
+            self.assertEqual(len(calls), 1)
+            self.assertIsNot(calls[0][1], threading.current_thread())
+            self.assertEqual(window.info(), {"exists": False})
+            with patch.object(child_session_patch, "_in_gui_loop", return_value=True):
+                self.assertEqual(window.info(refresh=True), {"exists": False})
+            self.assertIs(calls[1][1], threading.current_thread())
+
+    def _connected_tab(self):
+        client, _, _ = self._isolated_client()
+        window = ChildSessionWindow(client, threading.Event())
+        window._info = {"exists": True, "session": 7}
+        dm = SimpleNamespace(hwnd_window=window, _child_session_client=client)
+        return client, window, SimpleNamespace(device_manager=dm, _launch_generation=1)
+
+    def test_disconnect_hides_cached_window_while_reset_waits_for_rpc(self):
+        client, window, tab = self._connected_tab()
+        started, release, closed = threading.Event(), threading.Event(), threading.Event()
+        client._sock = Mock()
+        client._sock.close.side_effect = closed.set
+
+        def slow_call(cmd):
+            started.set()
+            release.wait(2)
+            return {"exists": True, "session": 7}
+
+        with (
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(client, "call", side_effect=slow_call) as rpc,
+        ):
+            worker = threading.Thread(target=window.info, kwargs={"refresh": True})
+            worker.start()
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertTrue(window.exists)
+                child_session_patch._reset_child_connection(tab)
+                self.assertFalse(window.exists)
+                self.assertFalse(closed.is_set())
+            finally:
+                release.set()
+                worker.join(2)
+                self.assertTrue(closed.wait(2))
+            self.assertEqual(window._info, {})
+            self.assertEqual(window._info_time, 0)
+            rpc.assert_called_once_with("window_info")
+
+    def test_gui_does_not_enqueue_window_refresh_while_old_client_is_closing(self):
+        client, window, tab = self._connected_tab()
+        closing, release = threading.Event(), threading.Event()
+
+        def slow_close():
+            closing.set()
+            release.wait(2)
+
+        client._sock = Mock()
+        client._sock.close.side_effect = slow_close
+        child_session_patch._reset_child_connection(tab)
+        try:
+            self.assertTrue(closing.wait(2))
+            with (
+                patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+                patch.object(threading, "Thread") as refresh,
+            ):
+                self.assertEqual(window.info(), {})
+                refresh.assert_not_called()
+        finally:
+            release.set()
+            client.close()
+
+    def test_delayed_reset_does_not_clear_reconnected_window_or_socket(self):
+        client, window, tab = self._connected_tab()
+        with (
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(threading, "Thread") as worker,
+        ):
+            child_session_patch._reset_child_connection(tab)
+            previous = worker.call_args.kwargs["target"]
+            tab._launch_generation += 1
+            child_session_patch._reset_child_connection(tab)
+            previous()
+            self.assertEqual(window.info(), {})
+
+            tab._launch_generation += 1
+            sock = client._sock = Mock()
+            window._info = {"exists": True, "session": 8}
+            window._info_time = time.monotonic()
+            worker.call_args.kwargs["target"]()
+            self.assertEqual(window.info(), {"exists": True, "session": 8})
+            sock.close.assert_not_called()
+
+    def test_stop_cancellation_preserves_cache_and_confirmed_stop_resets_it(self):
+        from ok.ui.qt.child_session import child_session_tab
+
+        client, path, _ = self._isolated_client()
+        os.remove(path)
+        window = ChildSessionWindow(client, threading.Event())
+        window._info = {"exists": True}
+        window._info_time = time.monotonic()
+        dm = SimpleNamespace(hwnd_window=window, _child_session_client=client, child_session_client=lambda: client)
+        tab = Mock(device_manager=dm, _launch_generation=2, _stopping=False, _status={"agent": window._info})
+        sock = client._sock = Mock()
+        closed = threading.Event()
+        sock.close.side_effect = closed.set
+        with (
+            patch.object(child_session_tab, "confirm", side_effect=[False, True]),
+            patch.object(child_session_patch, "_in_gui_loop", return_value=True),
+            patch.object(client, "try_call") as shared_rpc,
+        ):
+            child_session_tab.ChildSessionTab.stop_session(tab)
+            self.assertTrue(window.exists)
+            sock.close.assert_not_called()
+            child_session_tab.ChildSessionTab.stop_session(tab)
+            shared_rpc.assert_not_called()
+            self.assertTrue(closed.wait(2))
+        self.assertEqual(window._info, {})
+        self.assertEqual(window._info_time, 0)
 
     def test_patch_wires_agent_script_timestamps_migration_stop_and_full_path(self):
         client = _FakeChildClient()

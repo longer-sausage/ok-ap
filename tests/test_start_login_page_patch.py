@@ -187,7 +187,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
     def test_blocks_launched_game_until_real_page_login_appears(self):
         login_frame = _load_login_source_frame()
         splash_frame = np.zeros_like(login_frame)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
         show_login = threading.Event()
@@ -234,7 +234,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
     def test_do_start_blocks_task_execution_until_page_login_appears(self):
         login_frame = _load_login_source_frame()
         splash_frame = np.zeros_like(login_frame)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 FeatureSet.__init__ 漏标 str | None
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         feature_set = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
 
         show_login = threading.Event()
@@ -333,7 +333,7 @@ class TestStartLoginPagePatch(unittest.TestCase):
 
     def test_issue_231_confirms_update_and_waits_for_login_even_after_long_download(self):
         ocr = ONNXPaddleOcr(logger=logging.getLogger(__name__), use_angle_cls=False, use_npu=False, use_openvino=True)
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 允许拆分模板不传 COCO。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 允许拆分模板不传 COCO。
         features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         login = _load_login_source_frame()
         update = _update_frame()
@@ -425,12 +425,49 @@ class TestStartLoginPagePatch(unittest.TestCase):
         self.assertFalse(controller.start_device())
         dm.interaction.click.assert_not_called()
 
+    def test_login_match_from_replaced_capture_requires_a_fresh_frame(self):
+        original, replacement = Mock(), Mock()
+        stale, fresh = object(), object()
+        replacement.connected.return_value = True
+        replacement.get_frame.return_value = fresh
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=original, feature_set=Mock())
+        checked = []
+
+        def match(frame, feature_set, page):
+            checked.append(frame)
+            if frame is stale:
+                dm.capture_method = replacement
+            return True
+
+        with (
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(start_login_page_patch, "_is_page_login_visible", side_effect=match),
+        ):
+            self.assertTrue(start_login_page_patch._wait_until_login_page(controller, (original, stale)))
+        self.assertEqual(checked, [stale, fresh])
+        dm.interaction.click.assert_not_called()
+
+    def test_cancel_during_login_match_rejects_ready_frame(self):
+        method = Mock()
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=Mock())
+
+        def match(frame, feature_set, page):
+            controller.cancel_start()
+            return True
+
+        with (
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(start_login_page_patch, "_is_page_login_visible", side_effect=match),
+        ):
+            self.assertFalse(start_login_page_patch._wait_until_login_page(controller, (method, object())))
+        dm.interaction.click.assert_not_called()
+
     def test_failed_update_click_retries_only_after_delay_and_fresh_recognition(self):
         update = _update_frame()
         login = _load_login_source_frame()
         method = Mock()
         method.connected.return_value = True
-        # ty: ignore[invalid-argument-type]  ok-script 3.0.27 允许拆分模板不传 COCO。
+        # ty: ignore[invalid-argument-type]  ok-script 3.0.36 允许拆分模板不传 COCO。
         features = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
         controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=features)
         clock = Mock()
@@ -580,6 +617,53 @@ class TestStartLoginPagePatch(unittest.TestCase):
         ):
             self.assertFalse(controller.start_device())
             wait_login.assert_not_called()
+
+    def test_login_side_bars_require_both_dark_edges_and_visible_content(self):
+        check = start_login_page_patch._has_login_side_bars
+        self.assertFalse(check(None))
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+        self.assertFalse(check(frame))
+        frame[:, 420:1500] = 160
+        self.assertTrue(check(frame))
+        frame[:, :420] = 160
+        self.assertFalse(check(frame))
+        self.assertFalse(check(frame[:, ::-1]))
+
+    def test_persistent_side_bars_warn_once_and_keep_waiting_for_login(self):
+        bars = np.zeros((720, 1280, 4), np.uint8)
+        bars[:, :, 3] = 255
+        bars[:, 280:1000, :3] = 120
+        blank = np.zeros_like(bars)
+        normal = np.full_like(bars, 120)
+        login = normal.copy()
+        method = Mock()
+        method.connected.return_value = True
+        controller, dm, _, _ = self._build_controller_env(connected=False, capture_method=method, feature_set=Mock())
+        clock = Mock()
+        frames = iter(
+            [(0, bars), (20, blank), (40, bars), (45, normal), (60, bars), (91, bars), (130, bars), (131, login)]
+        )
+
+        def capture(busy_wait):
+            now, frame = next(frames)
+            clock.monotonic.return_value = now
+            return frame
+
+        method.get_frame.side_effect = capture
+        with (
+            patch.object(start_login_page_patch, "time", clock),
+            patch.object(start_login_page_patch, "_find_resource_update_confirm", return_value=None),
+            patch.object(
+                start_login_page_patch, "_is_page_login_visible", side_effect=lambda f, *_a, **_kw: f is login
+            ),
+            patch.object(start_login_page_patch.logger, "warning") as warn,
+        ):
+            warning_times = []
+            warn.side_effect = lambda *_: warning_times.append(clock.monotonic())
+            self.assertTrue(start_login_page_patch._wait_until_login_page(controller))
+        self.assertEqual(warning_times, [91])
+        self.assertEqual(method.get_frame.call_count, 8)
+        dm.interaction.click.assert_not_called()
 
     def test_is_page_login_visible_respects_page_kwargs_and_relative_box(self):
         frame = np.zeros((1080, 1920, 3), dtype=np.uint8)

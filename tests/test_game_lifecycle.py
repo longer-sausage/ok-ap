@@ -4,13 +4,15 @@ import os
 import threading
 import time
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from ok import FinishedException, TaskDisabledException, og
+from ok.capture.windows.python_wgc import PythonWGCSession
+from ok.device.capture_methods.windows_graphics import WindowsGraphicsCaptureMethod
 
 from src.core import game_lifecycle, game_process
 from src.core.game_lifecycle import (
@@ -24,11 +26,10 @@ from src.core.game_lifecycle import (
 )
 from src.home.terminal import HomeTerminal
 from src.super_queue.model import Member, Plan
-from src.tasks.daily.home_config import HomeSettings
 from src.tasks.home_production import ProductionJob, run_production
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
-from src.tasks.onetime.home_inventory_task import HomeInventoryTask
+from src.tasks.onetime.home_inventory_task import HomeInventoryTask, HomeProductionTask
 from src.tasks.onetime.super_queue_task import SuperQueueTask
 
 
@@ -87,6 +88,44 @@ class GameStartupTests(unittest.TestCase):
         self.processes = self.enterContext(patch.object(game_process.psutil, "process_iter", return_value=[]))
         self.lifecycle = lifecycle_for(self.dm)
 
+    def test_windows_wgc_close_wait_and_relaunch_at_revisit(self):
+        window = self.dm.hwnd_window = Mock(hwnd=73, exe_full_path=str(self.exe))
+        with patch.object(WindowsGraphicsCaptureMethod, "start_or_stop"):
+            capture = self.dm.capture_method = WindowsGraphicsCaptureMethod(window, backend="python")
+        session = capture.session = PythonWGCSession()
+        texture = session.cputex = Mock()
+        game = Mock(pid=123)
+        task = _make_task(self.dm)
+        now = 100.0
+        due = now + 45 * 60 + 20
+        clock = SimpleNamespace(time=lambda: now, monotonic=time.monotonic)
+        events = []
+        texture.Release.side_effect = lambda: events.append("release")
+        window.stop.side_effect = lambda: events.append("stop_window")
+        game.kill.side_effect = lambda: events.append("kill")
+        self.execute.side_effect = lambda *a, **kw: events.append(("launch", now)) or True
+        task.ensure_main.side_effect = lambda **kw: events.append("main")
+
+        def advance(seconds):
+            nonlocal now
+            self.assertTrue(self.lifecycle.offline)
+            self.assertIsNone(self.dm.capture_method)
+            self.execute.assert_not_called()
+            self.assertGreater(seconds, 0)
+            now += seconds
+
+        task.executor._wait_for_activity = advance
+        with (
+            patch.object(game_lifecycle, "_matching_local_processes", side_effect=[[game], [], []]),
+            patch.object(game_lifecycle, "_can_terminate_pid", return_value=True),
+            patch.object(game_lifecycle, "_resolve_start_controller", return_value=self.controller),
+            patch.object(game_lifecycle, "time", clock),
+        ):
+            self.assertTrue(wait_with_game_closed(task, due, on_closed=lambda at: events.append(("closed", at))))
+        self.assertEqual(events, ["release", "stop_window", "kill", ("closed", due), ("launch", due), "main"])
+        self.assertTrue(session.closed)
+        self.assertFalse(self.lifecycle.offline)
+
     def test_existing_client_without_window_in_this_session_only(self):
         self.processes.return_value = [
             Mock(info={"pid": 1, "name": "other.exe"}),
@@ -140,6 +179,34 @@ class GameStartupTests(unittest.TestCase):
         self.bus.restart_admin.emit.assert_called_once()
         self.execute.assert_not_called()
 
+    def test_cancel_during_argument_build_prevents_dispatch(self):
+        def arguments(device):
+            self.controller._cancelled.return_value = True
+            return "-test"
+
+        self.controller._launch_arguments.side_effect = arguments
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.execute.assert_not_called()
+        self.controller._wait_until_started_window_stable.assert_not_called()
+
+    def test_cancel_during_resize_preserves_dispatch_but_not_readiness(self):
+        self.controller.resize_to_requested_size.side_effect = self.controller.exit_event.set
+        self.assertEqual(self.lifecycle.start(self.controller), (False, True))
+        self.execute.assert_called_once()
+        self.bus.starting_emulator.emit.assert_not_called()
+
+    def test_cancel_during_child_focus_does_not_report_ready(self):
+        client = Mock()
+        client.try_call.return_value = {"session": 9}
+        self.dm.child_session_client = lambda: client
+        self.dm.uses_child_session.return_value = True
+        self.dm.hwnd_window = Mock(is_child_session=True)
+        self.dm.hwnd_window.info.return_value = {"session": 9, "exists": True}
+        self.dm.hwnd_window.bring_to_front.side_effect = self.controller.exit_event.set
+        self.assertEqual(self.lifecycle.start(self.controller), (False, False))
+        self.dm.hwnd_window.bring_to_front.assert_called_once()
+        self.bus.starting_emulator.emit.assert_not_called()
+
     def test_concurrent_starts_share_dispatch_and_failure_then_allow_retry(self):
         for result in (False, True):
             with self.subTest(result=result), ThreadPoolExecutor(max_workers=2) as pool:
@@ -185,6 +252,23 @@ class GameStartupTests(unittest.TestCase):
                 release.set()
             self.assertEqual(first.result(timeout=4), (True, True))
         self.execute.assert_called_once()
+
+    def test_waiter_cancelled_as_owner_finishes_does_not_inherit_success(self):
+        waiter = Mock(exit_event=threading.Event())
+        waiter._cancelled.return_value = False
+        flight = Future()
+
+        def finish(flights, timeout):
+            waiter.exit_event.set()
+            flights[0].set_result((True, True))
+
+        with (
+            patch.object(self.lifecycle, "_flight", flight),
+            patch.object(self.lifecycle, "_backend", GameBackend.WINDOWS),
+            patch.object(game_lifecycle, "wait", side_effect=finish),
+        ):
+            self.assertEqual(self.lifecycle.start(waiter), (False, False))
+            self.assertEqual(flight.result(timeout=0), (True, True))
 
     def test_delayed_process_after_timeout_and_explicit_close(self):
         self.controller._wait_until_started_window_stable.return_value = False
@@ -280,23 +364,16 @@ class GameStartupTests(unittest.TestCase):
         self.execute.assert_not_called()
 
 
-class HomeSettingsCloseGameTests(unittest.TestCase):
+class HomeProductionCloseGameTests(unittest.TestCase):
     def test_defaults_and_validation(self):
-        self.assertIsNone(HomeSettings.read({}).close_game_after_minutes)
-        self.assertIsNone(HomeSettings.read({"等待回访时关闭游戏": True}).close_game_after_minutes)
-        self.assertEqual(
-            HomeSettings.read({"制作与出售": True, "等待回访时关闭游戏": True}).close_game_after_minutes,
-            30,
-        )
-        self.assertEqual(
-            HomeSettings.read(
-                {"家园订单": True, "等待回访时关闭游戏": True, "关闭游戏等待分钟数": 45}
-            ).close_game_after_minutes,
-            45,
-        )
+        task = HomeProductionTask(Mock(), SimpleNamespace(tr=str))
+        self.assertIsNone(task.close_game_after(task.default_config))
+        self.assertEqual(task.config_type["等待回访时关闭游戏"]["sub_configs"][True], ["关闭游戏等待分钟数"])
+        self.assertEqual(task.close_game_after({"等待回访时关闭游戏": True}), 1800)
+        self.assertEqual(task.close_game_after({"等待回访时关闭游戏": True, "关闭游戏等待分钟数": 45}), 2700)
         for bad in (0, -5, 1441, True, "30", 1.5):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
-                HomeSettings.read({"制作与出售": True, "等待回访时关闭游戏": True, "关闭游戏等待分钟数": bad})
+                task.close_game_after({"等待回访时关闭游戏": True, "关闭游戏等待分钟数": bad})
 
 
 class GameLifecycleBackendTests(unittest.TestCase):
@@ -653,11 +730,15 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         daily = DailyTask(executor, app)
         home = HomeDailyTask(executor, app)
         inventory = HomeInventoryTask(executor, app)
-        executor.onetime_tasks = [daily, home, inventory]
+        production = HomeProductionTask(executor, app)
+        executor.onetime_tasks = [daily, home, inventory, production]
         daily.config = {**daily.default_config, "生成汇总文件": False, "孵化奇波": True, "更新背包库存": True}
         home.config = {
             **home.default_config,
             "家园订单": True,
+        }
+        production.config = {
+            **production.default_config,
             "等待回访时关闭游戏": True,
             "关闭游戏等待分钟数": 30,
         }
@@ -672,16 +753,19 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         events = []
         daily.incubate.run = lambda *args, **kwargs: events.append("hatch")
 
-        def fake_home_prepare(issued=None):
+        def fake_home_prepare(*, issued, recover_farm):
+            self.assertEqual(recover_farm, daily._recover_farm)
             events.append("home_prepare")
-            return ProductionJob(self.terminal, {300000}, close_game_after=1800.0)
+            self.terminal.add_request(350000, 1)
+            return True
 
-        def fake_inv_prepare(*, issued=None, terminal=None):
+        def fake_inv_prepare(*, issued=None, scanned):
             events.append("inventory_prepare")
-            return ProductionJob(self.terminal, {351000})
+            scanned.add(351000)
+            return True
 
-        home.prepare = fake_home_prepare
-        inventory.prepare = fake_inv_prepare
+        home.prepare = Mock(side_effect=fake_home_prepare)
+        inventory.prepare = Mock(side_effect=fake_inv_prepare)
 
         def fake_run_once(_task, _terminal, *, scanned, **kwargs):
             events.append(("visit", now[0], set(scanned)))
@@ -701,13 +785,12 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
             daily.run()
 
         hibernate.assert_called_once()
-        # Other tasks ran before hibernation, inventory merge preserved close_game_after,
+        # Other tasks ran before hibernation, the final step inherited close_game_after,
         # and after relaunch scanned was cleared before final revisit.
         self.assertEqual(
             events,
             [
                 "home_prepare",
-                ("visit", 100.0, {300000}),
                 "hatch",
                 "inventory_prepare",
                 ("visit", 100.0, {351000}),
@@ -723,7 +806,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         app = SimpleNamespace(tr=str)
         host = SuperQueueTask(executor, app)
         home = HomeDailyTask(executor, app)
-        executor.onetime_tasks = [host, home]
+        production = HomeProductionTask(executor, app)
+        executor.onetime_tasks = [host, home, production]
         host.sleep = Mock(side_effect=lambda d: now.__setitem__(0, now[0] + d))
         host.ensure_main = Mock()
         host.loop = Mock(side_effect=lambda *a, **kw: iter(range(30)))
@@ -731,6 +815,9 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         home.config = {
             **home.default_config,
             "家园订单": True,
+        }
+        production.config = {
+            **production.default_config,
             "等待回访时关闭游戏": True,
             "关闭游戏等待分钟数": 30,
         }
@@ -757,6 +844,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
             patch("src.tasks.onetime.home_daily_task.claim_home"),
             patch("src.tasks.onetime.super_queue_task.time.time", side_effect=lambda: now[0]),
             patch("src.tasks.onetime.super_queue_task.check_terminal_account"),
+            patch("src.tasks.onetime.super_queue_task.switch_home", side_effect=lambda task, target: target) as travel,
+            patch.object(host, "ui_goto", return_value=True) as open_terminal,
             patch.object(ProductionJob, "advance", fake_advance),
             patch("src.tasks.onetime.super_queue_task.wait_with_game_closed", side_effect=fake_hibernate) as hibernate,
             self.assertRaises(TaskDisabledException),
@@ -766,6 +855,8 @@ class HomeHibernationIntegrationTests(unittest.TestCase):
         hibernate.assert_called_once()
         self.assertEqual(hibernate.call_args.args[1], 2500.0)
         self.assertEqual(calls, [100.25, 2500.0])
+        self.assertEqual(open_terminal.call_count, 2)
+        self.assertEqual([call.kwargs["target"] for call in travel.call_args_list], ["home", "world"] * 2)
 
 
 if __name__ == "__main__":

@@ -54,6 +54,10 @@ class _PatchableAgentServer(Protocol):
     _relaunch_elevated: Callable[..., bool]
 
 
+class _PatchableProtocol(Protocol):
+    write_json: Callable[..., None]
+
+
 def _parse_project_arg(argv: list[str]) -> str | None:
     for idx, arg in enumerate(argv):
         if arg == "--project" and idx + 1 < len(argv):
@@ -310,7 +314,8 @@ class _WgcCaptureWorker:
 
 def install_agent_enhancements() -> None:
     """Install OK-AzurPromilia enhancements onto ok-script's child-session agent."""
-    from ok.child_session import agent_input, agent_server, host, win_api
+    import winerror
+    from ok.child_session import agent_input, agent_server, protocol, win_api
 
     from src.core.game_process import LaunchState, SessionGame, game_running
     from src.interaction.game_interaction import keyboard_key
@@ -321,7 +326,27 @@ def install_agent_enhancements() -> None:
 
     # Keep relaunch/restart pointing at this wrapper script.
     script_path = os.path.realpath(__file__)
-    cast(_PatchableHost, host).agent_script = lambda: script_path
+
+    # Host polling can briefly hold the old record open. A failed os.replace would
+    # otherwise abort Agent.serve before the new agent accepts its first request.
+    original_write_json = protocol.write_json
+
+    @wraps(original_write_json)
+    def write_json(path: str, data) -> None:
+        for attempt in range(4):
+            try:
+                return original_write_json(path, data)
+            except PermissionError as exc:
+                if (
+                    attempt == 3
+                    or exc.winerror not in (winerror.ERROR_ACCESS_DENIED, winerror.ERROR_SHARING_VIOLATION)
+                    or exc.filename2 != path
+                    or not path.endswith(".agent.json")
+                ):
+                    raise
+                time.sleep(0.05)
+
+    cast(_PatchableProtocol, protocol).write_json = write_json
 
     # 1. Input enhancements: real SendInput(MOUSEEVENTF_MOVE), smooth_drag, full key_mapping VKs,
     #    and snapping off-screen borderless popup windows onto the child-session desktop.
@@ -519,7 +544,7 @@ def install_agent_enhancements() -> None:
     def restart(self):
         flag = " --elevated" if self.elevated else ""
         command = (
-            f'cmd.exe /c timeout /t 2 /nobreak >nul & start "" "{sys.executable}" "{host.agent_script()}" '
+            f'cmd.exe /c timeout /t 2 /nobreak >nul & start "" "{sys.executable}" "{script_path}" '
             f'--project "{self.project_dir}"{flag}'
         )
         subprocess.Popen(command, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -527,7 +552,7 @@ def install_agent_enhancements() -> None:
         self.exit_event.set()
 
     def relaunch_elevated(project_dir, log) -> bool:
-        params = f'"{host.agent_script()}" --project "{project_dir}" --elevated'
+        params = f'"{script_path}" --project "{project_dir}" --elevated'
         result = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, params, project_dir, 0)
         if result > 32:
             log("relaunched elevated (UAC prompt in the child session)")
@@ -687,13 +712,14 @@ def main(argv: list[str] | None = None) -> int:
     _bootstrap(_parse_project_arg(args))
 
     from ok.child_session import agent as upstream_agent
-    from ok.child_session import host
 
-    script_path = os.path.realpath(__file__)
-    cast(_PatchableHost, host).agent_script = lambda: script_path
+    if "--launch-in-session" in args or "--launch-helper" in args:
+        # Only the framework launch helpers resolve the next script through host.
+        from ok.child_session import host
 
-    is_helper = "--launch-in-session" in args or "--launch-helper" in args
-    if not is_helper:
+        script_path = os.path.realpath(__file__)
+        cast(_PatchableHost, host).agent_script = lambda: script_path
+    else:
         install_agent_enhancements()
     return upstream_agent.main(args)
 
