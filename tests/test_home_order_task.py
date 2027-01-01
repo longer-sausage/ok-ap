@@ -16,6 +16,7 @@ from src.data.home_orders import (
     BACKPACK_ITEMS,
     FOOD_PRIORITIES,
     ITEM_RECIPES,
+    ORDER_CATALOG,
     ORDER_DEMANDS,
     PARTICLE_IDS,
     PARTICLE_TAB,
@@ -97,6 +98,109 @@ class OrderPlanningTests(unittest.TestCase):
         recipe = select_orders(snapshot, [large, small, small], False)
         self.assertEqual(recipe.ingredients, ((350000, 3), (350000, 3)))
         self.assertEqual(snapshot["requests"], [])
+
+    def test_catalog_groups_duplicate_clients_without_merging_tiers_or_quantities(self):
+        rows = json.loads((HOME_DIR / "orders/orders.json").read_text(encoding="utf-8"))["orders"]
+        by_variant = {}
+        for key, (tier, requirements) in rows.items():
+            variant = tier, tuple((i, n) for i, n in requirements)
+            by_variant[variant] = min(int(key), by_variant.get(variant, int(key)))
+        self.assertEqual({(order.tier, order.materials): key for key, order in ORDER_CATALOG.items()}, by_variant)
+        self.assertEqual(len(ORDER_CATALOG), len(by_variant))
+        self.assertTrue(all(order.coins > 0 and order.name for order in ORDER_CATALOG.values()))
+        self.assertEqual(ORDER_CATALOG[1000001].name, ORDER_CATALOG[1101041].name)
+        self.assertEqual([ORDER_CATALOG[i].tier for i in (1000001, 1101041)], [1, 3])
+        self.assertEqual([ORDER_CATALOG[i].coins for i in (1103065, 1104045)], [15000, 18000])
+
+
+class OrderBlacklistTests(unittest.TestCase):
+    def board(self, frame, *keys, refresh=True):
+        task = Mock(executor=screen_executor())
+        task.active_time.side_effect = range(0, 200, 2)
+        cards = board_row(frame)
+        board = OrderBoard(task, blacklist=keys, refresh_blacklist=refresh)
+        board._row = Mock(return_value=(frame, cards))
+        board._read_count = Mock(return_value=len(cards))
+        board._count = Mock(return_value=len(cards))
+        board._refresh_count = Mock()
+        return board
+
+    def test_dual_material_order_uses_the_requested_amount_not_just_the_name(self):
+        image = fixture_frame("mixed_board.jpg", 618, 79)
+        for height in (720, 1080, 1440):
+            frame = reference_frame(cv2.resize(image, (height * 16 // 9, height)))
+            _, card, *_ = board_row(frame)
+            self.assertTrue(self.board(frame, 1103065)._blacklisted(frame, card))
+            self.assertFalse(self.board(frame, 1104045)._blacklisted(frame, card))
+        japanese = fixture_frame("ja_board.jpg", 615, 77)
+        card = board_row(japanese)[0]
+        self.assertTrue(self.board(japanese, 1101008)._blacklisted(japanese, card))
+        self.assertFalse(self.board(japanese, 1102008)._blacklisted(japanese, card))
+
+    def test_scaled_submit_text_is_not_an_extra_advanced_order(self):
+        source = fixture_frame("ready_badge.webp", 1600, 300)
+        for height in (720, 900, 1080, 1440, 2160):
+            with self.subTest(height=height):
+                frame = reference_frame(cv2.resize(source, (height * 16 // 9, height)))
+                self.assertEqual([(c.x, c.tier, c.ready) for c in board_row(frame)], [(1700, 2, True)])
+
+    def test_disabled_refresh_excludes_ready_and_missing_orders_without_marking_a_partial_scan(self):
+        frame = fixture_frame("second_row.jpg", 618, 79)
+        board = self.board(frame, 1104062, 1104051, refresh=False)
+        self.assertEqual(board.scan(), BoardScan([Order(313002, 73)], 0))
+        board.task.loop.assert_not_called()
+        board.task.click.assert_not_called()
+
+    def test_blacklist_takes_priority_over_refresh_for_missing_ordinary_orders(self):
+        missing = fixture_frame("mixed_board.jpg", 618, 79)
+        board = self.board(missing, 1103065, refresh=False)
+        board.task.loop.return_value = [missing, missing]
+        self.assertEqual(board.scan(ordinary=True, refresh_ordinary=True), BoardScan([], 0))
+        board._refresh_count.assert_not_called()
+        board.task.click.assert_not_called()
+
+    def test_non_blacklisted_ready_ordinary_card_is_still_delivered(self):
+        frame = fixture_frame("ready_cards.jpg", 625, 430)
+        for refresh in (False, True):
+            with self.subTest(refresh=refresh):
+                board = self.board(frame, 1103038, refresh=refresh)
+                board._refresh_count.return_value = 0
+                board.task.loop.return_value = [frame, frame]
+                board._count.side_effect = [2, 2, 2, 2, 1] if refresh else [2, 2, 1]
+                self.assertEqual(board.scan(ordinary=True), BoardScan([], 1))
+                board.task.click.assert_called_once_with(*board_row(frame)[1].button)
+
+    def test_ordinary_refresh_can_replace_a_ready_order_without_enabling_delivery(self):
+        frame = fixture_frame("ready_cards.jpg", 625, 430)
+        new = frame.copy()
+        new[:, 645:947] = frame[:, 947:1249]
+        board = self.board(frame, 1103038)
+        board._refresh_count.side_effect = [1, 1, 0, 0]
+        board.task.loop.return_value = [frame, frame, new, new]
+        self.assertEqual(board.scan(), BoardScan([], 0))
+        board.task.click.assert_called_once_with(*board_row(frame)[0].refresh_button)
+
+    def test_refresh_retries_unchanged_ready_card_then_plans_the_replacement(self):
+        frame = fixture_frame("second_row.jpg", 618, 79)
+        unknown = np.zeros_like(frame)
+        new = frame.copy()
+        new[:, 1247:1549] = frame[:, 642:944]
+        board = self.board(frame, 1104051)
+        board.task._ui_page_appear_in_frame.side_effect = lambda page, image: image is not unknown
+        # 连续吞两次，随后新卡先于刷新计数出现。旧帧短暂回闪时不能重发。
+        board.task.loop.return_value = [None, unknown] + [frame] * 6 + [new, frame, new, new]
+        board._refresh_count.side_effect = [3] * 8 + [2, 2]
+        self.assertEqual(board.scan(), BoardScan([Order(313002, 73), Order(1200019, 60), Order(313002, 73)], 0))
+        self.assertEqual(board.task.click.call_args_list, [call(*board_row(frame)[2].refresh_button)] * 3)
+
+    def test_repeated_blacklisted_card_uses_remaining_refreshes_then_skips_only_blocked_cards(self):
+        frame = fixture_frame("mixed_board.jpg", 618, 79)
+        board = self.board(frame, 1103061, 1103062)
+        board.task.loop.return_value = [frame] * 6
+        board._refresh_count.side_effect = [2, 2, 1, 1, 0, 0]
+        self.assertEqual(board.scan(), BoardScan([Order(1200025, 28)], 0))
+        self.assertEqual(board.task.click.call_args_list, [call(*board_row(frame)[0].refresh_button)] * 2)
+        board.task.loop.assert_called_once()
 
 
 def _backpack_task(menu, frames):
@@ -478,7 +582,7 @@ class BoardAndInventoryTests(unittest.TestCase):
         board._count = Mock(return_value=4)
         board._refresh_count = Mock(side_effect=[3, 3, 3, 3, 3, 2, 2])
         card = board_row(missing)[1]
-        self.assertTrue(board._refresh_until_ready(card, 4))
+        self.assertTrue(board._refresh_card(card, 4, refresh_ordinary=True)[1].ready)
         task.click.assert_called_once_with(*card.refresh_button)
 
     def test_refresh_skips_unknown_frames_and_never_clicks_when_already_ready(self):
@@ -492,7 +596,7 @@ class BoardAndInventoryTests(unittest.TestCase):
         task._ui_page_appear_in_frame.side_effect = [False, False, True, True, True, True]
         board._count = Mock(return_value=4)
         board._refresh_count = Mock(return_value=None)
-        self.assertTrue(board._refresh_until_ready(card, 4))
+        self.assertTrue(board._refresh_card(card, 4, refresh_ordinary=True)[1].ready)
         task.click.assert_not_called()
 
     def test_refresh_opt_in_and_unconfirmed_timeout(self):
@@ -623,6 +727,39 @@ class BoardAndInventoryTests(unittest.TestCase):
         _, row = OrderBoard(task)._row(1, 4, board_row(first)[0].y)
         self.assertEqual(row, board_row(second))
         self.assertEqual(task.scroll_relative.call_count, 3)
+
+    def test_scroll_after_submitting_the_entire_first_row(self):
+        first = fixture_frame("mixed_board.jpg", 618, 79)
+        second = fixture_frame("ja_second_row.webp", 618, 430)
+        # 上排交空后，下排徽章还在 y=819，材料和提交按钮在看板下沿之外。
+        cleared = np.zeros_like(second)
+        cleared[655:924] = second[430:699]
+        moving = np.zeros_like(second)
+        moving[555:924] = second[430:799]
+        self.assertEqual(board_row(cleared), [])
+        task = Mock()
+        # 连续两次滚轮被吞。滚动开始后，即使还看不到完整卡片，也不再滚动。
+        task.loop.return_value = [cleared, None, cleared, cleared, moving, second, second]
+        _, cards = OrderBoard(task)._row(1, 4, board_row(first)[0].y)
+        self.assertEqual(cards, board_row(second))
+        self.assertEqual(task.scroll_relative.call_args_list, [call(0.665, 0.5, -15, after_sleep=0.45)] * 3)
+        task.click.assert_not_called()
+
+    def test_no_scroll_on_unknown_frames_or_when_second_row_already_arrived(self):
+        second = fixture_frame("ja_second_row.webp", 618, 430)
+        off_board = np.zeros_like(second)
+        off_board[655:924] = second[430:699]
+        task = Mock()
+        task._ui_page_appear_in_frame.side_effect = lambda page, frame: frame is not off_board
+        task.loop.return_value = [None, off_board, np.zeros_like(second)]
+        board = OrderBoard(task)
+        with self.assertRaises(HomeReadError):
+            board._row(1, 4, 324)
+        task.loop.return_value = [second, second]
+        _, cards = board._row(1, 4, 324)
+        self.assertEqual(cards, board_row(second))
+        task.scroll_relative.assert_not_called()
+        task.click.assert_not_called()
 
     def test_same_order_retries_until_the_count_drops_but_never_clicks_a_replacement(self):
         frame = fixture_frame("ready_cards.jpg", 625, 430)
