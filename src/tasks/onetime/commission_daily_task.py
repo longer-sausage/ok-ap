@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -8,11 +9,12 @@ from ok import CannotFindException, find_boxes_by_name
 
 from src.combat import Combat
 from src.core.base_game_task import BaseGameTask
-from src.core.detector.ocr_detector import OcrDetector, restore_ocr_slash
+from src.core.detector.ocr_detector import OcrDetector, OcrPoll, restore_ocr_slash
 from src.data.feature_list import FeatureList
 from src.data.page import (
     Page,
     page_active,
+    page_commission,
     page_commission_daily_boss,
     page_commission_daily_equipment,
     page_commission_daily_material,
@@ -68,6 +70,7 @@ COMMISSION_COSTS = {
 }
 
 # 卡片名称随卡面高低错落，详情标题的高度也随界面布局变化。
+HEADER = (14, 4, 440, 92)
 COMMISSION_LABEL_BOX = (0.082, 0.52, 0.645, 0.743)
 COMMISSION_TITLE_BOX = (0.681, 0.219, 0.981, 0.320)
 # 副本内左上角的当前目标，下面另列的三星条件在战斗期间也会显示。
@@ -130,7 +133,72 @@ class EventStage:
 
 
 class CommissionTask(BaseGameTask):
-    """每日委托、活动与周本共用的体力读取和脚本战斗。"""
+    """委托共用的页面识别、战斗和宝箱交互。"""
+
+    def _boxes(self, frame, bounds):
+        left, top, right, bottom = bounds
+        box = self.box_of_screen(left / 1920, top / 1080, right / 1920, bottom / 1080)
+        return self.ocr(frame=frame, box=box, threshold=0.73)
+
+    def _text(self, frame, bounds):
+        value = "".join(b.name for b in self._boxes(frame, bounds))
+        return "".join(unicodedata.normalize("NFKC", value).split())
+
+    def _label(self, frame, bounds, key, *, module=None):
+        names = (module or self.lang.weekly).matchers_for_all_locales(key)
+        hits = find_boxes_by_name(self._boxes(frame, bounds), names)
+        return hits[0] if len(hits) == 1 else None
+
+    def _on_commission(self, frame):
+        return self._ui_page_appear_in_frame(page_commission, frame) or bool(
+            find_boxes_by_name(
+                self._boxes(frame, HEADER), self.lang.abyss_survey.matchers_for_all_locales("commission")
+            )
+        )
+
+    def _failed(self, frame):
+        # 两个单词之间有装饰环，OCR 有时会多读一个右括号。
+        title = re.sub("[^A-Z]", "", self._text(frame, (602, 219, 1330, 400)).upper())
+        return title in self.lang.weekly.matchers_for_all_locales("failed")
+
+    def _chest_action(self, frame, claim, cost, *, power=None, max_multiplier=3):
+        """每帧只决定一次点击。展开、选倍数、确认领取分别使用新帧。"""
+        if power is None:
+            power = self._read_power(frame, CHEST_POWER_BOX)
+        if power is None or power < cost:
+            return None
+        target = min(max_multiplier, power // cost)
+        boxes = self.ocr(box=self.box_of_screen(*CHEST_REWARD_BOX), frame=frame)
+        amounts = []
+        options = {}
+        selector = None
+        for box in boxes:
+            digits = re.findall(r"\d+", box.name)
+            if len(digits) != 1:
+                continue
+            value = int(digits[0])
+            x, y = box.center()
+            if y < self.height * 0.40:
+                if x > self.width * 0.55 and 1 <= value <= 3:
+                    selector = (value, box)
+                else:
+                    amounts.append(value)
+            # 菜单按 1、2、3 倍从上到下排列。核对行位置，排除奖励图标上的数字。
+            elif x > self.width * 0.55 and 1 <= value <= 3 and abs(y / self.height - (0.382 + value * 0.041)) < 0.018:
+                options[value] = box
+
+        if selector is None:
+            return None
+        current, button = selector
+        if options:
+            return options.get(target)
+        if current != target:
+            return button
+        # 切换后等新帧中的倍数和实际消耗都更新，避免按旧值结算。
+        if amounts == [target * cost]:
+            self.log_info(f"Commission reward: {power} power, {target} x {cost}")
+            return claim
+        return None
 
     def _read_power(self, frame, bounds) -> int | None:
         boxes = self.ocr(box=self.box_of_screen(*bounds), frame=frame)
@@ -162,12 +230,13 @@ class CommissionTask(BaseGameTask):
         investigate = self.lang.commission.matchers_for_all_locales("investigate_objective")
         reward = self.lang.commission.matchers_for_all_locales("reward_objective")
         next_toggle = 0.0
+        poll = OcrPoll()
         for frame in self.loop(time_out):
             if frame is None or self.is_loading_screen(frame):
                 continue
             enabled = self._game_auto_combat_enabled(frame)
             if enabled is None:
-                if failed is not None and failed(frame):
+                if failed is not None and poll.due(self.active_time()) and failed(frame):
                     return False
                 continue
             if enabled:
@@ -177,12 +246,46 @@ class CommissionTask(BaseGameTask):
                 continue
             if combat.combat_once(raise_if_not_found=False):
                 # 换波和演出也可能短暂脱战，下一帧再核对委托目标。
+                poll.reset()
+                continue
+            if not poll.due(self.active_time()):
                 continue
             objective = self.ocr(box=objective_box, frame=frame)
             if find_boxes_by_name(objective, reward):
                 return True
             if find_boxes_by_name(objective, investigate):
                 self.send_key("w", down_time=0.6)
+
+    def _board_open(self, frame):
+        raise NotImplementedError
+
+    def _leave(self, *, abort_stage=None, stop_at_board=False):
+        next_input = 0.0
+        poll = OcrPoll()
+        for frame in self.loop(90):
+            if frame is None or self.is_loading_screen(frame):
+                continue
+            if self._ui_page_appear_in_frame(page_main, frame):
+                return
+            now = self.active_time()
+            if now < next_input or not poll.due(now):
+                continue
+            if self._failed(frame):
+                exits = self.lang.abyss.matchers_for_all_locales("exit_challenge")
+                exits += self.lang.crisis_raid.matchers_for_all_locales("exit")
+                buttons = find_boxes_by_name(self._boxes(frame, (550, 740, 954, 856)), exits)
+                if len(buttons) != 1:
+                    continue
+                self.click(buttons[0])
+            elif self._board_open(frame):
+                if stop_at_board:
+                    return
+                self.send_key("esc")
+            elif self._on_commission(frame):
+                self.send_key("esc")
+            elif not abort_stage or not abort_stage(frame):
+                continue
+            next_input = self.active_time() + 1.2
 
 
 class CommissionDailyTask(CommissionTask):
@@ -292,48 +395,12 @@ class CommissionDailyTask(CommissionTask):
         return bool(names and self.ocr(match=names, box=box, frame=frame))
 
     def _get_power(self):
+        poll = OcrPoll()
         for frame in self.loop(3, raise_if_time_out=CannotFindException("Failed to get power.")):
-            if frame is not None and (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
-                return power
-
-    def _chest_action(self, frame, claim, cost, *, power=None, limit=3):
-        """每帧只决定一次点击。展开、选倍数、确认领取分别使用新帧。"""
-        if power is None:
-            power = self._read_power(frame, CHEST_POWER_BOX)
-        if power is None or power < cost:
-            return None
-        target = min(3, limit, power // cost)
-        boxes = self.ocr(box=self.box_of_screen(*CHEST_REWARD_BOX), frame=frame)
-        amounts = []
-        options = {}
-        selector = None
-        for box in boxes:
-            digits = re.findall(r"\d+", box.name)
-            if len(digits) != 1:
+            if frame is None or not poll.due(self.active_time()):
                 continue
-            value = int(digits[0])
-            x, y = box.center()
-            if y < self.height * 0.40:
-                if x > self.width * 0.55 and 1 <= value <= 3:
-                    selector = (value, box)
-                else:
-                    amounts.append(value)
-            # 菜单按 1、2、3 倍从上到下排列。核对行位置，排除奖励图标上的数字。
-            elif x > self.width * 0.55 and 1 <= value <= 3 and abs(y / self.height - (0.382 + value * 0.041)) < 0.018:
-                options[value] = box
-
-        if selector is None:
-            return None
-        current, button = selector
-        if options:
-            return options.get(target)
-        if current != target:
-            return button
-        # 切换后等新帧中的倍数和实际消耗都更新，避免按旧值结算。
-        if amounts == [target * cost]:
-            self.log_info(f"Commission reward: {power} power, {target} x {cost}")
-            return claim
-        return None
+            if (power := self._read_power(frame, BOARD_POWER_BOX)) is not None:
+                return power
 
     def _event_challenge(self, frame, names):
         button = self.find_button(
@@ -375,13 +442,15 @@ class CommissionDailyTask(CommissionTask):
         next_input = 0.0
         selected = None
         leaving = False
+        poll = OcrPoll()
         error = TimeoutError(self.tr("未能确认活动入口、关卡或体力，已停止委托。"))
         for frame in self.loop(60, raise_if_time_out=error):
             if frame is None or self.is_loading_screen(frame) or self._handle_bond_level_up(frame):
                 continue
             if selected is not None and (enabled := self._game_auto_combat_enabled(frame)) is not None:
                 return selected, enabled
-            if self.active_time() < next_input:
+            now = self.active_time()
+            if now < next_input or not poll.due(now):
                 continue
             if leaving:
                 if self._ui_page_appear_in_frame(page_main, frame):
@@ -421,11 +490,14 @@ class CommissionDailyTask(CommissionTask):
             next_input = self.active_time() + 0.8
 
     def _enter_daily(self, page, names, *, supply=None):
-        self.ui_ensure(page)
+        if not self.ui_ensure(page) and supply is not None:
+            raise ReviewRequired(supply.message)
         scroll_box = self.scroll_box
         title_box = self.box_of_screen(*COMMISSION_TITLE_BOX)
         listing = OcrDetector(match=names, box=scroll_box)
+        challenge_selected = False
         started = False
+        poll = OcrPoll()
 
         for frame in self.loop(120):
             if frame is None:
@@ -446,13 +518,17 @@ class CommissionDailyTask(CommissionTask):
                 if supply is None:
                     self.click(box)
                 else:
+                    if not challenge_selected:
+                        raise ReviewRequired(supply.message)
                     supply.start_battle(frame, box)
                     started = True
                 self.sleep(0.1)
                 continue
 
-            if self.ocr(match=names, box=title_box, frame=frame) and (button := self._single_challenge_button(frame)):
-                self.click(button)
+            if not poll.due(self.active_time()):
+                continue
+            if (button := self._single_challenge_button(frame)) and self.ocr(match=names, box=title_box, frame=frame):
+                challenge_selected = self.click(button) is not False
                 self.sleep(self.once_sleep_time)
                 continue
 
@@ -465,8 +541,10 @@ class CommissionDailyTask(CommissionTask):
                     raise_if_not_found=False,
                 )
             ):
+                challenge_selected = False
                 self.click(result)
                 self.sleep(0.1)
+                poll.reset()
                 continue
 
     def run_once(self, previous: EventStage | None = None, *, limit=None, supply=None):
@@ -505,6 +583,7 @@ class CommissionDailyTask(CommissionTask):
         debit = None
         settled = False
         next_return = 0.0
+        poll = OcrPoll()
         for frame in self.loop(480):
             if frame is None:
                 continue
@@ -537,6 +616,7 @@ class CommissionDailyTask(CommissionTask):
                 frame=frame,
                 thresholds=CHEST_CLAIM_BUTTON,
             ):
+                stamp = supply.fresh(frame) if supply is not None and submitted_power is None and not settled else None
                 power = self._read_power(frame, power_box) if supply is None else self._daily_counter(frame, power_box)
                 if submitted_power is not None and power is not None and power != submitted_power:
                     settled = True
@@ -548,29 +628,32 @@ class CommissionDailyTask(CommissionTask):
                     and power is not None
                     and (
                         action := self._chest_action(
-                            frame, claim, cost, power=power, limit=3 if limit is None else limit
+                            frame, claim, cost, power=power, max_multiplier=3 if limit is None else limit
                         )
                     )
                 ):
-                    if supply is not None:
-                        supply.authorize_use()
-                        supply.same_role(frame)
-                        if power != supply.before_battle or power < limit * cost:
-                            raise ReviewRequired(supply.message)
+                    review = ""
                     if limit is not None and action is claim:
                         submitted_power = power
                         debit = min(limit, power // cost) * cost
                         if ctx:
-                            ctx.pending_review = self.tr("委托结算尚未核对，请检查体力和日活进度。")
-                    accepted = self.click(action)
-                    if limit is None and action is claim and accepted is not False:
-                        submitted_power = power
-                        if ctx:
-                            ctx.pending_review = self.tr("未能确认活动入口、关卡或体力，已停止委托。")
+                            review = self.tr("委托结算尚未核对，请检查体力和日活进度。")
+                    if supply is not None:
+                        if power != supply.before_battle or power < limit * cost:
+                            raise ReviewRequired(supply.message)
+                        supply.select_reward(frame, stamp, action, review)
+                    else:
+                        if ctx and review:
+                            ctx.pending_review = review
+                        accepted = self.click(action)
+                        if limit is None and action is claim and accepted is not False:
+                            submitted_power = power
+                            if ctx:
+                                ctx.pending_review = self.tr("未能确认活动入口、关卡或体力，已停止委托。")
                 self.sleep(self.once_sleep_time)
                 continue
             if event_names:
-                if settled and self._event_challenge(frame, event_names):
+                if settled and poll.due(self.active_time()) and self._event_challenge(frame, event_names):
                     if ctx:
                         ctx.pending_review = ""
                     return
@@ -656,7 +739,11 @@ class CommissionDailyTask(CommissionTask):
         cost = COMMISSION_COSTS[self.commission_type]
         message = self.tr("委托结算尚未核对，请检查体力和日活进度。")
         progress = self._daily_progress(supply)
-        while progress and progress.units(cost):
+        while progress:
+            units = progress.units(cost)
+            # 末场扣费后可能在对账前中断。达标时只核本角色当天的未决战斗。
+            if not units and not supply.battle.exists():
+                break
             supply.check()
             if not self.ui_ensure(page_commission_daily_material):
                 return False
@@ -665,6 +752,8 @@ class CommissionDailyTask(CommissionTask):
                 raise ReviewRequired(supply.message)
             if not supply.reconcile_battle(progress, power):
                 raise ReviewRequired(message)
+            if not units:
+                break
             if supply.pending.exists():
                 try:
                     supply.reconcile(progress, power)

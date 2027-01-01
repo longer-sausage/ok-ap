@@ -132,6 +132,8 @@ class TestCommissionCombat(unittest.TestCase):
         task._ui_page_appear_in_frame = lambda page, frame=None: frame == "board"
         task.is_loading_screen = Mock(return_value=False)
         task.find_button = Mock(side_effect=lambda box, *, frame, thresholds: "return" if frame == "result" else None)
+        self.now = 0.0
+        task.active_time = lambda: self.now
         states = {
             "entry": initially_on,
             "before": initially_on,
@@ -164,6 +166,7 @@ class TestCommissionCombat(unittest.TestCase):
 
         def advance(timeout):
             for frame in frames:
+                self.now += 0.25
                 executor.frame = frame
                 yield frame
             self.fail("The commission did not return to the board")
@@ -341,6 +344,13 @@ class TestEventCommission(unittest.TestCase):
                 self.assertEqual(self.actions, [])
                 self.finish.assert_not_called()
 
+    def test_event_menu_retries_on_fresh_frames_without_scanning_every_frame(self):
+        self.task._event_menu_visible = Mock(wraps=self.task._event_menu_visible)
+        self.frames(*[(i / 32, "unknown") for i in range(32)], (1, "board"), (2, "team"), (2.1, "battle"))
+        self.assertEqual(self.task.run_once(), self.boards["board"])
+        self.assertEqual(self.task._event_menu_visible.call_count, 4)
+        self.assertEqual(self.actions, [(1, "challenge"), (2, "start")])
+
 
 class TestCommissionOcr(unittest.TestCase):
     @classmethod
@@ -419,7 +429,15 @@ class TestCommissionOcr(unittest.TestCase):
                     self.assertAlmostEqual(x * 1920 / size[0], ex, delta=10)
                     self.assertAlmostEqual(y * 1080 / size[1], ey, delta=10)
 
-    def replay_chest(self, size):
+    def test_daily_goal_caps_multiplier_and_claims_once_despite_surplus(self):
+        # 体力够三倍，但日活只差一份。结算后同一帧再出现也不能补点。
+        clicks = self.replay_chest((1920, 1080), supply=Mock(before_battle=120))
+        expected = [(1227, 409), (1252, 457), (1399, 749), (1281, 943)]
+        for (x, y), (ex, ey) in zip(clicks, expected, strict=True):
+            self.assertAlmostEqual(x, ex, delta=10)
+            self.assertAlmostEqual(y, ey, delta=10)
+
+    def replay_chest(self, size, *, supply=None):
         # 实机 46/300，默认选中 3 倍。保留原位置的体力、倍数、消耗和两个结算按钮。
         task = self.make_task(*size)
         default, options, selected = (
@@ -441,7 +459,14 @@ class TestCommissionOcr(unittest.TestCase):
         task._ui_page_appear_in_frame = lambda page, frame: frame is board
         task.sleep = Mock()
         task.click = Mock()
-        task._finish_commission(True, COMMISSION_COSTS["daily_material"])
+        cost = COMMISSION_COSTS["daily_material"]
+        if supply is None:
+            task._finish_commission(True, cost)
+        else:
+            task._daily_counter = Mock(return_value=supply.before_battle)
+            supply.select_reward.side_effect = lambda frame, stamp, action, review: task.click(action)
+            debit = task._finish_commission(True, cost, limit=1, supply=supply)
+            self.assertEqual(debit, cost)
         return [call.args[0].center() for call in task.click.call_args_list]
 
     def test_changed_power_stops_resending_even_if_old_frame_reappears(self):
@@ -802,6 +827,7 @@ class TestCommissionGoal(unittest.TestCase):
         self.addCleanup(fake.stop)
         self.supply = fake.start().return_value
         self.supply.pending.exists.return_value = False
+        self.supply.battle.exists.return_value = False
         self.task = CommissionDailyTask(Mock(pause_start=None, locale="zh_CN"), Mock())
         self.task.executor.device_manager.hwnd_window.exe_full_path = "C:/Game/AzurPromilia.exe"
         self.task.config = {"选择委托": "银光闪闪", "每日体力不足时使用库存体力药": True}
@@ -900,15 +926,28 @@ class TestCommissionGoal(unittest.TestCase):
         self.battle.assert_called_once_with()
         self.supply.bind_world.assert_not_called()
 
-    def test_stale_start_button_after_submission_does_not_restart_battle(self):
-        self.task.loop = Mock(return_value=iter([object(), object(), object()]))
-        self.task._game_auto_combat_enabled = Mock(side_effect=[None, None, True])
+    def test_orphan_start_without_confirmed_challenge_never_enters_battle(self):
+        self.task.loop = Mock(return_value=iter([object()]))
+        self.task._game_auto_combat_enabled = Mock(return_value=None)
         self.task.box_of_screen = Mock(return_value=Box(0, 0, 32, 32))
         self.task.find_button = Mock(return_value=Box(2, 4, 10, 20))
         self.task.sleep = Mock()
+        with self.assertRaises(RuntimeError):
+            self.task._enter_daily(object(), ["银光闪闪"], supply=self.supply)
+        self.supply.start_battle.assert_not_called()
+
+    def test_stale_start_button_after_submission_does_not_restart_battle(self):
+        self.task.loop = Mock(return_value=iter([object(), object(), object(), object()]))
+        self.task._game_auto_combat_enabled = Mock(side_effect=[None, None, None, True])
+        self.task.box_of_screen = Mock(return_value=Box(0, 0, 32, 32))
+        self.task.find_button = Mock(side_effect=[None, Box(2, 4, 10, 20)])
+        self.task._single_challenge_button = Mock(return_value=Box(3, 6, 8, 14))
+        self.task.ocr = Mock(return_value=True)
+        self.task.click = Mock(return_value=True)
+        self.task.sleep = Mock()
         self.assertTrue(self.task._enter_daily(object(), ["银光闪闪"], supply=self.supply))
         self.supply.start_battle.assert_called_once()
-        self.task.find_button.assert_called_once()
+        self.assertEqual(self.task.find_button.call_count, 2)
 
     def test_restart_checks_last_battle_before_refilling(self):
         self.progress_read.return_value = self.progress(150, 20, 0)
@@ -1148,6 +1187,120 @@ class TestInventorySupply(unittest.TestCase):
             self.session.replenish(self.goal, 21, 30)
         self.assertEqual(self.task.click.call_count, 3)
         self.assertFalse(self.session.pending.exists())
+
+    def test_revoking_inventory_during_input_wait_cancels_dose(self):
+        def revoke():
+            if self.quantity.call_count == 4:
+                self.task._sub_task_cfg.return_value = False
+
+        lock = MagicMock()
+        lock.__enter__.side_effect = revoke
+        self.task.executor.interaction.input_lock = lock
+        with self.assertRaises(self.supply.ReviewRequired):
+            self.session.replenish(self.goal, 21, 30)
+        self.assertEqual(self.task.click.call_count, 3)
+        self.assertFalse(self.session.pending.exists())
+
+    def test_stage_change_during_input_wait_cancels_start(self):
+        lock = MagicMock()
+        lock.__enter__.side_effect = lambda: setattr(self.task, "commission_name", "祖灵战歌")
+        self.task.executor.interaction.input_lock = lock
+        self.session.planned = self.goal, 30
+        self.session.before_battle = 37
+        frame = next(iter(self.task.loop()))
+        with self.assertRaises(self.supply.ReviewRequired):
+            self.session.start_battle(frame, Box(30, 40, 20, 20))
+        self.task.click.assert_not_called()
+        self.assertFalse(self.session.battle.exists())
+
+    def test_chest_refuses_revoked_or_replaced_frame_under_input_lock(self):
+        self.session.before_battle = 37
+        self.task._game_auto_combat_enabled.return_value = None
+        self.task._daily_counter.return_value = 37
+        claim = Box(20, 30, 40, 50)
+        self.task.find_button.side_effect = lambda *a, frame, thresholds: (
+            claim if thresholds is CHEST_CLAIM_BUTTON else None
+        )
+
+        def revoked():
+            self.task._sub_task_cfg.return_value = False
+
+        def refreshed():
+            self.task.executor._last_frame_time += 0.01
+
+        for change, action in ((revoked, claim), (refreshed, Box(20, 40, 30, 50))):
+            with self.subTest(change=change.__name__):
+                self.task._sub_task_cfg.return_value = True
+                self.task._chest_action.return_value = action
+                lock = MagicMock()
+                lock.__enter__.side_effect = change
+                self.task.executor.interaction.input_lock = lock
+                with self.assertRaises(self.supply.ReviewRequired):
+                    CommissionDailyTask._finish_commission(self.task, True, 30, limit=1, supply=self.session)
+                self.task.click.assert_not_called()
+
+    def test_locked_claim_sets_review_before_dispatch_and_does_not_resend(self):
+        context = Mock(pending_review="")
+        context.host.skip_id = None
+        self.task.queue_context = context
+        session = self.supply.SupplySession(self.task)
+        session.role = self.actor
+        session.before_battle = 37
+        self.task._game_auto_combat_enabled.return_value = None
+        self.task._daily_counter.return_value = 37
+        claim = Box(20, 30, 40, 50)
+        self.task.find_button.side_effect = lambda *a, frame, thresholds: (
+            claim if thresholds is CHEST_CLAIM_BUTTON else None
+        )
+        self.task._chest_action.return_value = claim
+
+        def dispatched(*_):
+            self.assertTrue(context.pending_review)
+
+        self.task.click.side_effect = dispatched
+        CommissionDailyTask._finish_commission(self.task, True, 30, limit=1, supply=session)
+        self.task.click.assert_called_once()
+        self.assertTrue(context.pending_review)
+
+    def prepare_finished_battle(self):
+        from src.tasks.commission_power import DailyPower
+
+        self.task.commission_type = "daily_material"
+        self.task.ui_ensure.return_value = True
+        self.task._ui_page_appear_in_frame.return_value = True
+        self.task._daily_progress.return_value = DailyPower(200, 20, 40)
+        self.session.battle.parent.mkdir(parents=True)
+        self.session.battle.write_bytes(b"180 20 37 30\n")
+
+    def test_restart_reconciles_completed_goal_only_for_this_role_and_day(self):
+        from datetime import timedelta
+
+        self.prepare_finished_battle()
+        old = self.session.pending.with_suffix(f".{self.session.day - timedelta(days=1)}.battle")
+        other = self.session.battle.with_name("b" * 64 + f".{self.session.day}.battle")
+        old.write_bytes(self.session.battle.read_bytes())
+        other.write_bytes(self.session.battle.read_bytes())
+        self.task._read_daily_wallet.return_value = 7
+        self.assertTrue(CommissionDailyTask._run_daily_goal(self.task))
+        self.assertFalse(self.session.battle.exists())
+        self.assertEqual(self.task._read_daily_wallet.call_count, 2)
+        self.assertTrue(CommissionDailyTask._run_daily_goal(self.task))
+        self.assertEqual(self.task._read_daily_wallet.call_count, 2)
+        self.assertTrue(old.exists())
+        self.assertTrue(other.exists())
+        self.task.click.assert_not_called()
+        self.task.run_once.assert_not_called()
+
+    def test_restart_preserves_completed_goal_without_matching_wallet(self):
+        self.prepare_finished_battle()
+        for balance in (None, 37):
+            with self.subTest(balance=balance):
+                self.task._read_daily_wallet.return_value = balance
+                with self.assertRaises(self.supply.ReviewRequired):
+                    CommissionDailyTask._run_daily_goal(self.task)
+                self.assertEqual(self.session.battle.read_bytes(), b"180 20 37 30\n")
+        self.task.click.assert_not_called()
+        self.task.run_once.assert_not_called()
 
     def test_resume_cannot_reuse_a_cleared_frame(self):
         def paused(*_):

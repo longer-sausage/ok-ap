@@ -127,7 +127,6 @@ class SupplySession:
         self.device = self.executor.device_manager
         self.day = _game_day()
         self.observation = None
-        self.committing_dose = False
         self.window = _window(task)
         self.role = None
         self.last_use = None
@@ -264,7 +263,7 @@ class SupplySession:
             previous = frame, reading, start
         return None
 
-    def click(self, point):
+    def click(self, point, *, submission: Path | None = None, pending_review=""):
         self.dispatched = False
         self.check()
         if not point or self.observation is None:
@@ -277,13 +276,19 @@ class SupplySession:
             x, y = point
             if win32gui.WindowFromPoint(win32gui.ClientToScreen(hwnd, (int(x), int(y)))) != hwnd:
                 raise ReviewRequired(self.message)
-            if self.committing_dose and self._open_battle():
-                raise ReviewRequired(self.message)
-            self.check()
+            if submission is None:
+                self.check()
+            else:
+                # 等待输入锁时可能已切换委托或撤销用药，提交前按当前任务设置复核。
+                if submission == self.pending and self._open_battle():
+                    raise ReviewRequired(self.message)
+                self.authorize_use()
             if self.context and self.context.pending_review:
                 raise ReviewRequired(self.message)
             if self.fresh(frame) != stamp:
                 raise ReviewRequired(self.message)
+            if self.context and pending_review:
+                self.context.pending_review = pending_review
             self.dispatched = True
             if self.task.click(*point) is False:
                 self.dispatched = False
@@ -304,18 +309,20 @@ class SupplySession:
                 raise
         try:
             point = prepare()
-            self.committing_dose = path == self.pending
-            if self.committing_dose and self._open_battle():
+            if path == self.pending and self._open_battle():
                 raise ReviewRequired(self.message)
             # 自定义输入适配器若未明确拒绝，交接后只能按未知处理。
             self.dispatched = True
-            self.click(point)
+            self.click(point, submission=path)
         except BaseException:
             if not self.dispatched and path.read_bytes() == record:
                 path.unlink()
             raise
-        finally:
-            self.committing_dose = False
+
+    def select_reward(self, frame, stamp, action, pending_review):
+        self.same_role(frame)
+        self.observation = frame, stamp
+        self.click(action.center(), submission=self.battle, pending_review=pending_review)
 
     @property
     def battle(self) -> Path:
