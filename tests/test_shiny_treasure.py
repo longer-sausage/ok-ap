@@ -9,8 +9,22 @@ from src.config import config
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
 from src.data.page import page_home, page_home_shiny_treasure, page_main
-from src.home.shiny_treasure import ItemRule, ShinyTreasureShop
+from src.home.shiny_treasure import ItemRule, PurchaseSession, ShinyTreasureShop
 from tests.test_home_fixtures import screen_executor
+
+
+class TestPurchaseSession(unittest.TestCase):
+    def test_selection_and_reward_reset_idle(self):
+        rule = ItemRule(requires=[F.shiny_rainbow])
+        session = PurchaseSession([rule])
+        self.assertFalse(session.is_idle(0))
+        session.select(rule)
+        self.assertFalse(session.is_idle(2))
+        session.confirm_purchase()
+        self.assertEqual(session.rules, [rule])
+        self.assertIsNone(session.selected)
+        self.assertFalse(session.is_idle(4))
+        self.assertTrue(session.is_idle(6))
 
 
 class TestShinyTreasure(unittest.TestCase):
@@ -37,7 +51,8 @@ class TestShinyTreasure(unittest.TestCase):
             }[frame]
         )
         task.handle_claim_popup = Mock(side_effect=lambda frame: frame == "reward")
-        shop._find_item = Mock(return_value="badge")
+        task.width, task.height = 1920, 1080
+        task.find_feature.return_value = [Box(100, 200, 10, 10)]
         task.log_info = Mock()
         task.click_box = Mock()
         task.click = Mock()
@@ -115,7 +130,8 @@ class TestShinyTreasure(unittest.TestCase):
         self.assertIsNone(shop._find_item(sold, [ItemRule(requires=[])]))
         self.assertEqual(shop._get_page(cards), shop.CARDS)
         required = ItemRule(requires=[F.shiny_rainbow])
-        badge = shop._find_item(cards, [required])
+        badge, rule = shop._find_item(cards, [required])
+        self.assertIs(rule, required)
         self.assertLess(badge.center()[0], 350)
         # 移除幻彩卡的折扣标记，其他卡的折扣不能触发购买。
         cards[170:230, 270:328] = 0
@@ -127,7 +143,7 @@ class TestShinyTreasure(unittest.TestCase):
         self.assertEqual(shop._get_page(gifts), shop.GIFT)
         for i, icon in enumerate(ShinyTreasureShop.GIFTS.values()):
             with self.subTest(icon=icon):
-                x, y = shop._find_item(gifts, [ItemRule(requires=[icon])], offset=0.11).center()
+                x, y = shop._find_item(gifts, [ItemRule(requires=[icon])], offset=0.11)[0].center()
                 self.assertAlmostEqual(x, 298 + 257 * (i % 6), delta=3)
                 self.assertAlmostEqual(y, 324 + 360 * (i // 6), delta=3)
         jewelry = ItemRule(requires=[F.shiny_gift_jewelry])
@@ -142,7 +158,7 @@ class TestShinyTreasure(unittest.TestCase):
         # 即使上一栏也出现折扣标记，礼物页也只搜索标题以下的商品。
         gifts[110:175, 265:330] = gifts[290:355, 265:330]
         gifts[290:355, 265:330] = 0
-        self.assertGreater(shop._find_item(gifts, [ItemRule(requires=[])], offset=0.11).center()[1], 215)
+        self.assertGreater(shop._find_item(gifts, [ItemRule(requires=[])], offset=0.11)[0].center()[1], 215)
         self.assertIsNone(shop._find_item(gifts, [jewelry], offset=0.11))
         task.find_feature.reset_mock()
         self.assertIsNotNone(shop._find_item(gifts, [jewelry, tea], offset=0.11))
@@ -159,7 +175,10 @@ class TestShinyTreasure(unittest.TestCase):
         shop._buy_page = Mock(return_value=True)
         shop.run()
         shop._wait_page.assert_called_once_with(shop.CARDS)
-        shop._buy_page.assert_called_once_with(shop.CARDS, [{"requires": [F.shiny_rainbow]}])
+        shop._buy_page.assert_called_once()
+        page, rules = shop._buy_page.call_args.args
+        self.assertEqual(page, shop.CARDS)
+        self.assertEqual(rules[0].requires, [F.shiny_rainbow])
 
     def test_gift_switch_and_selection(self):
         task, shop = self.task, self.shop
@@ -183,7 +202,12 @@ class TestShinyTreasure(unittest.TestCase):
                 shop.run()
                 self.assertEqual(shop._wait_page.call_args_list, [call(page) for page, _ in expected])
                 purchases = [*expected[:3], expected[2], *expected[3:]]
-                self.assertEqual(shop._buy_page.call_args_list, [call(page, rules) for page, rules in purchases])
+                for purchase, (page, expected) in zip(shop._buy_page.call_args_list, purchases, strict=True):
+                    actual_page, rules = purchase.args
+                    self.assertEqual(actual_page, page)
+                    for rule, target in zip(rules, expected, strict=True):
+                        self.assertEqual(rule.requires, target.requires)
+                        self.assertEqual(rule.excludes, target.excludes)
 
     def test_missing_category_area(self):
         self.task.find_one.return_value = None
