@@ -31,6 +31,9 @@ BONUSES = (
     (235, 319),
     (97, 404),
 )
+# After spending all 益友 currency, the tiny "0" at the top right is sometimes
+# missed by OCR. Wait briefly before treating an unreadable balance as zero.
+MISSING_BALANCE_GRACE = 4.0
 
 
 class ChiyoTask(BaseGameTask):
@@ -378,6 +381,8 @@ class ChiyoTask(BaseGameTask):
         self.started_at = None
         self.stage = None
         self.pending_reward = False
+        self._friends_balance_missing_since = None
+        self._upgrade_balance_missing_since = None
 
     def _stable(self, key, duration=0.72):
         if key != self.stage or self.started_at is None:
@@ -615,15 +620,45 @@ class ChiyoTask(BaseGameTask):
         balance = self._numbers(frame, (699, 6, 758, 31))
         panel = ui.bonus_panel(view)
         if self.upgrade:
-            if not panel or len(balance) != 1:
+            if not panel:
                 return None
-            if balance[0] == self.upgrade[1] - self.upgrade[2]:
+            if len(balance) != 1:
+                if self.upgrade[1] != self.upgrade[2]:
+                    return None
+                # Balance became 0 after the purchase, so the payment read-back
+                # cannot see it. Do not wait forever for a missing "0".
+                now = self.active_time()
+                if self._upgrade_balance_missing_since is None:
+                    self._upgrade_balance_missing_since = now
+                    return None
+                if now - self._upgrade_balance_missing_since < MISSING_BALANCE_GRACE:
+                    return None
+                bonus_index, (x, y), available = panel
+                # A swallowed click keeps the same available price.  Only
+                # accept an unreadable balance when the panel shows that the
+                # purchase took effect: maxed out, or a different next price.
+                purchased = False
+                if bonus_index == self.upgrade[0]:
+                    if not available:
+                        purchased = True
+                    else:
+                        price = self._numbers(frame, (x - 57, y - 9, x - 26, y + 10))
+                        purchased = len(price) == 1 and price[0] != self.upgrade[2]
+                if not purchased:
+                    return None
+                self._upgrade_balance_missing_since = None
                 self.upgrade = None
                 self._confirm_payment()
-            elif panel[0] != self.upgrade[0] or balance[0] != self.upgrade[1]:
-                return None
+            else:
+                self._upgrade_balance_missing_since = None
+                if balance[0] == self.upgrade[1] - self.upgrade[2]:
+                    self.upgrade = None
+                    self._confirm_payment()
+                elif panel[0] != self.upgrade[0] or balance[0] != self.upgrade[1]:
+                    return None
         if panel:
             i, (x, y), available = panel
+            self._friends_balance_missing_since = None
             if available and len(balance) == 1:
                 prices = (50,) if i < 2 else (300,) if i < 4 else (50, 100) if i == 4 else (50, 200)
                 cost = self._numbers(frame, (x - 57, y - 9, x - 26, y + 10))
@@ -632,6 +667,7 @@ class ChiyoTask(BaseGameTask):
                     if self.upgrade and self.upgrade != offer:
                         return None
                     self.upgrade = offer
+                    self._upgrade_balance_missing_since = None
                     return "upgrade", (x + 35, y)
             if self.upgrade:
                 return None
@@ -642,7 +678,16 @@ class ChiyoTask(BaseGameTask):
                 return "friends_done", (779, 19)
             return "close_upgrade", (159, 317)
         if len(balance) != 1:
-            return None
+            now = self.active_time()
+            if self._friends_balance_missing_since is None:
+                self._friends_balance_missing_since = now
+                return None
+            if now - self._friends_balance_missing_since < MISSING_BALANCE_GRACE:
+                return None
+            self._friends_balance_missing_since = None
+            self.bonuses.update(range(len(BONUSES)))
+            return "friends_done", (779, 19)
+        self._friends_balance_missing_since = None
         if balance[0] >= 50:
             for i, point in enumerate(BONUSES):
                 if 5 <= i <= 7 and not (self.book and self.book[(2, 1, 3)[i - 5]]):

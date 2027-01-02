@@ -28,6 +28,9 @@ class DailyQueueTests(unittest.TestCase):
         self.root = Path(self.enterContext(TemporaryDirectory()))
         self.enterContext(patch("src.home.terminal.HOME_TERMINAL_FILE", self.root / "terminal.json"))
         self.enterContext(patch("src.super_queue.store.QUEUE_TIMING_FILE", self.root / "timing.json"))
+        self.enterContext(
+            patch("src.tasks.onetime.commission_weekly_task.WEEKLY_CLAIMS_FILE", self.root / "weekly.json")
+        )
         self.now = 100.0
         clock = SimpleNamespace(time=lambda: self.now)
         for module in ("daily.daily_queue", "home_production"):
@@ -209,6 +212,7 @@ class DailyQueueTests(unittest.TestCase):
             self.summary["per_round"][0]["success"], ["家园每日", "孵化奇波", "委托每日", "每日收菜", "等待制作出售"]
         )
         self.assertIn("自动送礼", self.summary["per_round"][0]["skipped"])
+        self.assertIn("自动周本", self.summary["per_round"][0]["skipped"])
         self.assertIn("危机讨伐", self.summary["per_round"][0]["skipped"])
         self.claim.assert_called_once()
         self.manual.assert_not_called()
@@ -232,7 +236,8 @@ class DailyQueueTests(unittest.TestCase):
         self.assertEqual(self.home._orders.call_count, 1)
 
     def test_inventory_supplies_latest_scan_without_duplicate_orders(self):
-        self.daily.config.update({"危机讨伐": True, "自动送礼": True, "更新背包库存": True})
+        self.daily.config.update({"自动周本": True, "危机讨伐": True, "自动送礼": True, "更新背包库存": True})
+        self.daily.commission_weekly.run = lambda: self.events.append("weekly")
         self.daily.crisis_raid.run = lambda: self.events.append("raid")
         self.daily.gift.run = lambda: self.events.append("gift")
 
@@ -245,12 +250,12 @@ class DailyQueueTests(unittest.TestCase):
         self.advance.side_effect = [("waiting", 102), ("done", None)]
         with patch("src.tasks.onetime.home_inventory_task.update_inventory", side_effect=refresh) as update:
             self.daily.run()
-        self.assertEqual(self.events, ["order", "hatch", "commission", "raid", "gift", "claim", "inventory"])
+        self.assertEqual(self.events, ["order", "hatch", "weekly", "commission", "raid", "gift", "claim", "inventory"])
         update.assert_called_once()
         self.assertEqual(self.now, 102)
         self.assertEqual(len({id(c.args[1]) for c in self.advance.call_args_list}), 1)
         self.assertEqual(self.advance.call_args_list[1].kwargs["scanned"], {351000})
-        self.assertCountEqual(self.summary["per_round"][0]["success"], [k for k, _ in self.daily.build_task_plan()])
+        self.assertCountEqual(self.summary["per_round"][0]["success"], [k for k, *_ in self.daily.build_task_plan()])
 
     def test_disabled_final_step_never_starts_production(self):
         self.daily.config["等待制作出售"] = False

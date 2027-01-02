@@ -146,6 +146,12 @@ class TestChiyoRecognition(unittest.TestCase):
         self.assertTrue(ui.mission_claimed(frame, 2))
         self.assertTrue(ui.skip_available(read("equipment_skip")))
 
+    def test_trial_menu_survives_bright_cn_transition(self):
+        self.assertTrue(ui.trial_menu(read("cn_trial_bright")))
+        for name in ("lobby", "cn_lobby", "guide", "trial_records", "three_rewards"):
+            with self.subTest(name=name):
+                self.assertFalse(ui.trial_menu(read(name)))
+
     def test_animation_is_not_a_result(self):
         self.assertIsNone(ui.deployment(read("animated_result")))
         self.assertIsNone(ui.deployment(read("animated_train")))
@@ -1079,6 +1085,68 @@ class TestChiyoActions(unittest.TestCase):
         self.assertFalse(task.pending_reward)
         lobby = read("lobby")
         self.assertEqual(task._lobby(lobby, lobby)[0], "done")
+
+    def test_unreadable_zero_balance_leaves_friends_page(self):
+        task = task_with_mocks()
+        task._progress_reset()
+        task.bonuses = set()
+        task._numbers = Mock(return_value=[])
+        task.active_time = Mock(side_effect=(10.0, 11.0, 14.1))
+        view = read("cn_friends_zero")
+        self.assertIsNone(ui.bonus_panel(view))
+        self.assertIsNone(task._friends(view, view))
+        self.assertIsNone(task._friends(view, view))
+        self.assertEqual(task._friends(view, view), ("friends_done", (779, 19)))
+        self.assertEqual(task.bonuses, set(range(12)))
+
+    def test_unreadable_zero_balance_confirms_upgrade_once(self):
+        task = task_with_mocks()
+        task._progress_reset()
+        task.bonuses = set()
+        task.maxed_bonuses = set()
+        task.upgrade = (8, 50, 50)
+        task._confirm_payment = Mock()
+        task._numbers = Mock(return_value=[])
+        task.active_time = Mock(side_effect=(20.0, 21.0, 24.1))
+        view = read("cn_upgrade_done")
+        self.assertEqual(ui.bonus_panel(view), (8, (304, 276), False))
+        self.assertIsNone(task._friends(view, view))
+        self.assertIsNone(task._friends(view, view))
+        self.assertEqual(task._friends(view, view), ("close_upgrade", (159, 317)))
+        self.assertIsNone(task.upgrade)
+        self.assertEqual(task.bonuses, {8})
+        self.assertEqual(task.maxed_bonuses, {8})
+        task._confirm_payment.assert_called_once_with()
+
+    def test_unreadable_balance_does_not_confirm_nonzero_upgrade(self):
+        task = task_with_mocks()
+        task._progress_reset()
+        task.upgrade = (8, 200, 50)
+        task._confirm_payment = Mock()
+        task._numbers = Mock(return_value=[])
+        task.active_time = Mock(return_value=20.0)
+        view = read("cn_upgrade_done")
+        self.assertIsNone(task._friends(view, view))
+        task.active_time.return_value = 25.0
+        self.assertIsNone(task._friends(view, view))
+        self.assertEqual(task.upgrade, (8, 200, 50))
+        task._confirm_payment.assert_not_called()
+
+    def test_unreadable_balance_does_not_confirm_swallowed_upgrade_click(self):
+        task = task_with_mocks()
+        task._progress_reset()
+        task.bonuses = set()
+        task.upgrade = (4, 50, 50)
+        task._confirm_payment = Mock()
+        task._numbers = Mock(side_effect=lambda _, rect: [] if rect == (699, 6, 758, 31) else [50])
+        task.active_time = Mock(side_effect=(20.0, 21.0, 24.1))
+        view = read("companion")
+        self.assertEqual(ui.bonus_panel(view), (4, (557, 425), True))
+        self.assertIsNone(task._friends(view, view))
+        self.assertIsNone(task._friends(view, view))
+        self.assertIsNone(task._friends(view, view))
+        self.assertEqual(task.upgrade, (4, 50, 50))
+        task._confirm_payment.assert_not_called()
 
     def test_confirm_actions_delegate_to_handle_confirm(self):
         task = task_with_mocks()

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, ClassVar, TypedDict, cast
 
 from src.char.base_char import SwitchPriority
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_normal, act_sleep
 from src.combat.default_scheduler.rules import AxisRule
 from src.combat.default_scheduler.tags import TAG_ACTION_PARRY_COUNTER
@@ -128,7 +129,7 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
                     ),
                     act_char(
                         self.PARRY_HEAVY_OP,
-                        uninterruptible=True,
+                        interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                         on_fail="skip",
                         name=f"{self.PARRY_PREFIX}_parry_heavy3",
                         tags=(TAG_ACTION_PARRY_COUNTER,),
@@ -142,6 +143,11 @@ class HeavyBreakBehavior(MarkedBreakBehavior):
 
     def _normal_combo_steps(self, name_prefix: str, hits: int, condition) -> tuple[ActionStep, ...]:
         return tuple(
-            act_normal(1, interval=self.char.ATTACK_INTERVAL, condition=condition, name=f"{name_prefix}_a{idx}")
+            act_normal(
+                1,
+                interval=self.char.attack_interval_for(idx - 1),
+                condition=condition,
+                name=f"{name_prefix}_a{idx}",
+            )
             for idx in range(1, hits + 1)
         )

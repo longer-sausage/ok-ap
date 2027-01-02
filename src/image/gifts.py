@@ -75,7 +75,7 @@ def find_portrait(frame, character: str) -> tuple[int, bool] | None:
     if best is None or best[0] < 0.69:
         return None
     _, x, y, side = best
-    if abs(x - 81) > 7 or not 136 <= y <= 952:
+    if abs(x - 81) > 7 or not 128 <= y <= 952:
         return None
     radius = round(28 * side / 46)
     face = cv2.resize(column[y - radius : y + radius, x - radius : x + radius], (56, 56))
@@ -83,9 +83,9 @@ def find_portrait(frame, character: str) -> tuple[int, bool] | None:
     score, name = max(scores)
     if name != character or score < max((s for s, other in scores if other != name), default=0) + 0.045:
         return None
-    # 选中白圈的圆心比裁出的头像中心略高，不能只用放大倍数判断选中状态。
+    # 选中白圈的圆心与裁出的头像中心有几像素偏差，方向随头像资源而异，不能只用放大倍数判断选中状态。
     white = column[:, 36:127].min(axis=2) > 220
-    selected = any(white[cy - 45 : cy + 46][_RING].mean() > 0.52 for cy in range(y - 10, y + 4))
+    selected = any(white[cy - 45 : cy + 46][_RING].mean() > 0.52 for cy in range(y - 10, min(y + 11, 957)))
     return y, selected
 
 

@@ -101,8 +101,10 @@ class LurukaBehavior(RoleEndowBehavior):
         )
 
     def op_luruka_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            self.mark_r_checked_unavailable()
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            if ready is False:
+                self.mark_r_checked_unavailable()
             return PerformResult.COMPLETE
         result = self.cast_skill_once("r")
         if result is SkillCastResult.CONFIRMED:
@@ -117,11 +119,12 @@ class LurukaBehavior(RoleEndowBehavior):
         return self._last_e_cast_at >= 0 and 0.0 <= self._now() - self._last_e_cast_at <= self.E_ACCEL_WINDOW
 
     @staticmethod
-    def spirit_step(name: str, *, interrupt_block: InterruptKind | None = None) -> ActionStep:
+    def spirit_step(
+        name: str, *, interrupt_block: InterruptKind = InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION
+    ) -> ActionStep:
         return act_char(
             "cast_wisdom_spirits",
             max_casts=1,
-            uninterruptible=True,
             interrupt_block=interrupt_block,
             condition=lambda c, b: b.skill_ready("e"),
             on_fail="skip",
@@ -132,7 +135,7 @@ class LurukaBehavior(RoleEndowBehavior):
     def half_heavy_step(name: str) -> ActionStep:
         return act_char(
             "half_heavy",
-            uninterruptible=True,
+            interrupt_block=InterruptKind.ALL,
             condition=lambda c, b: not b._should_skip_heavy(),
             on_fail="skip",
             name=name,
@@ -153,7 +156,7 @@ class LurukaBehavior(RoleEndowBehavior):
         skip_if_active = bool(meta.get("luruka_skip_active_shred", "luruka_heavy_mode" not in meta))
         return act_char(
             f"{heavy_mode}_heavy",
-            uninterruptible=True,
+            interrupt_block=InterruptKind.ALL,
             condition=(lambda c, b: not b._should_skip_heavy()) if skip_if_active else None,
             on_fail="skip",
             name=f"luruka_{heavy_mode}_heavy",
@@ -167,7 +170,7 @@ class LurukaBehavior(RoleEndowBehavior):
             cls.half_heavy_step(f"{prefix}_heavy"),
             act_char(
                 "luruka_r",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="skip",
                 name=f"{prefix}_r",
             ),
@@ -222,7 +225,6 @@ class LurukaBehavior(RoleEndowBehavior):
         return (
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -232,7 +234,6 @@ class LurukaBehavior(RoleEndowBehavior):
             self._endow_heavy_step(),
             act_char(
                 "luruka_r",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="luruka_r",
@@ -245,6 +246,7 @@ class LurukaBehavior(RoleEndowBehavior):
 class Luruka(BaseChar):
     behavior_cls = LurukaBehavior
     display_name = "璐璐卡"
+    ATTACK_STEP_INTERVALS = (0.43, 0.22, 0.66)
     HALF_HEAVY_DURATION = LurukaBehavior.HALF_HEAVY_DURATION
     FULL_HEAVY_DURATION = LurukaBehavior.FULL_HEAVY_DURATION
     HEAVY_SETTLE = LurukaBehavior.HEAVY_SETTLE

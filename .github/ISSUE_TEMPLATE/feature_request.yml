@@ -1,0 +1,49 @@
+name: 功能请求 / Feature Request
+description: 提出新功能或改进建议 / Suggest a new feature or an improvement
+title: "[Feature]: "
+labels: ["feature request"]
+
+body:
+  # --- 1. 引导信息 / Guide ---
+  - type: markdown
+    attributes:
+      value: |
+        ### 提交前必读 / Read Before Submitting
+        请先搜索现有 Issue，避免重复提出相同的需求。
+        Please search existing issues to avoid duplicate requests.
+
+  # --- 2. 功能描述 / Feature Description ---
+  - type: textarea
+    id: description
+    attributes:
+      label: 功能描述 / Feature Description
+      placeholder: 你希望在什么场景下用这个功能完成什么操作？ / When would you use this feature, and what would it let you do?
+    validations:
+      required: true
+
+  # --- 3. 理由 / Reason ---
+  - type: textarea
+    id: reason
+    attributes:
+      label: 理由 / Reason
+      placeholder: 目前遇到了什么问题？这个功能能带来哪些帮助？ / What problem are you facing, and how would this feature help?
+    validations:
+      required: true
+
+  # --- 4. 实现建议 / Implementation Suggestions ---
+  - type: textarea
+    id: implementation
+    attributes:
+      label: 实现建议 / Implementation Suggestions
+      placeholder: 如果有实现思路，请在这里说明。 / Share any ideas for how to implement this feature.
+    validations:
+      required: false
+
+  # --- 5. 补充信息 / Additional Context ---
+  - type: textarea
+    id: additional
+    attributes:
+      label: 其他补充内容 / Additional Context
+      placeholder: 可补充截图、参考链接或其他背景信息。 / Add screenshots, links, or other relevant context.
+    validations:
+      required: false

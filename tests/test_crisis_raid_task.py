@@ -4,6 +4,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import Mock, call, patch
 
 import cv2
@@ -19,7 +20,8 @@ from src.account.context import AccountScope
 from src.combat import CharDeadException
 from src.config import config
 from src.data.crisis_raid import LEVELS, RAIDS, RaidPlan, choices
-from src.image.crisis_raid import difficulty_rows
+from src.data.feature_list import FeatureList
+from src.image.crisis_raid import difficulty_rows, failure_banner_hint
 from src.tasks.crisis_navigation import Marker, RaidNavigator, read_marker
 from src.tasks.onetime.crisis_raid_score_task import CrisisRaidScoreTask
 from src.tasks.onetime.crisis_raid_task import BOARD_KEYS, BOARD_TITLE, PLAN_KEY, CrisisRaidTask, KeyStock
@@ -178,6 +180,16 @@ class RaidScreenTests(unittest.TestCase):
         self.assertEqual(self.task._phase("battle"), "fight")
         self.assertIsNone(self.task._phase("other"))
         self.assertEqual([c.kwargs["frame"] for c in self.task.ocr.call_args_list], ["battle", "other"])
+
+    def test_failure_banner_schedules_ocr_at_game_resolutions(self):
+        defeat = cast(np.ndarray, cv2.imread(str(FIXTURES / "zh_weekly_defeat.webp")))
+        for width in (1280, 1600, 1920, 2560):
+            with self.subTest(width=width):
+                frame = cv2.resize(defeat, (width, width * 9 // 16))
+                self.assertTrue(failure_banner_hint(frame))
+                self.assertFalse(failure_banner_hint(screenshot("boss", width)))
+                self.assertFalse(failure_banner_hint(screenshot("claim", width)))
+        self.assertTrue(self.task._failed(defeat))
 
     def test_difficulty_rows_resolve_first_roman_numeral_on_resized_screens(self):
         for width in (1280, 1600, 1920, 2560):
@@ -371,6 +383,7 @@ class RaidInteractionTests(unittest.TestCase):
     def setUp(self):
         self.task = task = make_task()
         self.before = KeyStock(1, 2)
+        task.find_one = Mock(return_value=None)
         task._board_open = lambda f: f in ("board", "selected", "absent", "empty")
         task._board_level = lambda f: 6
         task._keys = lambda f, b: self.before if f != "empty" else KeyStock(0, 2)
@@ -546,6 +559,95 @@ class RaidInteractionTests(unittest.TestCase):
         with patch("src.tasks.onetime.crisis_raid_task.Combat"):
             self.assertTrue(task._route(SURPRISE))
         self.assertEqual(task._phase.call_args_list, [call("unknown")] * 4 + [call("auto")])
+
+    def test_wave_cutscene_polls_sparsely_and_resumes_on_next_objective(self):
+        t = self.task
+        t.get_task_by_class = Mock(return_value=None)
+        t.find_one.side_effect = lambda feature, frame: feature == FeatureList.skip_dialog and frame.startswith("movie")
+        t._phase = Mock(wraps=t._phase)
+        t._failed = Mock(wraps=t._failed)
+        t._label = Mock(return_value=None)
+        sequence(t, *(f"movie{i}" for i in range(9)), "auto", interval=0.25)
+        with (
+            patch("src.tasks.onetime.crisis_raid_task.Combat"),
+            patch("src.tasks.onetime.crisis_raid_task.failure_banner_hint", return_value=False),
+        ):
+            self.assertTrue(t._route(SURPRISE))
+        expected = [call("movie0"), call("movie8"), call("auto")]
+        self.assertEqual(t._failed.call_args_list, expected)
+        self.assertEqual(t._phase.call_args_list, expected)
+        self.assertEqual(t._label.call_count, 2)
+        t.click.assert_not_called()
+        t.send_key.assert_not_called()
+
+    def test_combat_ocr_tracks_health_bars_and_keeps_deadline_and_objective_checks(self):
+        t = self.task
+        t.get_task_by_class = Mock(return_value=None)
+        t._phase = Mock(side_effect=lambda f: "travel" if f == "auto" else f)
+        t._failed = Mock(return_value=False)
+        sequence(t, "fight", "auto", interval=4)
+        with (
+            patch("src.tasks.onetime.crisis_raid_task.Combat") as combat,
+            patch("src.tasks.onetime.crisis_raid_task.failure_banner_hint", return_value=False),
+            patch("src.tasks.onetime.crisis_raid_task.battle_visible") as visible,
+        ):
+
+            def fight(**_):
+                check = combat.return_value.combat_end_condition
+                t._phase.reset_mock()
+                t._failed.reset_mock()
+                visible.return_value = True
+                for i in range(5):
+                    t.active_time.return_value = i * 0.5
+                    t.executor.frame = f"wave{i}"
+                    self.assertFalse(check())
+                self.assertEqual(t._phase.call_args_list, [call("wave0"), call("wave4")])
+                self.assertEqual(t._failed.call_args_list, t._phase.call_args_list)
+                visible.assert_called_with("wave3", detect_timer=False)
+                visible.return_value = False
+                t.active_time.return_value = 2.5
+                t.executor.frame = "travel"
+                self.assertTrue(check())
+                self.assertEqual(t._phase.call_args, call("travel"))
+                self.assertEqual(t._failed.call_count, 2)
+                return True
+
+            combat.return_value.combat_once.side_effect = fight
+            self.assertTrue(t._route(REGULAR))
+            combat.return_value.combat_once.assert_called_once()
+            t.active_time.return_value = 900
+            t.executor.frame = None
+            self.assertTrue(combat.return_value.combat_end_condition())
+
+    def test_auto_cutscene_does_not_delay_claim_or_result(self):
+        t = self.task
+        t.find_one.side_effect = lambda feature, frame: frame == "movie"
+        t._failed = Mock(wraps=t._failed)
+        # 领取后下一帧就检查结算，但原来的两秒输入间隔结束后才能点返回。
+        sequence(t, *["movie"] * 3, "claim", *["result"] * 4, "board", interval=0.5)
+        with patch("src.tasks.onetime.crisis_raid_task.failure_banner_hint", return_value=False):
+            self.assertTrue(t._settle(SURPRISE, self.before))
+        self.assertEqual(t._failed.call_args_list, [call("movie"), call("claim"), *[call("result")] * 4, call("board")])
+        self.assertEqual(t.click.call_args_list, [call("pay"), call("exit")])
+        t.send_key.assert_not_called()
+
+    def test_failure_hint_during_auto_battle_only_schedules_a_fresh_read(self):
+        t = self.task
+        t._game_auto_combat_enabled = Mock(return_value=True)
+        t._phase = Mock(return_value="fight")
+        t._failed = Mock(wraps=t._failed)
+        sequence(t, "enabled", "wave", "damage", "wave", "enabled", "wave", "wave", "failure", interval=0.5)
+        with (
+            patch("src.tasks.onetime.crisis_raid_task.battle_visible", return_value=True),
+            patch(
+                "src.tasks.onetime.crisis_raid_task.failure_banner_hint",
+                side_effect=lambda f: f in {"damage", "failure"},
+            ),
+        ):
+            self.assertFalse(t._settle(SURPRISE, self.before))
+        self.assertEqual(t._failed.call_args_list, [call("enabled"), call("damage"), call("enabled"), call("failure")])
+        t.click.assert_not_called()
+        t.send_key.assert_not_called()
 
     def test_return_to_board_ends_settlement_without_checking_balances_or_starting_auto(self):
         task = self.task

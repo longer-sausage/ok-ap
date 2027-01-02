@@ -49,7 +49,7 @@
 
 | Feature | Description |
 | --- | --- |
-| **Daily Routine** | Run dailies across multiple accounts and get a summary report. Optionally include Crisis Raid and Auto Gifting |
+| **Daily Routine** | Run dailies across multiple accounts and get a summary report. Optionally include Weekly Bosses, Crisis Raid and Auto Gifting |
 | **Daily Commissions** | Farm material, boss, equipment, and event stages using the highest affordable stamina multiplier |
 | **Weekly Bosses** | Cycle through weekly bosses (往厄残影) in your chosen order. The queue saves your place after each reward claim |
 | **Crisis Raid** | Farm the surprise stage first, then the permanent stage. Claim rewards at the highest multiplier your remaining keystones allow |

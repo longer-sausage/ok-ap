@@ -9,7 +9,7 @@ body:
     attributes:
       value: |
         ### 提交前必读 / Read Before Submitting
-        请务必先搜索现有 ISSUE，避免重复汇报。
+        请务必先搜索现有 Issue，避免重复汇报。
         Please search existing issues to avoid duplicates.
 
   # --- 2. 问题描述 / Description ---
@@ -48,7 +48,20 @@ body:
     validations:
       required: true
 
-  # --- 5. 版本信息 / Versions ---
+  # --- 5. 游戏环境与版本信息 / Game Environment & Versions ---
+  - type: dropdown
+    id: game_environment
+    attributes:
+      label: 游戏环境 / Game Environment
+      description: 请选择出现问题时使用的游戏环境。 / Select the environment where the bug occurred.
+      multiple: false
+      options:
+        - 本机游戏 / Local Game
+        - 云游戏 / Cloud Gaming
+        - 子会话 / Child Session
+    validations:
+      required: true
+
   - type: input
     id: version
     attributes:

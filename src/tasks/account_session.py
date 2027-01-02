@@ -1,7 +1,14 @@
-"""Resolve the account before any terminal operation on the game."""
+"""任务当前的区服、账号及家园终端归属。"""
 
 from src.account.store import account_key
 from src.home.terminal import HomeTerminal
+
+
+def server_account_key(task) -> str:
+    window = getattr(task.executor.device_manager, "hwnd_window", None)
+    exe = str(getattr(window, "exe_full_path", "")).lower()
+    server = "jp" if exe.endswith("azurpromiliajp.exe") else "cn"
+    return f"{server}:{account_key(task.current_account_id)}"
 
 
 def check_terminal_account(task, terminal):

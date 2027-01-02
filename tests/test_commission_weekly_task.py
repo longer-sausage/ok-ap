@@ -1,6 +1,8 @@
+import json
 import logging
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -13,10 +15,14 @@ from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
+from src.account import store
+from src.account.context import AccountScope
 from src.config import config
 from src.data.page import page_commission, page_main
 from src.data.weekly import BOSSES, WeeklyQueue
+from src.tasks.onetime import commission_weekly_task as weekly
 from src.tasks.onetime.commission_weekly_task import HEADER, QUEUE_KEY, CommissionWeeklyTask, Resources
+from src.tasks.onetime.daily_task import DailyTask
 from tools.sync_game_text import weekly_bosses
 
 
@@ -151,6 +157,9 @@ class WeeklyOcrTests(unittest.TestCase):
 
 class WeeklyFlowTests(unittest.TestCase):
     def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.claims = self.root / "daily" / "weekly_claims.json"
+        self.enterContext(patch.object(weekly, "WEEKLY_CLAIMS_FILE", self.claims))
         self.now = 0
         self.actions = []
         task = self.task = make_task()
@@ -193,6 +202,127 @@ class WeeklyFlowTests(unittest.TestCase):
             self.fail("目标已达仍取帧")
 
         self.task.next_frame = Mock(side_effect=stream())
+
+    def daily(self):
+        task = self.task
+        daily = DailyTask(task.executor, task._app)
+        task.executor.onetime_tasks = [daily, task]
+        daily.config = {
+            **daily.default_config,
+            "家园每日": False,
+            "孵化奇波": False,
+            "自动周本": True,
+            "委托每日": True,
+            "等待制作出售": False,
+            "生成汇总文件": False,
+        }
+        daily.log_info = Mock()
+        daily.ensure_main = Mock()
+        daily.screenshot = Mock()
+        daily.commission_daily.run = Mock()
+        return daily
+
+    def test_daily_preserves_claimed_position_in_the_standalone_queue(self):
+        task = self.task
+        task.config = Config("weekly", task.default_config, folder=str(self.root))
+        daily = self.daily()
+        task._enter = Mock(side_effect=[Resources(2, 90), None])
+        task._fight_commission = Mock(return_value=True)
+        self.frames((1, "reward"), (3, "result"), (6, "paid"), (8, "main"))
+        daily.run()
+        saved = Config("weekly", task.default_config, folder=str(self.root))
+        self.assertEqual(WeeklyQueue.load(saved[QUEUE_KEY]), WeeklyQueue(cursor=1))
+        self.assertFalse(self.claims.exists())
+        self.assertEqual(daily.daily_runner.final_summary["per_round"][0]["success"], ["自动周本", "委托每日"])
+
+    def test_exhausted_week_skips_only_daily_weekly_step_and_manual_start_still_enters(self):
+        self.frames((1, "empty"), (2, "empty"), (3, "main"))
+        self.daily().run()
+        self.assertTrue(self.claims.exists())
+
+        daily = self.daily()
+        self.frames()
+        daily.run()
+        self.task.next_frame.assert_not_called()
+        daily.ensure_main.assert_called_once_with(time_out=90)
+        daily.commission_daily.run.assert_called_once_with()
+        report = daily.daily_runner.final_summary["per_round"][0]
+        self.assertIn("自动周本", report["skipped"])
+        self.assertEqual(report["success"], ["委托每日"])
+        self.assertTrue(daily.config["自动周本"])
+
+        self.frames((4, "main"), (6, "empty"), (7, "empty"), (8, "main"))
+        self.task.run()
+        self.assertEqual(self.actions, [(4, "f4")])
+
+    def test_daily_applies_last_claim_to_the_right_login_and_resumes_at_reset(self):
+        reset = datetime(2027, 1, 3, 20, tzinfo=UTC)
+        daily = self.daily()
+        daily.config["多账户模式"] = True
+        events = []
+
+        def rounds(**kwargs):
+            for index, account in enumerate(("a", "b")):
+                with daily.use_account(AccountScope(account)):
+                    yield index, 2
+
+        daily.iter_multi_account_context = rounds
+        daily.commission_daily.run = lambda: events.append(("daily", daily.current_account_id))
+        with patch.object(weekly, "datetime") as clock:
+            clock.now.side_effect = lambda zone: now.astimezone(zone)
+            now = reset - timedelta(seconds=1)
+            with self.task.use_account(AccountScope("a")):
+                self.frames((1, "reward"), (3, "result"), (4, "empty"))
+                self.task._settle(WeeklyQueue(), Resources(1, 50))
+            self.task.run = lambda: events.append(("weekly", self.task.current_account_id))
+            daily.run()
+            self.assertEqual(events, [("daily", "a"), ("weekly", "b"), ("daily", "b")])
+            first, second = daily.daily_runner.final_summary["per_round"]
+            self.assertIn("自动周本", first["skipped"])
+            self.assertIn("自动周本", second["success"])
+
+            events.clear()
+            now = reset
+            daily.run()
+            self.assertEqual(events, [("weekly", "a"), ("daily", "a"), ("weekly", "b"), ("daily", "b")])
+
+    def test_daily_interrupted_last_claim_keeps_queue_progress_without_marking_exhausted(self):
+        task = self.task
+        task.config = Config("weekly", task.default_config, folder=str(self.root))
+        daily = self.daily()
+        task._enter = Mock(return_value=Resources(1, 50))
+        task._fight_commission = Mock(return_value=True)
+        self.frames((1, "reward"), (5, "auto"), (181, "unknown"))
+        with self.assertRaises(TimeoutError):
+            daily.run()
+        saved = Config("weekly", task.default_config, folder=str(self.root))
+        self.assertEqual(WeeklyQueue.load(saved[QUEUE_KEY]), WeeklyQueue(pending=1))
+        self.assertFalse(self.claims.exists())
+
+    def test_daily_updates_only_the_selected_accounts_queue(self):
+        self.enterContext(
+            patch.multiple(
+                store,
+                _STORE_PATH=str(self.root / "accounts.json"),
+                _LEGACY_STORE_PATH=str(self.root / "old.json"),
+                _CACHE_MTIME=store._UNSET,
+                _CACHE_DATA=store._new_store(),
+            )
+        )
+        queue = WeeklyQueue((2, 1))
+        store.set_account_task_overrides("alice", "CommissionWeeklyTask", {QUEUE_KEY: queue.dump()})
+        task = self.task
+        daily = self.daily()
+        daily.config["委托每日"] = False
+        task._enter = Mock(side_effect=[Resources(2, 90), None])
+        task._fight_commission = Mock(return_value=True)
+        self.frames((1, "reward"), (3, "paid"), (4, "main"))
+        with daily.use_account(AccountScope.load("alice")):
+            daily.run()
+        self.assertEqual([call.args[0].group for call in task._enter.call_args_list], [2, 1])
+        self.assertEqual(AccountScope.load("alice").config_for(task)[QUEUE_KEY], queue.advance().dump())
+        self.assertEqual(task.config[QUEUE_KEY], WeeklyQueue().dump())
+        daily.commission_daily.run.assert_not_called()
 
     def test_entry_retries_only_on_confirmed_source_until_in_dungeon(self):
         self.frames(
@@ -250,12 +380,56 @@ class WeeklyFlowTests(unittest.TestCase):
         self.assertEqual(self.actions, [(2, "card"), (5, "card"), (9, "solo"), (11, "start")])
 
     def test_no_start_when_attempts_or_stamina_exhausted(self):
-        for screen in ("empty", "low"):
+        for screen in ("low", "empty"):
             self.now = 0
             self.frames((1, "board"), (2, "unknown"), (4, screen), (4.5, screen), (6, "main"))
             self.task.run()
             self.assertEqual(self.actions, [])
             self.assertEqual(self.task.config, self.task.default_config)
+            self.assertEqual(self.claims.exists(), screen == "empty")
+        self.assertEqual(json.loads(self.claims.read_bytes()), {"cn:": weekly.weekly_reset_date()})
+
+    def test_last_claim_records_its_week_even_if_the_result_spans_reset(self):
+        reset = datetime(2027, 1, 3, 20, tzinfo=UTC)
+        with patch.object(weekly, "datetime") as clock:
+            clock.now.side_effect = lambda zone: now.astimezone(zone)
+            now = reset - timedelta(seconds=1)
+            before = Resources(1, 50)
+            self.assertEqual(before.week, "2026-12-28")
+            now = reset
+            self.assertEqual(weekly.weekly_reset_date(), "2027-01-04")
+            self.frames((1, "reward"), (3, "result"), (181, "unknown"))
+            with self.assertRaises(TimeoutError):
+                self.task._settle(WeeklyQueue(), before)
+            self.assertEqual(json.loads(self.claims.read_bytes()), {"cn:": before.week})
+            self.assertFalse(weekly.weekly_claims_exhausted(self.task))
+
+    def test_last_claim_can_be_confirmed_on_the_board_without_a_result_screen(self):
+        self.frames((1, "reward"), (3, "empty"))
+        self.assertEqual(self.task._settle(WeeklyQueue(), Resources(1, 50)), WeeklyQueue(cursor=1))
+        self.assertEqual(json.loads(self.claims.read_bytes()), {"cn:": weekly.weekly_reset_date()})
+
+    def test_saved_claims_follow_server_and_account_until_monday_reset(self):
+        reset = datetime(2027, 1, 3, 20, tzinfo=UTC)
+        with patch.object(weekly, "datetime") as clock:
+            clock.now.side_effect = lambda zone: now.astimezone(zone)
+            now = reset - timedelta(days=5)
+            with self.task.use_account(AccountScope("a")):
+                self.frames((1, "empty"), (2, "empty"), (3, "main"))
+                self.task.run()
+            now = reset - timedelta(seconds=1)
+            restarted = make_task()
+            with restarted.use_account(AccountScope("b")):
+                self.assertFalse(weekly.weekly_claims_exhausted(restarted))
+                restarted._record_exhausted(weekly.weekly_reset_date())
+            with restarted.use_account(AccountScope("a")):
+                self.assertTrue(weekly.weekly_claims_exhausted(restarted))
+                window = restarted.executor.device_manager.hwnd_window
+                window.exe_full_path = "AzurPromiliaJP.exe"
+                self.assertFalse(weekly.weekly_claims_exhausted(restarted))
+                window.exe_full_path = "AzurPromilia.exe"
+                now = reset
+                self.assertFalse(weekly.weekly_claims_exhausted(restarted))
 
     def test_retry_claim_and_return_advance_exactly_once(self):
         self.frames(
@@ -350,3 +524,4 @@ class WeeklyFlowTests(unittest.TestCase):
         task.run()
         self.assertEqual([c.args[0].group for c in task._enter.call_args_list], [1, 2, 2])
         self.assertEqual(task._leave.call_count, 2)
+        self.assertFalse(self.claims.exists())
