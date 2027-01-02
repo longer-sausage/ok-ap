@@ -1080,6 +1080,17 @@ class TestChiyoActions(unittest.TestCase):
         lobby = read("lobby")
         self.assertEqual(task._lobby(lobby, lobby)[0], "done")
 
+    def test_claimed_reward_status_is_not_clicked(self):
+        ocr = ONNXPaddleOcr(logger=logging.getLogger(__name__), use_angle_cls=False, use_npu=False, use_openvino=True)
+        task = task_with_mocks(ocr, size=(1920, 1080))
+        task.lang = get_lang_accessor("zh_CN")
+        task._progress_reset()
+        task._stable = Mock(return_value=True)
+        frame = read("cn_rewards_claimed")
+        view = cv2.resize(frame, (800, 450), interpolation=cv2.INTER_AREA)
+        self.assertTrue(ui.ending_rewards(view))
+        self.assertEqual(task._lobby(frame, view)[0], "close_rewards")
+
     def test_confirm_actions_delegate_to_handle_confirm(self):
         task = task_with_mocks()
         task.is_loading_screen = Mock(return_value=False)

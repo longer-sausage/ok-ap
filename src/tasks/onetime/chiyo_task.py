@@ -396,7 +396,10 @@ class ChiyoTask(BaseGameTask):
         if ui.ending_rewards(view):
             if not self._stable("ending_rewards", 1.25):
                 return None
-            if found := self._read(frame, (287, 289, 648, 357), "claim"):
+            # The grey 已领取 status below the cards can be OCR'd as a lone
+            # 领取 (已 is often split off and dropped).  Only the reward cards
+            # above that status strip contain actionable claim buttons.
+            if found := self._read(frame, (287, 289, 648, 340), "claim"):
                 self.pending_reward = True
                 self.ending_rewards_verified = False
                 return "ending_reward", self._center(found[0])
