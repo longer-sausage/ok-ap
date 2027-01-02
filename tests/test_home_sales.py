@@ -215,6 +215,8 @@ class HomeSalesTests(_Storage):
 
         def loop(time_out, *, raise_if_time_out=True):
             for frame in sequence:
+                if frame is ...:  # 本次截图循环超时，后续循环从下一帧继续。
+                    break
                 self.now += interval
                 yield frame
             if isinstance(raise_if_time_out, BaseException):
@@ -529,6 +531,165 @@ class HomeSalesTests(_Storage):
         self.assertEqual(self.sales.last_sold, {})
         self.assertFalse(self.pending.exists())
         self.assertEqual(self.task.queue_context.pending_review, "")
+
+    def test_extra_stack_after_submit_reopens_from_home_and_rebuilds_original_cart(self):
+        home = self.unknown.copy()
+        loading = self.max_pair.copy()
+        self.task.is_loading_screen.side_effect = lambda frame: frame is loading
+        self.task._ui_page_appear_in_frame.side_effect = lambda page, frame: page is page_home and frame is home
+        self.replay(
+            *[self.max_start] * 4,
+            *[self.max_first] * 3,
+            self.max_pair,  # 点击出售后，原箱里又多了一堆货品。
+            ...,
+            self.unknown,
+            None,
+            self.max_pair,
+            loading,
+            self.max_pair,
+            self.max_pair,
+            self.unknown,
+            home,
+            home,
+            home,
+            None,
+            home,
+            self.unknown,
+            None,
+            home,
+            *[self.max_start] * 4,
+            *[self.max_first] * 3,
+            *[self.done] * 3,
+        )
+
+        def weekly(task, image):
+            return (12125, 10_000_000) if np.shares_memory(image, self.done) else _weekly(task, image)
+
+        with patch("src.home.sales._weekly", side_effect=weekly), patch.object(market, "begin_sale") as begin:
+            self.assertEqual(self.sales.sell_max([9002901]), 12125)
+        self.assertEqual(self.task.send_key.call_args_list, [call("esc")] * 3)
+        select_and_submit = [(855, 322), (1582, 875)]
+        self.assertEqual(self.inputs, select_and_submit + [(270, 860)] * 3 + select_and_submit)
+        self.assertEqual(self.sales.last_sold, {9002901: 485})
+        begin.assert_not_called()
+
+    def test_refresh_after_credit_checks_original_sale_without_repacking_even_at_weekly_limit(self):
+        self.task.queue_context = Mock(pending_review="")
+        self.replay(
+            *[self.empty] * 4,
+            self.panel,
+            *[self.one] * 3,
+            self.unknown,
+            ...,
+            self.prompt_checked,
+            self.claim,
+            self.board,  # 已经在上一层，不再按 Esc。
+            self.board,
+            *[self.done] * 7,
+        )
+
+        def weekly(task, image):
+            return (10_000_000 if np.shares_memory(image, self.done) else 9_999_980, 10_000_000)
+
+        with (
+            patch("src.home.sales._weekly", side_effect=weekly),
+            patch.object(market, "finish_sale", wraps=market.finish_sale) as finish,
+        ):
+            self.assertEqual(self.sales.sell({9002901: 1}), 20)
+        self.assertEqual(
+            self.inputs,
+            [(855, 322), (1515, 732), (1582, 875), FeatureList.confirm_button_2.value, (91, 950)],
+        )
+        self.task.send_key.assert_not_called()
+        self.task.handle_claim_popup.assert_called_once()
+        self.assertTrue(market.weekly_full("jp:"))
+        finish.assert_called_once_with("jp:")
+        self.assertEqual(self.sales.last_sold, {9002901: 1})
+        self.assertEqual(self.task.queue_context.pending_review, "")
+        market.check_pending("jp:")
+
+    def test_selection_pre_submit_and_post_submit_timeouts_share_one_refresh_per_sale(self):
+        selection = [*[self.empty] * 4, self.panel, self.one]
+        for phase, ending in (("selection", []), ("before", [self.one]), ("after", [self.one] * 3)):
+            with self.subTest(phase=phase):
+                self.inputs.clear()
+                self.task.send_key.reset_mock()
+                self.replay(
+                    *selection[:-1],
+                    *ending,
+                    self.unknown,
+                    ...,
+                    self.twelve,
+                    self.board,
+                    self.board,
+                    *selection,
+                    self.one,
+                    self.one,
+                    *[self.done] * 3,
+                )
+                with patch.object(market, "begin_sale", wraps=market.begin_sale) as begin:
+                    self.assertEqual(self.sales.sell({9002901: 1}), 25)
+                begin.assert_called_once_with("jp:", self.single.items, 25, weekly_before=0)
+                self.task.send_key.assert_called_once_with("esc")
+                add = [(855, 322), (1515, 732)]
+                submit = [(1582, 875)]
+                self.assertEqual(self.inputs, add + (submit if phase == "after" else []) + [(91, 950)] + add + submit)
+                market.check_pending("jp:")
+
+    def test_second_timeout_preserves_original_fixed_sale_without_another_refresh(self):
+        self.task.queue_context = Mock(pending_review="")
+        self.replay(
+            *[self.empty] * 4,
+            self.panel,
+            *[self.one] * 3,
+            ...,
+            self.twelve,
+            self.board,
+            self.board,
+            *[self.empty] * 4,
+            self.panel,
+            *[self.one] * 3,
+            ...,
+            self.twelve,
+        )
+        with self.assertRaisesRegex(HomeReadError, "verify sale proceeds"):
+            self.sales.sell({9002901: 1})
+        self.task.send_key.assert_called_once_with("esc")
+        self.assertEqual(self.inputs.count((1582, 875)), 2)
+        self.assertFalse(self.sales.last_sold)
+        self.assertTrue(self.task.queue_context.pending_review)
+        with self.assertRaises(HomeReadError):
+            market.check_pending("jp:")
+
+    def test_refreshed_inventory_or_unrelated_credit_does_not_replace_submitted_stack(self):
+        for case, reopened in (("stock changed from 485 to 486", self.maximum), ("credited only 25", self.done)):
+            with self.subTest(case=case):
+                self.inputs.clear()
+                self.replay(
+                    *[self.max_start] * 4,
+                    *[self.max_first] * 3,
+                    ...,
+                    self.max_pair,
+                    self.board,
+                    self.board,
+                    *[reopened] * 7,
+                )
+                with self.assertRaises(HomeReadError):
+                    self.sales.sell_max([9002901])
+                self.assertEqual(self.inputs, [(855, 322), (1582, 875), (91, 950)])
+                self.assertFalse(self.sales.last_sold)
+                self.assertFalse(self.pending.exists())
+
+    def test_interrupt_returning_from_unverified_sale_keeps_pending_and_skips_reentry(self):
+        self.replay(*[self.empty] * 4, self.panel, *[self.one] * 3, ..., self.twelve, self.board, self.board)
+        self.task.send_key.side_effect = InterruptedError
+        with self.assertRaises(InterruptedError):
+            self.sales.sell({9002901: 1})
+        self.task.send_key.assert_called_once_with("esc")
+        self.assertEqual(self.inputs, [(855, 322), (1515, 732), (1582, 875)])
+        self.assertFalse(self.sales.last_sold)
+        with self.assertRaises(HomeReadError):
+            market.check_pending("jp:")
 
     def test_max_switches_to_custom_and_only_caches_confirmed_weekly_credit(self):
         limit = 10_000_000
