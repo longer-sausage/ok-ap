@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from itertools import product
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from src.data.home_orders import FOOD_PRIORITIES, TERMINAL_RECIPES, output_ids
 from src.data.home_recipes import FORGING_RECIPES_BY_ID
 from src.home.terminal import (
+    _FILE_LOCK,
     CONSUMERS,
     HomeTerminal,
     RevisionChanged,
@@ -34,6 +36,28 @@ class LedgerTests(unittest.TestCase):
     def start(self, item, runs, cost, eta=100):
         recipe = FORGING_RECIPES_BY_ID[7] if item == 50045 else TERMINAL_RECIPES[item]
         return self.t.confirm_start(self.t.read()["revision"], item, recipe, recipe.buildings[0], runs, cost, eta)
+
+    def test_shared_file_lock_only_covers_read_and_replace(self):
+        self.scan({300000: 3})
+
+        def check_lock(operation, *, held):
+            def checked(*args, **kwargs):
+                self.assertEqual(_FILE_LOCK.locked(), held, operation.__name__)
+                return operation(*args, **kwargs)
+
+            return checked
+
+        with (
+            patch.object(Path, "read_bytes", check_lock(Path.read_bytes, held=True)),
+            patch.object(os, "replace", check_lock(os.replace, held=True)),
+            patch.object(os, "fsync", check_lock(os.fsync, held=False)),
+            patch.object(json, "loads", check_lock(json.loads, held=False)),
+            patch.object(json, "dumps", check_lock(json.dumps, held=False)),
+        ):
+            self.assertEqual(HomeTerminal("B").read()["revision"], 0)
+            with self.t.execution() as revision:
+                self.assertFalse(_FILE_LOCK.locked())
+                self.t.add_request(350000, 1, revision=revision)
 
     def test_fifo_all_six_position_streams(self):
         for events in product(range(-2, 3), repeat=6):
