@@ -49,7 +49,7 @@ class WeeklyQueueEditor(ConfigEditor):
             self.update_value()
 
     def _save(self, queue):
-        if not self.task.running and self.queue == WeeklyQueue.load(self.config.get(self.key)):
+        if not getattr(self.task, "running", False) and self.queue == WeeklyQueue.load(self.config.get(self.key)):
             self.update_config(queue.dump())
         self.update_value()
 

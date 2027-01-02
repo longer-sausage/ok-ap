@@ -57,6 +57,12 @@
     "ja_JP": "週次ボスが登録されていません。",
     "ko_KR": "주간 보스 대기열이 비어 있습니다."
   },
+  "在「委托每日」前按周本队列挑战。领奖次数用完后，自动跳过至北京时间下周一 04:00。": {
+    "zh_TW": "在「每日委託」前依週本佇列挑戰。領獎次數用完後，自動略過至台北時間下週一 04:00。",
+    "en_US": "Run the weekly boss queue before Commission Daily. Once all rewards are claimed, skip weekly bosses until Monday at 04:00 (UTC+8).",
+    "ja_JP": "デイリー依頼の前に、設定した順番で週次ボスに挑戦します。報酬の受け取り回数を使い切ると、次の月曜 05:00（日本時間）までスキップします。",
+    "ko_KR": "의뢰 데일리 전에 설정한 순서대로 주간 보스에 도전합니다. 보상 수령 횟수를 모두 사용하면 다음 월요일 05:00(한국 시간)까지 건너뜁니다."
+  },
   "已中止": {
     "zh_TW": "已中止",
     "en_US": "Stopped",
@@ -144,6 +150,12 @@
     "en_US": "Stopped because there are no weekly claims left or stamina is too low.",
     "ja_JP": "今週の残り回数またはスタミナが不足しているため、挑戦を終了しました。",
     "ko_KR": "이번 주 남은 횟수 또는 체력이 부족해 도전을 중단했습니다."
+  },
+  "本周领奖次数已用完，跳过自动周本。": {
+    "zh_TW": "本週領獎次數已用完，略過自動週本。",
+    "en_US": "Skipping Weekly Bosses because all rewards have been claimed this week.",
+    "ja_JP": "今週の報酬の受け取り回数を使い切ったため、週次ボス自動挑戦をスキップします。",
+    "ko_KR": "이번 주 보상 수령 횟수를 모두 사용해 주간 보스 자동 도전을 건너뜁니다."
   },
   "每个账号执行一轮，最后按需等待制作和出售完成。": {
     "zh_TW": "每個帳號執行一輪，最後視需要等待製作和出售完成。",

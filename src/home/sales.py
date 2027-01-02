@@ -4,7 +4,6 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
-from src.account.store import account_key
 from src.data.home_orders import BACKPACK_ITEMS, SALE_PRICES, MarketEvent
 from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market, optimization
@@ -12,6 +11,7 @@ from src.home.reading import HomeReadError, item_name, recognize
 from src.image import home_sales as view
 from src.image.home_items import reference_frame
 from src.image.stability import RegionSettle
+from src.tasks.account_session import server_account_key
 
 # 国服和日服的 HOME_EXCHANGE_SELL_LIMIT。卡片单价最多五位，末单溢出不足一件。
 WEEKLY_LIMIT = 10_000_000
@@ -170,10 +170,7 @@ class HomeSales:
                 next_input = task.active_time() + 0.6
 
     def account(self) -> str:
-        window = getattr(self.task.executor.device_manager, "hwnd_window", None)
-        exe = str(getattr(window, "exe_full_path", "")).lower()
-        server = "jp" if exe.endswith("azurpromiliajp.exe") else "cn"
-        return f"{server}:{account_key(self.task.current_account_id)}"
+        return server_account_key(self.task)
 
     def market(self) -> MarketEvent:
         """读取当期全部涨价物品。同一账号命中当期缓存时不操作游戏。"""
