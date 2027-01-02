@@ -12,6 +12,8 @@
   Windows x64 的 CPython 3.12 wheel 含 Python 源码和 `ok/_bin/` 下的原生扩展。
   可直接查阅 `.venv/Lib/site-packages/ok/`，也可下载后解压离线查阅
   （`uv run --locked --with pip python -m pip download ok-script==3.0.36 --no-deps`）。
+- 需要操作游戏时，优先使用 ok-script 的 MCP。
+  使用该 MCP 时，**必须以管理员权限启动一个新的 MCP 进程**。
 - 测试：`run_tests.ps1`（经 `uv run`）或
   `uv run python -m unittest discover -s tests`。
   ⚠️ **不要用 `python -m ok.test.RunTests`**：它在跑完测试后会在
