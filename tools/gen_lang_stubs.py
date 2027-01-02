@@ -29,6 +29,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from src.core.commission_ocr import inventory_ocr  # noqa: E402
 from src.core.i18n import DEFAULT_LOCALE, SUPPORTED_LOCALES  # noqa: E402
 
 LANG_ROOT = REPO_ROOT / "assets" / "lang"
@@ -111,6 +112,8 @@ def main() -> int:
             print(f"[warn] 跳过非法模块名: {f.name}")
             failed = True
             continue
+        if f.stem == "commission":
+            data.update(inventory_ocr(LANG_ROOT, data))
         modules.append((f.stem, data))
 
     if not modules:

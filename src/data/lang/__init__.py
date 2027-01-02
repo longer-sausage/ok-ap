@@ -5,6 +5,7 @@ from pathlib import Path
 
 import json5
 
+from src.core.commission_ocr import inventory_ocr
 from src.core.i18n import SUPPORTED_LOCALES as UI_LOCALES
 
 from ._lang_typed import _LangAccessorTyped
@@ -192,6 +193,15 @@ class LangAccessor(_LangAccessorTyped):
                 value = next((locale_dict[loc] for loc in SUPPORTED_LOCALES if loc in locale_dict), None)
             if value is not None:
                 result[key] = value
+
+        # 库存词只用于简中国服，不向其他语言回退，也不参与跨服选关。
+        if module_name == "commission" and primary_locale == "zh_CN":
+            try:
+                inventory = inventory_ocr(lang_root, raw_data)
+            except (OSError, ValueError):
+                # 缺少有效库存词时保留普通委托，不影响选关。
+                return LangModule(result, raw_data)
+            result.update({key: entry[primary_locale] for key, entry in inventory.items()})
 
         return LangModule(result, raw_data)
 

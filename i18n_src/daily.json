@@ -21,6 +21,12 @@
     "ja_JP": "中断時のタスク:",
     "ko_KR": "중단 시 작업:"
   },
+  "仅限本地国服简体中文界面的银光闪闪。先用现有体力，单倍也不够时优先使用一份限时原初水滴。不购买。": {
+    "zh_TW": "僅限本機中國大陸服簡體中文介面的銀光閃閃。先用現有體力，單倍也不夠時優先使用一份限時原初水滴。按日活所需次數結算，不購買。",
+    "en_US": "Local CN client with Simplified Chinese UI, Silver Glimmer only. Use existing stamina first. If a single claim is unaffordable, use one stored drop, expiring first. Stop at the daily target. No purchases.",
+    "ja_JP": "ローカルの中国本土版・簡体字中国語UIの銀の輝きのみ。等倍分のスタミナが足りない場合のみ、期限付きの回復薬を優先して1個使います。デイリー目標を超える周回や購入は行いません。",
+    "ko_KR": "중국 본토 로컬 클라이언트와 중국어 간체 UI에서 은빛 반짝임만 지원합니다. 1회분 스태미나가 부족할 때만 기한이 있는 회복약부터 한 개씩 사용합니다. 일일 목표에 맞춰 정산하며 구매하지 않습니다."
+  },
   "从委托进入往厄残影，沿用游戏内的难度和队伍。请先解锁自动战斗。领取奖励后轮到下一项，挑战失败时保留当前项。": {
     "zh_TW": "從委託進入往厄殘影，沿用遊戲內的難度和隊伍。請先解鎖自動戰鬥。領取獎勵後輪到下一項，挑戰失敗時保留目前項目。",
     "en_US": "Opens weekly bosses from Commissions using the difficulty and team set in the game. Unlock auto battle first. Claiming a reward advances the queue. A defeat keeps the current boss next.",
@@ -62,6 +68,12 @@
     "en_US": "Run the weekly boss queue before Commission Daily. Once all rewards are claimed, skip weekly bosses until Monday at 04:00 (UTC+8).",
     "ja_JP": "デイリー依頼の前に、設定した順番で週次ボスに挑戦します。報酬の受け取り回数を使い切ると、次の月曜 05:00（日本時間）までスキップします。",
     "ko_KR": "의뢰 데일리 전에 설정한 순서대로 주간 보스에 도전합니다. 보상 수령 횟수를 모두 사용하면 다음 월요일 05:00(한국 시간)까지 건너뜁니다."
+  },
+  "委托结算尚未核对，请检查体力和日活进度。": {
+    "zh_TW": "委託結算尚未核對，請檢查體力和日活進度。",
+    "en_US": "Commission not verified. Check stamina and daily activity.",
+    "ja_JP": "依頼の精算が未確認です。スタミナと活躍度を確認してください。",
+    "ko_KR": "의뢰 정산이 확인되지 않았습니다. 스태미나와 일일 활약도를 확인하세요."
   },
   "已中止": {
     "zh_TW": "已中止",
@@ -121,6 +133,12 @@
     "zh_TW": "依序領取郵件、每日驚喜盒、日常活躍、每週活躍、大月卡任務及大月卡獎勵。",
     "ja_JP": "メール、デイリーサプライズボックス、デイリーとウィークリーの活躍度報酬、月間カードのミッション報酬と特典を順に受け取ります。"
   },
+  "无法确认日活目标，已停止委托。": {
+    "zh_TW": "無法確認日活目標，已停止委託。",
+    "en_US": "Could not verify the daily target. Commissions stopped.",
+    "ja_JP": "デイリー目標を確認できないため、依頼を停止しました。",
+    "ko_KR": "일일 목표를 확인할 수 없어 의뢰를 중지했습니다."
+  },
   "未处理任务:": {
     "zh_TW": "未處理任務:",
     "en_US": "Unprocessed tasks:",
@@ -162,6 +180,12 @@
     "en_US": "Run once per account. If enabled, wait for crafting and sales to finish at the end.",
     "ja_JP": "各アカウントで1周ずつ実行し、設定に応じて最後に製作と売却の完了を待ちます。",
     "ko_KR": "계정마다 한 번씩 실행하고 설정에 따라 마지막에 제작과 판매가 끝날 때까지 기다립니다."
+  },
+  "每日体力不足时使用库存体力药": {
+    "zh_TW": "每日體力不足時使用庫存體力藥",
+    "en_US": "Use stored stamina items for daily commissions",
+    "ja_JP": "デイリーでスタミナが足りない場合に所持回復薬を使用",
+    "ko_KR": "일일 의뢰 스태미나 부족 시 보유 회복약 사용"
   },
   "每日收菜": {
     "zh_TW": "每日收菜",
@@ -216,6 +240,12 @@
     "en_US": "Check whether the last reward was claimed, then select the next boss.",
     "ja_JP": "前回の報酬の受け取り状況を確認してから、次に挑戦するボスを選択してください。",
     "ko_KR": "이전 보상 수령 여부를 확인한 후 다음에 도전할 보스를 선택하세요."
+  },
+  "请核对委托体力和道具库存，已停止自动操作。": {
+    "zh_TW": "請核對委託體力和道具庫存，已停止自動操作。",
+    "en_US": "Automation stopped. Check stamina and item stock.",
+    "ja_JP": "自動操作を停止しました。スタミナと所持数を確認してください。",
+    "ko_KR": "자동 조작을 중지했습니다. 스태미나와 보유 수량을 확인하세요."
   },
   "选择委托": {
     "zh_TW": "選擇委託",
