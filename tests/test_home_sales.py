@@ -210,12 +210,12 @@ class HomeSalesTests(_Storage):
 
         self.task.click = Mock(side_effect=record_click)
 
-    def replay(self, *frames):
+    def replay(self, *frames, interval=0.7):
         sequence = iter(frames)
 
         def loop(time_out, *, raise_if_time_out=True):
             for frame in sequence:
-                self.now += 0.7
+                self.now += interval
                 yield frame
             if isinstance(raise_if_time_out, BaseException):
                 raise raise_if_time_out
@@ -278,6 +278,11 @@ class HomeSalesTests(_Storage):
         self.assertIsNone(self.task.confirm_dialog_action(self.unknown))
         self.assertEqual(_weekly(self.task, self.empty), (0, 10000000))
         self.assertEqual(_weekly(self.task, self.done), (25, 10000000))
+
+    def test_scrolled_right_card_with_quantity_ending_in_four(self):
+        # 实机数量 6434。末位 4 的横画占满两行，数量牌最右侧仍有连续的深色底。
+        image = _layer(self.unknown, "scrolled_quantity", 1224, 480)
+        self.assertEqual(view.sale_cards(image), [view.SaleCard(1305, 485)])
 
     def test_empty_cart_ignores_title_but_requires_the_entire_total(self):
         empty = _layer(self.maximum, "zero_jp", 1531, 180)
@@ -707,11 +712,28 @@ class HomeSalesTests(_Storage):
     def test_scroll_retries_swallowed_input_reverses_only_on_visible_bounce(self):
         moving = self.empty.copy()
         moving[401:845, 690:1240] = 195
-        self.replay(*[self.empty] * 4, moving, self.empty, self.empty, self.unknown, None)
+        self.replay(*[self.empty] * 6, moving, self.empty, self.empty, self.unknown, None)
         with self.assertRaises(HomeReadError):
             self.sales._prepare({300000: 1})
-        self.assertEqual(self.task.scroll_relative.call_args_list, [call(0.46, 0.56, -10)] * 2 + [call(0.46, 0.56, 10)])
+        down = call(0.46, 0.56, -12, step=3, step_sleep=0.06)
+        up = call(0.46, 0.56, 12, step=3, step_sleep=0.06)
+        self.assertEqual(self.task.scroll_relative.call_args_list, [down, down, down, up])
         self.assertEqual(self.inputs, [])
+
+    def test_delayed_scroll_selects_only_the_settled_card_position(self):
+        moving = self.max_start.copy()
+        moving[255:875, 648:1310] = np.roll(moving[255:875, 648:1310], 127, axis=0)
+        self.replay(
+            *[self.reordered] * 6,  # 滚轮延迟，原页仍可见。
+            moving,
+            moving,  # 目标短暂出现在第二行，停稳后才到第一行。
+            *[self.max_start] * 3,
+            self.max_first,
+            interval=0.12,
+        )
+        self.assertEqual(self.sales._prepare({9002901}), _Sale({9002901: 485}, 12125, (0, 10_000_000), False))
+        self.task.scroll_relative.assert_called_once_with(0.46, 0.56, -12, step=3, step_sleep=0.06)
+        self.assertEqual(self.inputs, [(855, 322)])
 
     def test_market_rollover_before_open_cancels_sale_without_input(self):
         sales = HomeSales(self.task, expected_day=self.day())

@@ -432,7 +432,8 @@ class HomeSales:
                     if direction > 0:
                         break
                     direction = 1
-                task.scroll_relative(0.46, 0.56, direction * 10)
+                # 出售列表每行约 127 px。分四批翻约 403 px，给列表留出加载下一行的时间，避免整段回弹。
+                task.scroll_relative(0.46, 0.56, direction * 12, step=3, step_sleep=0.06)
             settle = RegionSettle(sample, task.active_time(), min_wait=0.55)
             next_input = task.active_time() + 0.25
         raise HomeReadError(f"Could not verify sale selection for {remaining}")
