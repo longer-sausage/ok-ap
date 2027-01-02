@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from src.char.base_char import BaseChar, SwitchPriority
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import (
     ActionStep,
     PerformResult,
@@ -21,7 +22,9 @@ from .behavior import BaseBehavior
 def _ready_skills(keys: str) -> tuple[ActionStep, ...]:
     """按顺序展开，执行到每一步时才检查对应技能。"""
     return tuple(
-        act_skill(key, uninterruptible=True, condition=lambda c, b, k=key: b.skill_ready(k), on_fail="skip")
+        act_skill(
+            key, interrupt_block=InterruptKind.ALL, condition=lambda c, b, k=key: b.skill_ready(k), on_fail="skip"
+        )
         for key in keys
     )
 
@@ -60,7 +63,7 @@ class RoleEndowBehavior(BaseBehavior):
         return act_custom(mark, on_fail="skip", name="mark_endow_buff")
 
     def _endow_heavy_step(self) -> ActionStep:
-        return act_hold(0.6, settle=0.25, uninterruptible=True)
+        return act_hold(0.6, settle=0.25, interrupt_block=InterruptKind.ALL)
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         return (
@@ -118,7 +121,7 @@ class RoleAmplifyBehavior(BaseBehavior):
         return (
             *_ready_skills("eq"),
             act_normal(4),
-            act_hold(0.85, settle=0.25, uninterruptible=True),
+            act_hold(0.85, settle=0.25, interrupt_block=InterruptKind.ALL),
             *_ready_skills("r"),
             self._amplify_buff_step(("e", "q", "r")),
             act_custom(self._emit_done, on_fail="skip", name="emit_amplify_ready"),
@@ -154,7 +157,7 @@ class RoleBreakBehavior(BaseBehavior):
         return (
             *_ready_skills("eq"),
             act_normal(3),
-            act_hold(0.8, settle=0.25, uninterruptible=True),
+            act_hold(0.8, settle=0.25, interrupt_block=InterruptKind.ALL),
             *_ready_skills("r"),
             act_custom(self._emit_done, on_fail="skip", name="emit_break_done"),
         )
@@ -203,7 +206,7 @@ class RoleBurstBehavior(RoleDPSBehavior):
         return (
             *_ready_skills("qre"),
             act_normal(4),
-            act_hold(0.75, settle=0.25, uninterruptible=True),
+            act_hold(0.75, settle=0.25, interrupt_block=InterruptKind.ALL),
             act_normal(4),
             act_custom(self._emit_done, on_fail="skip", name="emit_dps_done"),
         )
@@ -240,7 +243,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
             act_char(
                 "assault_opener",
                 condition=lambda c, b: b.turn_elapsed() < 1.5,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.ALL,
                 on_fail="retry",
                 name="assault_opener",
             ),
@@ -289,6 +292,7 @@ class RoleAssaultBehavior(RoleDPSBehavior):
     def op_assault_init(self) -> PerformResult:
         if not self.state.policy.track_timers or self.FIELD_DURATION - self.turn_elapsed() <= 0:
             return PerformResult.COMPLETE
+        self._assault_combo_step = 0
         attack_key = ("action", self.index, "attack_cd")
         heavy_key = ("action", self.index, "heavy_cd")
         self.timers.cancel(attack_key)
@@ -313,8 +317,9 @@ class RoleAssaultBehavior(RoleDPSBehavior):
         frame = self._step_frame
         for key, timer_key in skill_keys.items():
             if frame is not None and not self.timers.is_active(timer_key) and self.skill_ready(key, frame=frame):
-                with self.uninterruptible():
+                with self.uninterruptible(InterruptKind.ALL):
                     self.cast_skill(key)
+                self._assault_combo_step = 0
                 self.timers.set(timer_key, self.SKILL_CHECK_INTERVAL)
                 if not self._can_continue():
                     return PerformResult.RETRY
@@ -329,14 +334,20 @@ class RoleAssaultBehavior(RoleDPSBehavior):
             return PerformResult.COMPLETE
 
         if not self.timers.is_active(heavy_key):
-            with self.uninterruptible():
+            with self.uninterruptible(InterruptKind.ALL):
                 ok = self.hold_attack(self.HEAVY_DOWN_TIME)
             if not ok:
                 return PerformResult.RETRY
+            self._assault_combo_step = 0
             self.timers.set(heavy_key, self.HEAVY_CYCLE_INTERVAL)
-        elif not self.normal_attack(interval=0):
-            return PerformResult.RETRY
-        self.timers.set(attack_key, self.ATTACK_STEP_INTERVAL)
+            next_interval = self.ATTACK_STEP_INTERVAL
+        else:
+            if not self.normal_attack(interval=0):
+                return PerformResult.RETRY
+            step = getattr(self, "_assault_combo_step", 0)
+            next_interval = self.char.attack_interval_for(step)
+            self._assault_combo_step = step + 1
+        self.timers.set(attack_key, next_interval)
         self._enqueue_assault_tick_if_remaining()
         return PerformResult.COMPLETE
 

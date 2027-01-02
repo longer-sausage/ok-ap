@@ -205,14 +205,13 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
             nonlocal e_confirmed
             if not self.skill_ready("e") or not self._needs_e():
                 return True
-            result = self.cast_skill_once("e")
-            e_confirmed = result is SkillCastResult.CONFIRMED
-            return result.sent
+            # 源千代 E 仅 1 层充能，用 cast_skill 持续重试直到确认进入冷却，避免入场星携技 2.35s 后摇吞键。
+            e_confirmed = self.cast_skill("e")
+            return e_confirmed
 
         steps = [
             act_custom(
                 warmup_e,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="chiyo_warmup_e",
@@ -245,7 +244,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 and (self._fire() or 0) < max_before_heavy
                 and (prefix == "open" or c.state.boss.broken)
             ),
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             on_fail="skip",
             name=f"chiyo_{prefix}_heavy",
@@ -300,7 +298,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                     "cast_r",
                     quick_swap=quick_swap,
                     condition=lambda c, b: self._burst_active() and b.skill_ready("r"),
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="chiyo_refill_r",
@@ -346,7 +343,6 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
                 "cast_r",
                 quick_swap=quick_swap,
                 condition=use_r,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="chiyo_r",
@@ -448,6 +444,7 @@ class MinamotoChiyoBehavior(RoleBurstBehavior):
 class MinamotoChiyo(RoleBurst):
     behavior_cls = MinamotoChiyoBehavior
     display_name = "源千代"
+    ATTACK_STEP_INTERVALS = (0.22, 0.78, 0.41, 0.78, 0.78)
     defer_opening = True
     MAX_FIRE = MinamotoChiyoBehavior.MAX_FIRE
     FIRE_READ_GRACE = MinamotoChiyoBehavior.FIRE_READ_GRACE

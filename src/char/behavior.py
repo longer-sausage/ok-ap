@@ -117,6 +117,10 @@ class BaseBehavior:
         """破防瞬间是否在场持有高价值破防尾拍（如易伤/星决 R），可暂缓默认破防抢占。"""
         return False
 
+    def defer_break_shield(self) -> bool:
+        """在场角色正处于不可被 F 破防打断的重击/收招窗口时返回 True，等完成或切人后再破防。"""
+        return False
+
     @property
     def is_current_char(self) -> bool:
         return self.combat.get_current_char() is self.char
@@ -250,7 +254,7 @@ class BaseBehavior:
         if still_current is not None and not still_current():
             return PerformResult.RETRY
 
-        guard = self.uninterruptible(step.interrupt_block) if step.uninterruptible else nullcontext()
+        guard = self.uninterruptible(step.interrupt_block) if step.interrupt_block else nullcontext()
         with guard:
             ok: PerformResult | bool | None
             if step.kind == "normal":
@@ -393,6 +397,23 @@ class BaseBehavior:
     def skill_ready(self, key: str, *, frame=None) -> bool:
         return self.char.skill_ready(key, frame=frame)
 
+    def read_skill_state(self, key: str, *, frame=None) -> bool | None:
+        """读取技能三态：True=就绪，False=有效在场帧确认未就绪，None=取帧失败或已切出。"""
+        if (
+            type(self).skill_ready is BaseBehavior.skill_ready
+            and "skill_ready" not in self.__dict__
+            and type(self.char).skill_ready is BaseChar.skill_ready
+            and "skill_ready" not in self.char.__dict__
+        ):
+            return self.char.skill_state(key, frame=frame)
+        if not (self.state.active and self.is_current_char and self.state.hud_visible):
+            return None
+        if self.skill_ready(key, frame=frame):
+            return True
+        if not (self.state.active and self.is_current_char and self.state.hud_visible):
+            return None
+        return False
+
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
         result = self.char.cast_skill_once(key, settle=settle)
         if result is SkillCastResult.CONFIRMED:
@@ -441,8 +462,17 @@ class BaseBehavior:
             self._confirmed_skills[key] = self.clock.now
         return ok
 
-    def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
-        return self.char.normal_attack(count, interval=interval, down_time=down_time)
+    def normal_attack(
+        self,
+        count: int = 1,
+        *,
+        interval: float | None = None,
+        down_time: float | None = None,
+        start_segment: int = 0,
+    ) -> bool:
+        if start_segment == 0:
+            return self.char.normal_attack(count, interval=interval, down_time=down_time)
+        return self.char.normal_attack(count, interval=interval, down_time=down_time, start_segment=start_segment)
 
     def hold_attack(
         self,

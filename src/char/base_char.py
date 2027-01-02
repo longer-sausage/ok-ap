@@ -52,6 +52,8 @@ class BaseChar:
     defer_opening = False
     ATTACK_DOWN_TIME = 0.045
     ATTACK_INTERVAL = 0.28
+    # 按解包普攻各段时长（扣除 0.12s 预输入余量）排列的每段点击间隔；为空时回退 ATTACK_INTERVAL。
+    ATTACK_STEP_INTERVALS: tuple[float, ...] = ()
 
     def __init__(
         self,
@@ -65,6 +67,7 @@ class BaseChar:
         self.char_name = char_name or self.__class__.__name__
         self.confidence = float(confidence)
         self.logger = Logger.get_logger(self.name)
+        self._last_cast_press_time: float = -1.0
 
     @property
     def task(self) -> BaseGameTask:
@@ -152,23 +155,28 @@ class BaseChar:
         until = self.task.active_time() + duration
         return any(self.task.active_time() >= until for _ in self.action_frames(duration + 1.0))
 
-    def skill_ready(self, key: str, *, frame=None) -> bool:
-        """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
+    def skill_state(self, key: str, *, frame=None) -> bool | None:
+        """查询 R/E/Q 就绪状态；未取得有效在场帧或已切出时返回 None。"""
         if key not in ("r", "e", "q"):
             raise ValueError(f"Unknown skill: {key}")
         if frame is not None:
             visible, index, count = self.combat.team_manager.team_state(frame)
-            return (
+            if not (
                 self.state.active
                 and visible
                 and 0 <= index < count == len(self.combat.chars)
                 and index == self.index
                 and self.combat.chars[index] is self
-                and skill_ready(frame, key)
-            )
+            ):
+                return None
+            return bool(skill_ready(frame, key))
         for frame in self.action_frames(1.0):
-            return skill_ready(frame, key)
-        return False
+            return None if frame is None else bool(skill_ready(frame, key))
+        return None
+
+    def skill_ready(self, key: str, *, frame=None) -> bool:
+        """查询 R/E/Q。传入现有画面时只读取该帧，不会推进全队的识别状态。"""
+        return bool(self.skill_state(key, frame=frame))
 
     def cast_skill_once(self, key: str, *, settle: float = 0.35) -> SkillCastResult:
         """后端明确拒绝时重新检查角色。充能未熄灭时只报告已发送，避免多耗一层。"""
@@ -200,7 +208,10 @@ class BaseChar:
         last_press = None
         for frame in self.action_frames(5.0):
             if not self.skill_ready(key, frame=frame):
-                return last_press is not None
+                if last_press is not None:
+                    self._last_cast_press_time = last_press
+                    return True
+                return False
             now = self.task.active_time()
             if (last_press is None or now - last_press >= 0.22) and self.task.send_key(key) is not False:
                 last_press = now
@@ -212,24 +223,50 @@ class BaseChar:
         self.cast_skill("q")
         return burst_cast
 
-    def normal_attack(self, count: int = 1, *, interval: float | None = None, down_time: float | None = None) -> bool:
+    def attack_interval_for(self, segment: int) -> float:
+        """返回第 segment 段（0 起始）普攻的推荐点击间隔。"""
+        if self.ATTACK_STEP_INTERVALS:
+            return self.ATTACK_STEP_INTERVALS[segment % len(self.ATTACK_STEP_INTERVALS)]
+        return self.ATTACK_INTERVAL
+
+    def normal_attack(
+        self,
+        count: int = 1,
+        *,
+        interval: float | None = None,
+        down_time: float | None = None,
+        start_segment: int = 0,
+    ) -> bool:
         """按角色的攻击间隔发出指定段数，并等完末段的衔接窗口。"""
-        interval = self.ATTACK_INTERVAL if interval is None else interval
         down_time = self.ATTACK_DOWN_TIME if down_time is None else down_time
-        if not isinstance(count, int) or count < 0 or any(t < 0 or not isfinite(t) for t in (interval, down_time)):
+        if (
+            not isinstance(count, int)
+            or count < 0
+            or not isinstance(start_segment, int)
+            or start_segment < 0
+            or (interval is not None and (interval < 0 or not isfinite(interval)))
+            or down_time < 0
+            or not isfinite(down_time)
+        ):
             raise ValueError("Expected a nonnegative attack count and finite nonnegative timings")
         if not count:
             return True
+        step_intervals = [
+            self.attack_interval_for(start_segment + i) if interval is None else interval for i in range(count)
+        ]
+        total_budget = sum(iv + down_time for iv in step_intervals) + 2.0
         next_attack = self.task.active_time()
-        for _ in self.action_frames(count * (interval + down_time) + 2.0):
+        sent = 0
+        for _ in self.action_frames(total_budget):
             if self.task.active_time() < next_attack:
                 continue
             if self.task.click(down_time=down_time) is False:
                 continue
-            count -= 1
-            if not count:
-                return not interval or self.wait_action(interval)
-            next_attack = self.task.active_time() + interval
+            step_iv = step_intervals[sent]
+            sent += 1
+            if sent >= count:
+                return not step_iv or self.wait_action(step_iv)
+            next_attack = self.task.active_time() + step_iv
         return False
 
     def hold_attack(

@@ -71,7 +71,6 @@ class MetsaBehavior(RoleEndowBehavior):
         return (
             act_char(
                 "metsa_r",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
@@ -79,7 +78,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -87,7 +85,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_char(
                 "metsa_e",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e"),
                 on_fail="skip",
@@ -95,7 +92,6 @@ class MetsaBehavior(RoleEndowBehavior):
             ),
             act_char(
                 "metsa_heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: not b.has_shred_active(),
                 on_fail="retry",
@@ -119,6 +115,7 @@ class MetsaBehavior(RoleEndowBehavior):
 class Metsa(BaseChar):
     behavior_cls = MetsaBehavior
     display_name = "米砂"
+    ATTACK_STEP_INTERVALS = (0.46, 0.22, 0.78, 0.78)
     HEAVY_DOWN_TIME = MetsaBehavior.HEAVY_DOWN_TIME
     HEAVY_SETTLE_TIME = MetsaBehavior.HEAVY_SETTLE
     BUFF_DURATION = MetsaBehavior.BUFF_DURATION
@@ -141,7 +138,7 @@ class Metsa(BaseChar):
         if not self.skill_ready("r"):
             return True
         behavior = self.behavior
-        with self.combat.uninterruptible(InterruptKind.SWITCH):
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
             result = behavior.execute_char_op("metsa_r", {})
         if result is PerformResult.RETRY or not getattr(behavior, "_last_r_casted", False):
             return False
@@ -157,7 +154,7 @@ class Metsa(BaseChar):
         settle: float | None = None,
     ) -> bool:
         """长按重击：大范围聚怪、将场上蓝/绿球拉到身边吃满被动增伤，并直接挂上减防。"""
-        with self.combat.uninterruptible(InterruptKind.SWITCH):
+        with self.combat.uninterruptible(InterruptKind.PREEMPT):
             if (
                 self.behavior.execute_char_op("metsa_heavy", {"duration": duration, "settle": settle})
                 is PerformResult.RETRY

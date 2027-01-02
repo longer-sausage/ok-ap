@@ -46,8 +46,9 @@ class MapleBehavior(RoleAmplifyBehavior):
         )
 
     def op_maple_r(self) -> PerformResult:
-        if not self.skill_ready("r"):
-            if not self._timers.active(("char", self.index, "maple_r_used")):
+        ready = self.read_skill_state("r")
+        if ready is not True:
+            if ready is False and not self._timers.active(("char", self.index, "maple_r_used")):
                 self._timers.set(("char", self.index, "maple_r_used"), self.R_MISS_BACKOFF)
             return PerformResult.COMPLETE
         if self.cast_skill("r"):
@@ -86,14 +87,12 @@ class MapleBehavior(RoleAmplifyBehavior):
         return (
             act_char(
                 "maple_r",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 on_fail="skip",
                 name="maple_r",
             ),
             act_char(
                 "maple_heavy",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: not b.has_cat() and b.skill_ready("e"),
                 on_fail="skip",
@@ -101,7 +100,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_skill_once(
                 "q",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
@@ -109,7 +107,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_char(
                 "maple_e1",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.skill_ready("e") and not b.has_e2_window(),
                 on_fail="skip",
@@ -117,7 +114,6 @@ class MapleBehavior(RoleAmplifyBehavior):
             ),
             act_char(
                 "maple_e2",
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=lambda c, b: b.has_e2_window() and b.skill_ready("e"),
                 on_fail="skip",
@@ -143,6 +139,7 @@ class MapleBehavior(RoleAmplifyBehavior):
 class Maple(BaseChar):
     behavior_cls = MapleBehavior
     display_name = "枫糖"
+    ATTACK_STEP_INTERVALS = (0.22, 0.78, 0.22, 0.22, 0.22)
 
     def get_switch_priority(self, current_char: BaseChar | None = None) -> int:
         if self.state.timers.is_active(("char", self.index, "maple_e2")):

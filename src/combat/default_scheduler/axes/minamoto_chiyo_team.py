@@ -56,6 +56,10 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         self._phase = "cathbelle_open" if self._mode in _CATH_TEAMS else "chiyo_burst"
         self._luruka_break_r_active = False
         self._luruka_break_r_epoch: int | None = None
+        self._cath_break_r_active = False
+        self._cath_break_r_epoch: int | None = None
+        self._abby_break_r_active = False
+        self._abby_break_r_epoch: int | None = None
 
     @classmethod
     def matches(cls, combat: Combat, behaviors: dict[int, BaseBehavior]) -> bool:
@@ -94,56 +98,127 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 return ally.char
         return self._chiyo.char
 
+    def on_switch_out(self, char: BaseChar) -> None:
+        super().on_switch_out(char)
+        if (char.char_name == "Abby" and self._phase == "abby_break_pursuit") or (
+            char.char_name == "Cathbelle" and self._phase == "cathbelle_break_pursuit"
+        ):
+            self._phase = "chiyo_burst"
+
+    def _cath_break_pursuit_ready(self, c: Combat) -> bool:
+        if self._mode not in _CATH_TEAMS:
+            return False
+        cath_char = self.combat.has_char("Cathbelle")
+        cath_beh = self.behaviors.get(cath_char.index) if cath_char is not None else None
+        if not isinstance(cath_beh, CathbelleBehavior):
+            return False
+        return (
+            c.state.boss.broken
+            and cath_beh.pursuit_stacks() < 5
+            and self._cached_r_ready(c, cath_beh)
+            and cath_beh._estimated_mark_spend(2) >= 2
+        )
+
     def _setup_events(self) -> tuple[str, ...]:
         if self._mode in _CATH_TEAMS:
             code, _, _ = _CATH_TEAMS[self._mode]
             return (f"chiyo.{code}_chiyo_w1_done", f"chiyo.{code}_buff_ready")
         return ()
 
+    def _plan_abby_break_pursuit(self) -> tuple[ActionStep, ...]:
+        return (
+            act_char(
+                "cast_burst",
+                interrupt_block=InterruptKind.ALL,
+                condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
+                on_fail="skip",
+                name="chiyo_abby_break_r",
+            ),
+            self._finish_step(
+                "finish_chiyo.abby_break_pursuit_done",
+                (("chiyo.abby_break_pursuit_done", 8.0), ("role.break_done", 8.0)),
+            ),
+        )
+
+    def _plan_cathbelle_break_pursuit(self, code: str) -> tuple[ActionStep, ...]:
+        def _need_heavy3(c: Combat, b: BaseBehavior) -> bool:
+            assert isinstance(b, CathbelleBehavior)
+            return (
+                b._r_casted_for_heavy
+                and c.state.boss.broken
+                and b.pursuit_stacks() < b.PURSUIT_CAP
+                and b._estimated_mark_spend(2) >= 1
+            )
+
+        return (
+            act_char(
+                "cast_r_for_heavy",
+                interrupt_block=InterruptKind.ALL,
+                condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
+                on_fail="skip",
+                name="chiyo_cath_break_r",
+            ),
+            act_sleep(
+                CathbelleBehavior.ULT_AXE_LAND_DELAY,
+                condition=_need_heavy3,
+                name="chiyo_cath_break_axe_land",
+            ),
+            act_char(
+                "heavy_hold",
+                heavy_kind=3,
+                switch_cancel=True,
+                preserve_dark=False,
+                condition=_need_heavy3,
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                on_fail="skip",
+                name="chiyo_cath_break_heavy3",
+            ),
+            self._finish_step(
+                f"finish_chiyo.{code}_cath_break_pursuit_done",
+                ((f"chiyo.{code}_cath_break_pursuit_done", 8.0),),
+            ),
+        )
+
     def _plan_cathbelle_ult(self, code: str) -> tuple[ActionStep, ...]:
         steps: list[ActionStep] = []
         if code == "ck":
             steps.append(self._skill("q", "chiyo_ck_ult_q"))
-        preserved = False
-        skipped_ult_heavy = False
-
-        def _use_preserve_heavy2(c, b) -> bool:
-            nonlocal preserved, skipped_ult_heavy
-            if b._r_casted_for_heavy and b._would_spend_dark_below_2(cost=2) and b._has_poise_active():
-                skipped_ult_heavy = True
-                return True
-            if b._should_preserve_dark_for_chiyo_heavy3():
-                if b._has_poise_active():
-                    skipped_ult_heavy = True
-                    return True
-                preserved = True
-                return True
-            return False
-
         steps.extend(
             (
-                act_char("cast_r_for_heavy", uninterruptible=True, on_fail="skip", name="chiyo_cath_r"),
+                act_char("cast_r_for_heavy", interrupt_block=InterruptKind.ALL, on_fail="skip", name="chiyo_cath_r"),
                 act_sleep(
                     CathbelleBehavior.ULT_AXE_LAND_DELAY,
                     condition=lambda c, b: b._r_casted_for_heavy,
                     name="chiyo_axe_land",
                 ),
-                act_normal(4, condition=lambda c, b: not b._r_casted_for_heavy, on_fail="skip", name="chiyo_cath_n4"),
-                act_char(
-                    "heavy_hold",
-                    heavy_kind=3,
-                    uninterruptible=True,
-                    condition=lambda c, b: not _use_preserve_heavy2(c, b),
+                act_custom(
+                    lambda c, b: (
+                        b.char.wait_action(max(0.0, CathbelleBehavior.ENTRY_CANCEL_SETTLE - b.turn_elapsed()))
+                        if b.entry_triggered_this_turn() and b.turn_elapsed() < CathbelleBehavior.ENTRY_CANCEL_SETTLE
+                        else True
+                    ),
+                    condition=lambda c, b: (
+                        not b._r_casted_for_heavy
+                        and b.entry_triggered_this_turn()
+                        and b.turn_elapsed() < CathbelleBehavior.ENTRY_CANCEL_SETTLE
+                    ),
                     on_fail="skip",
-                    name="chiyo_cath_heavy3",
+                    name="chiyo_cath_entry_settle",
+                ),
+                act_normal(
+                    4,
+                    condition=lambda c, b: not b._r_casted_for_heavy,
+                    on_fail="skip",
+                    name="chiyo_cath_n4",
                 ),
                 act_char(
                     "heavy_hold",
-                    heavy_kind=2,
-                    uninterruptible=True,
-                    condition=lambda c, b: preserved and not skipped_ult_heavy,
+                    heavy_kind=3,
+                    switch_cancel=True,
+                    preserve_dark=False,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     on_fail="skip",
-                    name="chiyo_cath_heavy2_preserve",
+                    name="chiyo_cath_heavy3",
                 ),
                 self._finish_step(f"finish_chiyo.{code}_cath_ult_done", ((f"chiyo.{code}_cath_ult_done", 8.0),)),
             )
@@ -153,7 +228,15 @@ class MinamotoChiyoTeamAxis(TeamAxis):
     def _plan_cathbelle_open_or_break(self, code: str) -> tuple[ActionStep, ...]:
         breaking = self._phase == "cathbelle_break"
         stage = "break" if breaking else "open"
-        steps: list[ActionStep] = [self._skill("e", f"chiyo_cath_{stage}_e", require_ready=True)]
+        steps: list[ActionStep] = [
+            act_char(
+                "cast_e_for_heavy",
+                interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                condition=lambda c, b: b.skill_ready("e"),
+                on_fail="skip",
+                name=f"chiyo_cath_{stage}_e",
+            )
+        ]
         if breaking and code != "ck":
             steps.append(self._skill("q", "chiyo_cath_break_q", require_ready=True))
         events: tuple[tuple[str, float], ...] = (
@@ -161,30 +244,15 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             if breaking
             else ((f"chiyo.{code}_cath_open_done", 8.0),)
         )
-        skipped_heavy = False
-
-        def _should_skip_heavy(c, b) -> bool:
-            nonlocal skipped_heavy
-            if b._should_skip_break_heavy_for_chiyo():
-                skipped_heavy = True
-                return True
-            return False
-
         steps.extend(
             (
                 act_char(
                     "heavy_hold",
                     heavy_kind=2,
-                    uninterruptible=True,
-                    condition=lambda c, b: not _should_skip_heavy(c, b),
+                    preserve_dark=False,
+                    interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
                     on_fail="skip",
                     name=f"chiyo_cath_{stage}_heavy2",
-                ),
-                act_normal(
-                    2,
-                    condition=lambda c, b: skipped_heavy,
-                    on_fail="skip",
-                    name=f"chiyo_cath_{stage}_preserve_n2",
                 ),
                 self._finish_step(
                     f"finish_chiyo.{code}_cath_{stage}_done",
@@ -275,6 +343,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                 return None
 
             return (
+                TaskMethod(
+                    "chiyo.as_abby_break_pursuit",
+                    "Abby",
+                    lambda c, b: self._plan_abby_break_pursuit(),
+                    condition=lambda c, b: self._phase == "abby_break_pursuit",
+                    priority=15,
+                ),
                 TaskMethod("chiyo.as_abby", "Abby", setup),
                 TaskMethod("chiyo.as_starborn", "Starborn", setup),
                 TaskMethod(
@@ -294,6 +369,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                         and any(isinstance(a, RoleBreakBehavior) for a in self._allies_sorted())
                     ),
                     priority=10,
+                ),
+                TaskMethod(
+                    "chiyo.generic_abby_break_pursuit",
+                    "Abby",
+                    lambda c, b: self._plan_abby_break_pursuit(),
+                    condition=lambda c, b: self._phase == "abby_break_pursuit",
+                    priority=15,
                 ),
                 self._ally_method("chiyo.generic_ally"),
             )
@@ -347,6 +429,13 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             TaskMethod("chiyo.cath_luruka", "Luruka", lambda c, b: self._plan_luruka()),
             TaskMethod("chiyo.cath_starborn", "Starborn", lambda c, b: self._plan_starborn(setup=True)),
             TaskMethod(
+                "chiyo.cath_break_pursuit",
+                "Cathbelle",
+                lambda c, b: self._plan_cathbelle_break_pursuit(code),
+                condition=lambda c, b: self._phase == "cathbelle_break_pursuit",
+                priority=15,
+            ),
+            TaskMethod(
                 "chiyo.cath_ult",
                 "Cathbelle",
                 lambda c, b: self._plan_cathbelle_ult(code),
@@ -379,6 +468,7 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         buff_done = f"chiyo.{code}_{suffix}_done"
         ult = f"chiyo.{code}_cath_ult_done"
         broken = f"chiyo.{code}_cath_break_done"
+        break_pursuit = f"chiyo.{code}_cath_break_pursuit_done"
         setup = self._setup_events()
 
         warmup_replace = AxisRule(
@@ -386,7 +476,14 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             event=("boss.broken", w1, w2),
             switch=False,
             condition=lambda c, e: (
-                c.state.boss.broken and core.is_current_char and self._phase in ("chiyo_warmup_1", "chiyo_warmup_2")
+                c.state.boss.broken
+                and core.is_current_char
+                and self._phase in ("chiyo_warmup_1", "chiyo_warmup_2")
+                and not (
+                    self._cath_break_pursuit_ready(c)
+                    and (cath_char := self.combat.has_char("Cathbelle")) is not None
+                    and self._can_switch_to(c, cath_char)
+                )
             ),
             consume_events=("boss.broken", w2, *setup),
             action=lambda c, e: setattr(self, "_phase", "chiyo_burst"),
@@ -411,6 +508,14 @@ class MinamotoChiyoTeamAxis(TeamAxis):
             return self._phase != "chiyo_broken_extend" and not self._can_chiyo_stay_broken()
 
         specs: list[TransitionSpec] = [
+            TransitionSpec(
+                f"chiyo.{code}_break_pursuit_to_burst",
+                break_pursuit,
+                "Cathbelle",
+                "MinamotoChiyo",
+                phase="chiyo_burst",
+                priority=50,
+            ),
             TransitionSpec(
                 f"chiyo.{code}_open_to_w1",
                 open_done,
@@ -599,13 +704,117 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         on_field_rules: list[AxisRule] = []
         luruka_char = self.combat.has_char("Luruka") if self._mode == "cathbelle_luruka" else None
         luruka_beh = self.behaviors.get(luruka_char.index) if luruka_char is not None else None
+        cath_char = self.combat.has_char("Cathbelle") if cath else None
+        cath_beh = self.behaviors.get(cath_char.index) if cath_char is not None else None
+
+        def _cath_needs_break_pursuit(c: Combat) -> bool:
+            return self._cath_break_pursuit_ready(c)
+
+        def _cath_break_r_running(c: Combat) -> bool:
+            if not self._cath_break_r_active or cath_beh is None:
+                return False
+            scheduler = cast("DefaultScheduler", c.scheduler)
+            return (
+                cath_beh.is_current_char
+                and c.state.boss.broken
+                and self._cath_break_r_epoch == scheduler.epoch
+                and scheduler.has_queued_action("clear_chiyo_cath_break_r")
+            )
+
+        def _cath_pursuit_blocks_core(c: Combat) -> bool:
+            if not isinstance(cath_beh, CathbelleBehavior):
+                return False
+            if _cath_break_r_running(c):
+                return True
+            if self._phase == "cathbelle_break_pursuit" and cath_beh.is_current_char:
+                return True
+            return _cath_needs_break_pursuit(c) and (cath_beh.is_current_char or self._can_switch_to(c, cath_beh.char))
+
+        if isinstance(cath_beh, CathbelleBehavior):
+            code = _CATH_TEAMS[self._mode][0]
+
+            def _clear_cath_break_r(c: Combat, b: BaseBehavior) -> None:
+                self._cath_break_r_active = False
+                self._cath_break_r_epoch = None
+
+            def _start_cath_break_r(c: Combat, e: CombatEvent) -> None:
+                self._cath_break_r_active = True
+                self._cath_break_r_epoch = cast("DefaultScheduler", c.scheduler).epoch
+
+            def _need_on_field_heavy3(c: Combat, b: BaseBehavior) -> bool:
+                assert isinstance(b, CathbelleBehavior)
+                return (
+                    b._r_casted_for_heavy
+                    and c.state.boss.broken
+                    and b.pursuit_stacks() < b.PURSUIT_CAP
+                    and b._estimated_mark_spend(2) >= 1
+                )
+
+            on_field_rules.append(
+                AxisRule(
+                    name=f"chiyo.{code}_cath_pursuit_on_break",
+                    event="boss.broken",
+                    condition=lambda c, e: _cath_needs_break_pursuit(c) and cath_beh.is_current_char,
+                    action=_start_cath_break_r,
+                    consume_events=consume,
+                    switch=False,
+                    stay=True,
+                    steps=(
+                        act_char(
+                            "cast_r_for_heavy",
+                            interrupt_block=InterruptKind.ALL,
+                            condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
+                            on_fail="skip",
+                            name="chiyo_cath_break_r",
+                        ),
+                        act_sleep(
+                            CathbelleBehavior.ULT_AXE_LAND_DELAY,
+                            condition=_need_on_field_heavy3,
+                            name="chiyo_cath_break_axe_land",
+                        ),
+                        act_char(
+                            "heavy_hold",
+                            heavy_kind=3,
+                            switch_cancel=True,
+                            preserve_dark=False,
+                            condition=_need_on_field_heavy3,
+                            interrupt_block=InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION,
+                            on_fail="skip",
+                            name="chiyo_cath_break_heavy3",
+                        ),
+                        act_custom(_clear_cath_break_r, on_fail="skip", name="clear_chiyo_cath_break_r"),
+                        self._finish_step(
+                            f"finish_chiyo.{code}_cath_break_pursuit_done",
+                            ((f"chiyo.{code}_cath_break_pursuit_done", 8.0),),
+                        ),
+                    ),
+                    step_mode="replace",
+                    priority=52,
+                )
+            )
+            on_field_rules.append(
+                self._switch_rule(
+                    f"chiyo.{code}_broken_to_cath_pursuit",
+                    "boss.broken",
+                    cath_beh.char,
+                    consume=consume,
+                    require_tags=(TAG_BOSS_BROKEN,),
+                    condition=lambda c, e: (
+                        _cath_needs_break_pursuit(c)
+                        and not cath_beh.is_current_char
+                        and (not core.is_current_char or self._phase.startswith("chiyo_warmup"))
+                    ),
+                    post_action=lambda _t: setattr(self, "_phase", "cathbelle_break_pursuit"),
+                    priority=52,
+                )
+            )
 
         def _luruka_ready_for_break_r(c: Combat) -> bool:
             return (
                 luruka_beh is not None
                 and c.state.boss.broken
                 and luruka_beh.is_current_char
-                and luruka_beh.skill_ready("r")
+                and self._cached_r_ready(c, luruka_beh)
             )
 
         if luruka_beh is not None:
@@ -660,7 +869,10 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     consume=consume,
                     require_tags=(TAG_BOSS_BROKEN,),
                     condition=lambda c, e: (
-                        not core.is_current_char and not _luruka_break_r_running(c) and not _luruka_ready_for_break_r(c)
+                        not core.is_current_char
+                        and not _luruka_break_r_running(c)
+                        and not _luruka_ready_for_break_r(c)
+                        and not _cath_pursuit_blocks_core(c)
                     ),
                     post_action=lambda _t: setattr(self, "_phase", "chiyo_burst"),
                     priority=45,
@@ -691,7 +903,6 @@ class MinamotoChiyoTeamAxis(TeamAxis):
                     "cast_r",
                     quick_swap=self._mode == "abby_starborn",
                     condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
-                    uninterruptible=True,
                     interrupt_block=InterruptKind.PREEMPT,
                     on_fail="skip",
                     name="chiyo_broken_r",
@@ -701,6 +912,120 @@ class MinamotoChiyoTeamAxis(TeamAxis):
         )
         on_field_rules.append(on_field)
         if luruka_beh is not None:
+            return tuple(on_field_rules)
+        if isinstance(cath_beh, CathbelleBehavior):
+            on_field_rules.append(AxisRule(name="routine.boss_broken_dps", event="boss.broken", enabled=False))
+            on_field_rules.append(
+                self._switch_rule(
+                    "chiyo.broken_to_core",
+                    "boss.broken",
+                    core.char,
+                    consume=consume,
+                    require_tags=(TAG_BOSS_BROKEN,),
+                    condition=lambda c, e: not core.is_current_char and not _cath_pursuit_blocks_core(c),
+                    post_action=lambda _t: setattr(self, "_phase", "chiyo_burst"),
+                    priority=45,
+                )
+            )
+            return tuple(on_field_rules)
+        abby_char = self.combat.has_char("Abby") if not cath else None
+        abby_beh = self.behaviors.get(abby_char.index) if abby_char is not None else None
+        if isinstance(abby_beh, AbbyBehavior):
+
+            def _clear_abby_break_r(c: Combat, b: BaseBehavior) -> None:
+                self._abby_break_r_active = False
+                self._abby_break_r_epoch = None
+
+            def _start_abby_break_r(c: Combat, e: CombatEvent) -> None:
+                self._abby_break_r_active = True
+                self._abby_break_r_epoch = cast("DefaultScheduler", c.scheduler).epoch
+
+            def _abby_break_r_running(c: Combat) -> bool:
+                if not self._abby_break_r_active:
+                    return False
+                scheduler = cast("DefaultScheduler", c.scheduler)
+                return (
+                    abby_beh.is_current_char
+                    and c.state.boss.broken
+                    and self._abby_break_r_epoch == scheduler.epoch
+                    and scheduler.has_queued_action("clear_chiyo_abby_break_r")
+                )
+
+            def _abby_needs_break_r(c: Combat) -> bool:
+                return c.state.boss.broken and self._cached_r_ready(c, abby_beh)
+
+            def _abby_blocks_core(c: Combat) -> bool:
+                if _abby_break_r_running(c):
+                    return True
+                if self._phase == "abby_break_pursuit" and abby_beh.is_current_char:
+                    return True
+                return _abby_needs_break_r(c) and (abby_beh.is_current_char or self._can_switch_to(c, abby_beh.char))
+
+            on_field_rules.append(
+                AxisRule(
+                    name="chiyo.abby_r_on_break",
+                    event="boss.broken",
+                    condition=lambda c, e: _abby_needs_break_r(c) and abby_beh.is_current_char,
+                    action=_start_abby_break_r,
+                    consume_events=consume,
+                    switch=False,
+                    stay=True,
+                    steps=(
+                        act_char(
+                            "cast_burst",
+                            interrupt_block=InterruptKind.ALL,
+                            condition=lambda c, b: c.state.boss.broken and b.skill_ready("r"),
+                            on_fail="skip",
+                            name="chiyo_abby_break_r",
+                        ),
+                        act_custom(_clear_abby_break_r, on_fail="skip", name="clear_chiyo_abby_break_r"),
+                        self._finish_step(
+                            "finish_chiyo.abby_break_pursuit_done",
+                            (("chiyo.abby_break_pursuit_done", 8.0), ("role.break_done", 8.0)),
+                        ),
+                    ),
+                    step_mode="replace",
+                    priority=50,
+                )
+            )
+            on_field_rules.append(
+                self._switch_rule(
+                    "chiyo.broken_to_abby_pursuit",
+                    "boss.broken",
+                    abby_beh.char,
+                    consume=consume,
+                    require_tags=(TAG_BOSS_BROKEN,),
+                    condition=lambda c, e: (
+                        _abby_needs_break_r(c) and not abby_beh.is_current_char and not core.is_current_char
+                    ),
+                    post_action=lambda _t: setattr(self, "_phase", "abby_break_pursuit"),
+                    priority=50,
+                )
+            )
+            on_field_rules.append(AxisRule(name="routine.boss_broken_dps", event="boss.broken", enabled=False))
+            on_field_rules.append(
+                self._switch_rule(
+                    "chiyo.broken_to_core",
+                    "boss.broken",
+                    core.char,
+                    consume=consume,
+                    require_tags=(TAG_BOSS_BROKEN,),
+                    condition=lambda c, e: not core.is_current_char and not _abby_blocks_core(c),
+                    post_action=lambda _t: setattr(self, "_phase", "chiyo_burst"),
+                    priority=45,
+                )
+            )
+            on_field_rules.append(
+                self._switch_rule(
+                    "chiyo.abby_break_pursuit_to_core",
+                    "chiyo.abby_break_pursuit_done",
+                    core.char,
+                    source_index=abby_beh.index,
+                    consume=("chiyo.abby_break_pursuit_done", "role.break_done", abby_beh.DONE_EVENT),
+                    post_action=lambda _t: setattr(self, "_phase", "chiyo_burst"),
+                    priority=50,
+                )
+            )
             return tuple(on_field_rules)
         return self._build_break_rules(prefix="chiyo", consume=consume, phase="chiyo_burst", on_field_rules=(on_field,))
 

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, cast
 
 from src.char.base_char import BaseChar
 from src.char.roles import RoleBreak
+from src.combat.combat_events import InterruptKind
 from src.combat.default_scheduler.actions import (
     ActionStep,
     PerformResult,
@@ -194,7 +195,7 @@ class FaridahBehavior(MarkedBreakBehavior):
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
         pre_e_marks = self._usable_marks()
-        with self.uninterruptible():
+        with self.uninterruptible(InterruptKind.PREEMPT | InterruptKind.FRAME_ACTION):
             if not self.cast_skill("e"):
                 return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
         self._mark_brand()
@@ -359,14 +360,14 @@ class FaridahBehavior(MarkedBreakBehavior):
             act_skill_once(
                 "q",
                 settle=self.Q_SETTLE_TIME,
-                uninterruptible=True,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("q"),
                 on_fail="skip",
                 name="faridah_q",
             ),
             act_char(
                 "cast_burst",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b._should_cast_r_before_e(),
                 on_fail="skip",
                 name="faridah_pre_r",
@@ -377,7 +378,7 @@ class FaridahBehavior(MarkedBreakBehavior):
             ),
             act_char(
                 "cast_burst",
-                uninterruptible=True,
+                interrupt_block=InterruptKind.ALL,
                 condition=lambda c, b: b.skill_ready("r"),
                 on_fail="skip",
                 name="faridah_post_r",
@@ -394,5 +395,6 @@ class FaridahBehavior(MarkedBreakBehavior):
 class Faridah(RoleBreak):
     behavior_cls = FaridahBehavior
     display_name = "法兰塔"
+    ATTACK_STEP_INTERVALS = (0.63, 0.22, 0.63, 0.63, 0.4)
     preempt_on_parry = True
     defer_opening = True

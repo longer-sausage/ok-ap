@@ -267,7 +267,6 @@ class TeamAxis(ABC):
         if hold_cast:
             return act_skill(
                 key,
-                uninterruptible=True,
                 interrupt_block=InterruptKind.PREEMPT,
                 condition=cond,
                 on_fail=on_fail,
@@ -276,7 +275,6 @@ class TeamAxis(ABC):
         return act_skill_once(
             key,
             settle=settle,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=cond,
             on_fail=on_fail,
@@ -303,6 +301,15 @@ class TeamAxis(ABC):
             return True
         # 场外角色无法通过前台 HUD 直接读取 Q/E 就绪状态；保守返回 True 保留交接退路。
         return True
+
+    @staticmethod
+    def _cached_r_ready(combat: Combat, beh: BaseBehavior) -> bool:
+        """仅读取已有帧或槽位缓存的 R 就绪态，避免后台恒假或在交接复核中触发取帧递归。"""
+        if beh.is_current_char:
+            frame = getattr(combat.task, "frame", None)
+            if frame is not None:
+                return beh.skill_ready("r", frame=frame)
+        return combat.slot_state(beh.char).burst_ready
 
     def _support_available(self, char: BaseChar, namespace: str) -> bool:
         state = self.combat.state
@@ -335,7 +342,6 @@ class TeamAxis(ABC):
                 steps.append(
                     act_custom(
                         _cast,
-                        uninterruptible=True,
                         interrupt_block=InterruptKind.PREEMPT,
                         on_fail="skip",
                         name=f"{prefix}_{key}",
@@ -350,7 +356,6 @@ class TeamAxis(ABC):
         return act_hold(
             duration,
             settle=settle,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=condition,
             on_fail=on_fail,

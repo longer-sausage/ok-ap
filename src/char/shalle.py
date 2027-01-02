@@ -8,7 +8,14 @@ from typing import TYPE_CHECKING
 from src.char.base_char import BaseChar, SkillCastResult
 from src.char.roles import RoleBurst
 from src.combat.combat_events import InterruptKind
-from src.combat.default_scheduler.actions import ActionStep, PerformResult, act_char, act_custom, act_skill_once
+from src.combat.default_scheduler.actions import (
+    ActionStep,
+    PerformResult,
+    act_char,
+    act_custom,
+    act_normal,
+    act_skill_once,
+)
 from src.combat.default_scheduler.tags import TAG_ACTION_WARMUP_REPLACEABLE
 
 from .roles import RoleBurstBehavior
@@ -23,6 +30,9 @@ class ShalleBehavior(RoleBurstBehavior):
     FOLLOWUP_ATTACKS = 2
     POST_SKILL_DELAY = 0.35
     POST_BURST_DELAY = 0.45
+    # 解包 10900212 (E) 重击打断在 1.18s 开放；10900213 (R) InputIgnoreData 持续 3.82s。
+    E_CANCEL_SETTLE = 1.20
+    R_CANCEL_SETTLE = 3.90
     COURAGE_DURATION = 8.0
     SPEAR_WINDOW_DURATION = 8.0
     ENTRY_SKILL_CD = 24.0
@@ -63,6 +73,13 @@ class ShalleBehavior(RoleBurstBehavior):
     def has_spear_window(self) -> bool:
         return self._timers.active(self._spear_window_timer_key())
 
+    def can_land_boosted_spear(self, hold_duration: float | None = None) -> bool:
+        """检查投枪强化窗口剩余时间是否足够覆盖本次蓄力命中（预留技能后摇计时偏差）。"""
+        if not self.has_spear_window():
+            return False
+        need = (self.SPEAR_HOLD_DURATION if hold_duration is None else hold_duration) + self.POST_SKILL_DELAY
+        return self._timers.remaining(self._spear_window_timer_key()) > need
+
     def can_chain_5a(self) -> bool:
         self._sync_entry_state()
         return self._can_chain_5a
@@ -84,7 +101,7 @@ class ShalleBehavior(RoleBurstBehavior):
         """检查当前暖机轴能否出手。入场派生仅在没有勇毅时可用。"""
         if self.skill_ready("q") or self.skill_ready("e"):
             return True
-        return self.has_spear_window() if self.has_courage() else self.can_chain_5a()
+        return self.can_land_boosted_spear() if self.has_courage() else self.can_chain_5a()
 
     def should_defer_skill_turn(self) -> bool:
         return False
@@ -93,24 +110,30 @@ class ShalleBehavior(RoleBurstBehavior):
         self._sync_entry_state()
         if not self.skill_ready("e"):
             return PerformResult.COMPLETE
+        started = self.task.active_time()
         result = self.cast_skill_once("e", settle=self.POST_SKILL_DELAY)
         if result is SkillCastResult.CONFIRMED:
             self._grant_courage()
             self._grant_spear_window()
             self._can_chain_5a = False
+            remaining = max(0.0, self.E_CANCEL_SETTLE - (self.task.active_time() - started))
+            if remaining > 0 and not self.char.wait_action(remaining):
+                return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
     def op_cast_r(self) -> PerformResult:
         self._sync_entry_state()
         if not self.skill_ready("r"):
             return PerformResult.COMPLETE
+        started = self.task.active_time()
         result = self.cast_skill_once("r", settle=self.POST_SKILL_DELAY)
         if result is SkillCastResult.CONFIRMED:
             self._grant_courage()
             self._grant_spear_window()
             self._can_chain_5a = False
-            # 核实 R 后摇与投枪衔接，避免重击蓄力被大招演出吞掉。
-            if self.POST_BURST_DELAY > 0 and not self.char.wait_action(self.POST_BURST_DELAY):
+            # 核实 R 输入屏蔽（3.82s）与投枪衔接，避免重击蓄力被大招演出吞掉。
+            remaining = max(self.POST_BURST_DELAY, self.R_CANCEL_SETTLE - (self.task.active_time() - started))
+            if remaining > 0 and not self.char.wait_action(remaining):
                 return PerformResult.RETRY
         return PerformResult.COMPLETE if self._can_continue() else PerformResult.RETRY
 
@@ -141,7 +164,7 @@ class ShalleBehavior(RoleBurstBehavior):
         self._sync_entry_state()
         attacks = self.FOLLOWUP_ATTACKS if count is None else count
         chained = self._can_chain_5a
-        if not self.normal_attack(attacks):
+        if not self.normal_attack(attacks, start_segment=4 if chained else 0):
             return PerformResult.RETRY
         if chained and attacks >= self.FOLLOWUP_ATTACKS:
             # 第五、六段普攻命中后获得 1 枚水印记与 8 秒「勇毅」；扣除末击后摇近似对齐命中时刻。
@@ -159,6 +182,17 @@ class ShalleBehavior(RoleBurstBehavior):
 
     def plan_actions(self) -> Sequence[ActionStep] | None:
         self._sync_entry_state()
+        if (
+            not self.has_courage()
+            and not self.can_chain_5a()
+            and not self.skill_ready("q")
+            and not self.skill_ready("e")
+            and not self.skill_ready("r")
+        ):
+            return (
+                act_normal(1, on_fail="skip", name="shalle_idle_fill"),
+                act_custom(self._finish_rotation, on_fail="skip", name="finish_shalle_rotation"),
+            )
         return (
             *_burst_core_steps("shalle"),
             act_custom(self._finish_rotation, on_fail="skip", name="finish_shalle_rotation"),
@@ -170,7 +204,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -179,41 +212,38 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.skill_ready("r")),
+            condition=lambda c, b: (
+                b.has_courage() and b.can_land_boosted_spear() and (b.skill_ready("e") or b.skill_ready("r"))
+            ),
             on_fail="skip",
             name=f"{prefix}_pre_spear",
         ),
         act_char(
             "cast_e",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
+            condition=lambda c, b: b.skill_ready("e") and (not b.has_courage() or not b.can_land_boosted_spear()),
             on_fail="skip",
             name=f"{prefix}_e",
         ),
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.has_courage(),
+            condition=lambda c, b: b.has_courage() and b.can_land_boosted_spear(),
             on_fail="skip",
             name=f"{prefix}_spear_1",
         ),
         act_char(
             "cast_r",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.skill_ready("r") and not b.has_courage(),
+            condition=lambda c, b: b.skill_ready("r") and (not b.has_courage() or not b.can_land_boosted_spear()),
             on_fail="skip",
             name=f"{prefix}_r",
         ),
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
@@ -229,7 +259,6 @@ def _burst_core_steps(prefix: str) -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.has_courage(),
             on_fail="skip",
@@ -243,7 +272,6 @@ def refill_steps() -> tuple[ActionStep, ...]:
     return (
         act_skill_once(
             "q",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
             condition=lambda c, b: b.skill_ready("q"),
             on_fail="skip",
@@ -253,18 +281,16 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.has_courage() and (b.skill_ready("e") or b.has_spear_window()),
+            condition=lambda c, b: b.has_courage() and b.can_land_boosted_spear(),
             on_fail="skip",
             name="shalle_al_warmup_pre_spear",
             tags=warmup_tags,
         ),
         act_char(
             "cast_e",
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.skill_ready("e") and not b.has_courage(),
+            condition=lambda c, b: b.skill_ready("e") and (not b.has_courage() or not b.can_land_boosted_spear()),
             on_fail="skip",
             name="shalle_al_warmup_e",
             tags=warmup_tags,
@@ -272,9 +298,8 @@ def refill_steps() -> tuple[ActionStep, ...]:
         act_char(
             "throw_spear",
             require_courage=True,
-            uninterruptible=True,
             interrupt_block=InterruptKind.PREEMPT,
-            condition=lambda c, b: b.has_courage() and b.has_spear_window(),
+            condition=lambda c, b: b.has_courage() and b.can_land_boosted_spear(),
             on_fail="skip",
             name="shalle_al_warmup_spear",
             tags=warmup_tags,
@@ -302,4 +327,6 @@ def break_extend_steps() -> tuple[ActionStep, ...]:
 class Shalle(RoleBurst):
     behavior_cls = ShalleBehavior
     display_name = "夏儿"
+    # 解包 10900201~10900205 五段普攻；投枪后派生 5A/6A 从索引 4 起步，第六段沿用第五段重击打断窗口 0.38s。
+    ATTACK_STEP_INTERVALS = (0.22, 0.33, 0.56, 0.41, 0.38, 0.38)
     defer_opening = True
