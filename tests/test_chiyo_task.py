@@ -146,6 +146,12 @@ class TestChiyoRecognition(unittest.TestCase):
         self.assertTrue(ui.mission_claimed(frame, 2))
         self.assertTrue(ui.skip_available(read("equipment_skip")))
 
+    def test_trial_menu_survives_bright_cn_transition(self):
+        self.assertTrue(ui.trial_menu(read("cn_trial_bright")))
+        for name in ("lobby", "cn_lobby", "guide", "trial_records", "three_rewards"):
+            with self.subTest(name=name):
+                self.assertFalse(ui.trial_menu(read(name)))
+
     def test_animation_is_not_a_result(self):
         self.assertIsNone(ui.deployment(read("animated_result")))
         self.assertIsNone(ui.deployment(read("animated_train")))
