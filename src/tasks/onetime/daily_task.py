@@ -31,6 +31,7 @@ class DailyTask(AccountMixin, BaseGameTask):
     子任务（如家园每日）经 DailyFeature 组合接入，不继承业务逻辑。
     """
 
+    task_group = "日常"
     # 允许「多账户独立配置」按账号覆盖本任务的参数
     support_multi_account = True
     suspend_trigger_tasks = True

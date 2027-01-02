@@ -10,6 +10,7 @@ from src.icons import Icons
 
 
 class HomeIncubateTask(BaseGameTask):
+    task_group = "日常"
     uses_home = True
     sub_task_config_name = "HomeIncubateTask"
     sub_task_default_config = {"自动孵蛋": False, "孵化带特殊标志的蛋": False}

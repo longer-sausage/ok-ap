@@ -39,6 +39,7 @@ MISSING_BALANCE_GRACE = 4.0
 class ChiyoTask(BaseGameTask):
     """从主界面或盛典入口出发。完成一轮后，以图鉴和两张任务表重新决定行动。"""
 
+    task_group = "刷本与活动"
     ensure_main_on_start = False
 
     def __init__(self, *args, **kwargs):

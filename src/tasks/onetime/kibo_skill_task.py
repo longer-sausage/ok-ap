@@ -7,6 +7,8 @@ from src.tasks.kibo_abyss import AbyssSurvey
 
 
 class KiboSkillTask(BaseGameTask):
+    task_group = "其他"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "奇波技能调查"

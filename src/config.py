@@ -99,6 +99,7 @@ class AppConfig(TypedDict):
     template_matching: TemplateMatchingConfig
     version: str
     my_app: list[str]
+    task_group_order: list[str]
     onetime_tasks: list[list[str]]
     custom_tabs: list[list[str]]
     trigger_tasks: list[list[str]]
@@ -200,6 +201,7 @@ config: AppConfig = {
     },
     "version": version,  # 版本
     "my_app": ["src.globals", "Globals"],  # 可选. 全局单例对象, 可以存放加载的模型, 使用og.my_app调用
+    "task_group_order": ["日常", "刷本与活动", "其他"],
     "onetime_tasks": [  # 用户点击触发的任务（一次性业务任务在前，调试/测试任务在后）
         ["src.tasks.onetime.daily_task", "DailyTask"],
         ["src.tasks.onetime.home_daily_task", "HomeDailyTask"],

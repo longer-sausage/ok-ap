@@ -20,6 +20,7 @@ LEVEL_TIMEOUT = 900
 
 
 class AbyssTask(BaseGameTask):
+    task_group = "刷本与活动"
     ensure_main_on_start = False
     suspend_trigger_tasks = True
 

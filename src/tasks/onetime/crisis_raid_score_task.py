@@ -68,6 +68,8 @@ class ScoreTravel:
 
 
 class CrisisRaidScoreTask(CrisisRaidBase):
+    task_group = "刷本与活动"
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = self.tr("刷危机讨伐评分")

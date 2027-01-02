@@ -385,6 +385,7 @@ class CrisisRaidBase(CommissionTask):
 
 
 class CrisisRaidTask(CrisisRaidBase):
+    task_group = "日常"
     sub_task_config_name = "CrisisRaidTask"
     sub_task_default_config = {PLAN_KEY: RaidPlan.default(max(LEVELS)).dump()}
 

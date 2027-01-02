@@ -52,6 +52,8 @@ class ClaimDailyTask(BaseGameTask):
     独立运行；也可由 ``DailyFeature`` 包装后接入一键日常（日常不继承本类）。
     """
 
+    task_group = "日常"
+
     # ── 子任务参数（供 DailyFeature 接入日常时复用） ──
     # 账号覆盖存储挂的任务名；参数配置文件即 configs/<sub_task_config_name>.json，
     # 由框架加载进本实例的 self.config。

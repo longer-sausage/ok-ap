@@ -1896,6 +1896,17 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 > 用户的 JSON 里（无害），值回落到新默认值。只有当某个参数需要保住用户已调过的值时，
 > 才按下一节加迁移表。
 
+### 任务页分组
+
+在一次性业务任务类上声明 `task_group`，取值为「日常」「刷本与活动」或「其他」。
+触发任务和测试任务沿用默认值 `None`，不参与分组。
+「日常」只包含一键日常及其全部子任务，即使子任务会调用自动战斗，也只在这组显示。
+`BaseGameTask` 将分组名和图标传给 ok-script 的 `group_name` 和 `group_icon`。
+在 ok-script 3.0.36 下，`src/patches/task_group_order_patch.py`
+按 `src/config.py` 中的 `task_group_order` 排列可见分组标签，框架仍负责计数和筛选。
+修改分组只需调整任务类上的声明，任务在 `src/config.py` 中的注册顺序和编号不受影响。
+分组名使用中文 msgid 保存筛选项，显示时再翻译。
+
 ### 调试任务只在 debug 模式露面
 
 框架的普通任务列表（`TasksPage`）用 `getattr(task, 'visible', True)` 过滤。

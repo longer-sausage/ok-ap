@@ -58,6 +58,7 @@ class Resources:
 
 
 class CommissionWeeklyTask(CommissionTask):
+    task_group = "日常"
     sub_task_config_name = "CommissionWeeklyTask"
     sub_task_default_config = {QUEUE_KEY: WeeklyQueue().dump()}
     ensure_main_on_start = False

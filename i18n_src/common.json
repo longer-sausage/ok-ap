@@ -63,6 +63,12 @@
     "ja_JP": "閉じる",
     "ko_KR": "닫기"
   },
+  "其他": {
+    "zh_TW": "其他",
+    "en_US": "Other",
+    "ja_JP": "その他",
+    "ko_KR": "기타"
+  },
   "分享": {
     "zh_TW": "分享",
     "en_US": "Share",
@@ -80,6 +86,12 @@
     "en_US": "Refresh",
     "ja_JP": "更新",
     "ko_KR": "새로 고침"
+  },
+  "刷本与活动": {
+    "zh_TW": "刷本與活動",
+    "en_US": "Dungeons & Events",
+    "ja_JP": "周回・イベント",
+    "ko_KR": "던전 및 이벤트"
   },
   "取消": {
     "zh_TW": "取消",
@@ -146,6 +158,12 @@
     "en_US": "Could not bring the game window to the foreground. Screenshot cancelled.",
     "ja_JP": "ゲームウィンドウを最前面に表示できなかったため、撮影を中止しました。",
     "ko_KR": "게임 창을 맨 앞으로 가져올 수 없어 캡처를 취소했습니다."
+  },
+  "日常": {
+    "zh_TW": "日常",
+    "en_US": "Daily",
+    "ja_JP": "デイリー",
+    "ko_KR": "일일"
   },
   "未能恢复游戏窗口焦点，请将游戏切回前台。": {
     "zh_TW": "無法恢復遊戲視窗焦點，請將遊戲切回前景。",

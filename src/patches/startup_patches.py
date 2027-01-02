@@ -29,6 +29,7 @@ def install_startup_patches():
     from src.patches.screenshot_sidecar_patch import install_screenshot_sidecar_patch
     from src.patches.start_login_page_patch import install_start_login_page_patch
     from src.patches.task_config_lock_patch import install_task_config_lock_patch
+    from src.patches.task_group_order_patch import install_task_group_order_patch
     from src.patches.task_login_patch import install_task_login_patch
     from src.patches.trigger_suspension_patch import install_trigger_suspension_patch
 
@@ -43,6 +44,7 @@ def install_startup_patches():
     install_screenshot_sidecar_patch()
     install_start_login_page_patch()
     install_task_config_lock_patch()
+    install_task_group_order_patch()
     install_task_login_patch()
     install_trigger_suspension_patch()
     _PATCH_INSTALLED = True
