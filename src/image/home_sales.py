@@ -115,7 +115,8 @@ def sale_cards(image) -> list[SaleCard]:
     """用每列右上角数量牌定位完整行。末页夹紧后，首行和末行的位置都可能变化。"""
     cards = []
     for x in (975, 1305):
-        dark = (image[255:875, x - 9 : x - 1, 1] < 155).sum(axis=1) > 2
+        # 保留数量牌最右侧的深色底，避免末位数字 4 的横画截断色带。
+        dark = (image[255:875, x - 9 : x, 1] < 155).sum(axis=1) > 2
         indices = np.flatnonzero(dark) + 255
         for run in np.split(indices, np.flatnonzero(np.diff(indices) > 2) + 1):
             if 14 <= len(run) <= 23:

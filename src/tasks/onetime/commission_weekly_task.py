@@ -1,13 +1,19 @@
 """委托 → 往厄残影。每次只领取一份奖励，确认本次结算后才推进队列。"""
 
+import json
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta, timezone
 
 from ok import find_boxes_by_name
+from ok.util.file import read_json_file
 
+from src.account.context import server_account_key
+from src.account.store import set_account_task_overrides
 from src.combat import Combat
 from src.combat.flash_defense import FlashDefenseSettings
 from src.core.detector.ocr_detector import OcrPoll
+from src.core.user_data import WEEKLY_CLAIMS_FILE
 from src.data.page import page_login, page_main
 from src.data.weekly import WeeklyBoss, WeeklyQueue
 from src.gui.weekly_queue_editor import WeeklyQueueEditor
@@ -26,17 +32,35 @@ from src.tasks.onetime.commission_daily_task import (
     CommissionTask,
 )
 from src.tasks.trigger.auto_combat_task import AutoCombatTask
+from src.workshop.store import atomic_write
 
 QUEUE_KEY = "周本队列"
+BEIJING = timezone(timedelta(hours=8))
+
+
+def weekly_reset_date() -> str:
+    """以北京时间周一 04:00 为界，返回本轮周本重置日。"""
+    day = (datetime.now(BEIJING) - timedelta(hours=4)).date()
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def weekly_claims_exhausted(task) -> bool:
+    weeks = read_json_file(WEEKLY_CLAIMS_FILE) or {}
+    return weeks.get(server_account_key(task)) == weekly_reset_date()
 
 
 @dataclass(frozen=True)
 class Resources:
     remaining: int
     power: int
+    # 跨周结算时，最后一份奖励归到读取次数的那一周。
+    week: str = field(default_factory=weekly_reset_date, compare=False)
 
 
 class CommissionWeeklyTask(CommissionTask):
+    task_group = "日常"
+    sub_task_config_name = "CommissionWeeklyTask"
+    sub_task_default_config = {QUEUE_KEY: WeeklyQueue().dump()}
     ensure_main_on_start = False
     suspend_trigger_tasks = True
 
@@ -47,8 +71,36 @@ class CommissionWeeklyTask(CommissionTask):
         self.description = self.tr(
             "从委托进入往厄残影，沿用游戏内的难度和队伍。请先解锁自动战斗。领取奖励后轮到下一项，挑战失败时保留当前项。"
         )
-        self.default_config[QUEUE_KEY] = WeeklyQueue().dump()
+        self.default_config.update(self.sub_task_default_config)
         self.config_type[QUEUE_KEY] = {"editor_factory": WeeklyQueueEditor.from_form}
+
+    def _save_queue(self, queue: WeeklyQueue) -> None:
+        """日常使用配置副本，领奖进度要写回提供这份队列的配置。"""
+        rows = queue.dump()
+        self.config[QUEUE_KEY] = rows
+        if not self.has_account_binding:
+            return
+        session = vars(self).get("queue_context")
+        if session and QUEUE_KEY in session.member.options:
+            return  # 超级队列成员临时指定的队列只在本次运行生效。
+        lookup = self.account_scope.lookup
+        overrides = lookup(self.sub_task_config_name) if lookup else None
+        if overrides and QUEUE_KEY in overrides:
+            set_account_task_overrides(
+                self.current_account_id, self.sub_task_config_name, {**overrides, QUEUE_KEY: rows}
+            )
+        else:
+            vars(self)["config"][QUEUE_KEY] = rows
+
+    def _record_exhausted(self, week: str) -> None:
+        weeks = read_json_file(WEEKLY_CLAIMS_FILE) or {}
+        weeks[server_account_key(self)] = week
+        atomic_write(WEEKLY_CLAIMS_FILE, json.dumps(weeks, ensure_ascii=False).encode())
+
+    def _record_claim(self, following: WeeklyQueue, before: Resources) -> None:
+        self._save_queue(following)
+        if before.remaining == 1:
+            self._record_exhausted(before.week)
 
     def _commission_combat(self):
         auto = self.get_task_by_class(AutoCombatTask)
@@ -97,6 +149,8 @@ class CommissionWeeklyTask(CommissionTask):
                 if now - since < 0.2 or started:
                     continue
                 if current.remaining == 0 or current.power < boss.cost:
+                    if current.remaining == 0:
+                        self._record_exhausted(current.week)
                     self.log_info(self.tr("本周次数或体力不足，已停止挑战。"))
                     return None
                 if self._label(frame, (1344, 195, 1889, 315), key):
@@ -189,7 +243,7 @@ class CommissionWeeklyTask(CommissionTask):
                 if button := self._result_button(frame, boss):
                     if not settled:
                         settled = True
-                        self.config[QUEUE_KEY] = following.dump()
+                        self._record_claim(following, before)
                         self.log_info(self.tr("已领取{boss}的周本奖励。").format(boss=self.tr(boss.name)))
                     if self.active_time() >= next_input:
                         self.click(button)
@@ -200,7 +254,7 @@ class CommissionWeeklyTask(CommissionTask):
                     after = self._resources(frame)
                     if after and after.remaining == before.remaining - 1:
                         if not settled:
-                            self.config[QUEUE_KEY] = following.dump()
+                            self._record_claim(following, before)
                         return following
                     changed = True
                 if changed or settled:
@@ -223,7 +277,7 @@ class CommissionWeeklyTask(CommissionTask):
                     continue
             # 游戏可能直接自动领取，必须在开托管前记录本次待核对的奖励。
             if not pending:
-                self.config[QUEUE_KEY] = replace(queue, pending=before.remaining).dump()
+                self._save_queue(replace(queue, pending=before.remaining))
                 pending = True
             if enabled is None:
                 self.click(button)

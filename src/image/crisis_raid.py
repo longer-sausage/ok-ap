@@ -10,6 +10,17 @@ from src.data.crisis_raid import RaidGrade
 from src.image.combat_hud import hud_crop
 
 
+def failure_banner_hint(frame) -> bool:
+    """失败标题横跨暗色横幅，仅用于提前调度 OCR，不能据此判负。"""
+    banner = hud_crop(frame, 650, 263, 1270, 345)
+    dark = cv2.inRange(banner, (0, 0, 0), (110, 110, 110))
+    # CHALLENGE FAILED 的银白色笔画分布在整行，伤害数字通常只占一小段。
+    letters = cv2.inRange(banner, (110, 110, 110), (255, 255, 255))
+    return bool(
+        cv2.countNonZero(dark) > dark.size * 0.6 and np.count_nonzero(letters.any(axis=0)) > letters.shape[1] / 2
+    )
+
+
 def _bands(rows):
     ys = np.flatnonzero(rows)
     if len(ys):

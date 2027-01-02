@@ -231,6 +231,22 @@ class GiftTests(unittest.TestCase):
             self.assertTrue(ui.invitation(dialog))
             self.assertFalse(ui.details_visible(dialog))
 
+    def test_selected_portrait_at_column_edges(self):
+        # 84 对应实机截图中的位置（头像中心 y=135），900 贴近左栏底部。
+        for top in (84, 500, 900):
+            for scale in (1, 4 / 3, 2):
+                with self.subTest(top=top, scale=scale):
+                    frame = cv2.resize(sample(blank(), "selected", 15, top), None, fx=scale, fy=scale)
+                    found = ui.find_portrait(frame, "MinamotoChiyo")
+                    assert found is not None
+                    self.assertAlmostEqual(found[0], top + 51, delta=1)
+                    self.assertTrue(found[1])
+        # 未选中的头像会查完整个圆心范围，贴底时不能越过左栏。
+        bottom = ui.find_portrait(sample(blank(), "portraits", 15, 786), "Metsa")
+        assert bottom is not None
+        self.assertGreater(bottom[0], 946)
+        self.assertFalse(bottom[1])
+
     def test_real_cards_hearts_and_selection_across_scroll(self):
         reader = GiftTask(screen_executor(), SimpleNamespace(tr=str))
         self.assertEqual(reader._bond(details(), ui.DETAIL_FLOWER), ui.Bond(10, 0, 0))

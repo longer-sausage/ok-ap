@@ -6,6 +6,7 @@ from src.icons import Icons
 
 
 class ShinyTreasureTask(BaseGameTask):
+    task_group = "其他"
     uses_home = True
 
     def __init__(self, *args, **kwargs):

@@ -33,7 +33,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/core/route_settings.py` | 在应用设置页注册「路线设置」全局选项（含默认开启的「自动调整世界等级」），无路线调度器循环依赖 |
 | `src/core/local_meta.py` | 路线与战斗方案共用的静态名称读取、临时 Python 包加载和清理 |
 | `src/core/trigger_suspension.py` | 按执行器管理触发任务的临时停用与恢复计数，配合 `src/patches/trigger_suspension_patch.py` 在一键日常和超级队列期间关闭触发开关及后台监听且不改写磁盘配置 |
-| `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
+| `src/account/` | `store.py` 管理账号注册表与配置覆盖，`context.py` 生成账号快照并解析周本和交易站共用的区服与账号标识，`override_mixin.py` 将快照绑定到当前执行的任务，`login.py` 负责游戏登录页的账号切换和核对 |
 | `src/char/` | 角色身份、职业、专属动作计划和工坊整段执行入口 |
 | `src/combat/` | `meta.py` 提供默认战斗方案，`registry.py` 管理本地方案、优先级列表与元数据校验。`Combat` 按优先级依次匹配实机队伍，管理战斗生命周期和切人。`CombatState` 保存全队状态，`BaseScheduler` 定义调度接口，`DefaultScheduler` 决定默认行动和轮换，`TeamManager` 与 `CharFactory` 识别和实例化队员 |
 | `src/image/team_portraits.py` | 客户区队伍槽位、出战标记和角色头像提取与匹配 |
@@ -59,7 +59,7 @@ Python 模块文件统一用 `snake_case.py`，`tests/` 中的测试文件用 `t
 | `src/tasks/test/` | 调试/测试任务 |
 | `src/tasks/daily/` | 家园每日配置、一键日常的单轮队列、账号轮次、五态统计与汇总报告 |
 | `src/tasks/home_production.py` | 手动任务、单轮日常和超级队列共用的制作回访与到点出售，独立制作的等待循环 |
-| `src/tasks/account_session.py` | 解析本次任务的终端账号，核对当前会话与账本账号 |
+| `src/tasks/account_session.py` | 核对当前会话与家园终端账号 |
 | `src/gui/` | 按键映射设置、外部 AI Agent 设置、账号配置、角色管理、战斗方案、家园每日、家园终端、路线管理和创意工坊页。工坊的网络请求、打包和安装由后台线程处理，界面线程更新控件 |
 | `src/workshop/` | [创意工坊](../workshop.md)的包校验、地图预览、HTTP 客户端与发布签名验证、安装事务、回退、撤销检查和运行时快照 |
 | `src/patches/` | 启动补丁。**是对框架内部实现的猴子补丁，升级 ok-script 前必须逐个复核** |
@@ -1896,6 +1896,17 @@ star_link_icon 存在? ──否──> 返回（不在星结界面，不干预�
 > 用户的 JSON 里（无害），值回落到新默认值。只有当某个参数需要保住用户已调过的值时，
 > 才按下一节加迁移表。
 
+### 任务页分组
+
+在一次性业务任务类上声明 `task_group`，取值为「日常」「刷本与活动」或「其他」。
+触发任务和测试任务沿用默认值 `None`，不参与分组。
+「日常」只包含一键日常及其全部子任务，即使子任务会调用自动战斗，也只在这组显示。
+`BaseGameTask` 将分组名和图标传给 ok-script 的 `group_name` 和 `group_icon`。
+在 ok-script 3.0.36 下，`src/patches/task_group_order_patch.py`
+按 `src/config.py` 中的 `task_group_order` 排列可见分组标签，框架仍负责计数和筛选。
+修改分组只需调整任务类上的声明，任务在 `src/config.py` 中的注册顺序和编号不受影响。
+分组名使用中文 msgid 保存筛选项，显示时再翻译。
+
 ### 调试任务只在 debug 模式露面
 
 框架的普通任务列表（`TasksPage`）用 `getattr(task, 'visible', True)` 过滤。
@@ -2130,6 +2141,13 @@ OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 
 将下一项和清除待核对标记的结果一起写入任务配置。回到列表核对次数后才可再次挑战。
 结果不明时由用户核对后重选起点。战败只选「退出挑战」，保留本次位置。
 
+一键日常通过 `DailyFeature` 在「委托每日」之前调用 `CommissionWeeklyTask`。
+子任务运行时使用账号配置快照，队列位置写回原任务配置或本轮选用的账号覆盖。
+周本列表显示剩余 0/3，或最后一次领奖确认成功时，按区服和账号将该周的周一日期写入
+`user_data/daily/weekly_claims.json`。周一北京时间 04:00 换周，跨周结算沿用挑战前读到次数的那一周。
+仅一键日常在调度周本前读取本周记录，命中时由 `DailyTaskRunner` 记为跳过并继续下一项。
+单独启动周本时仍以游戏内的剩余次数为准。
+
 ### 危机讨伐
 
 `uv run --locked python tools/sync_game_text.py --write` 关联
@@ -2159,6 +2177,11 @@ OCR 数据在 `assets/lang/commission.json`，下拉菜单的本地化名称在 
 
 没有游戏托管按钮时，按挑战目标切换寻路和战斗。只有刷奖励任务会继续寻找并打开宝箱。战斗计时条在赶路时也可见，
 因此换波、脱战和剧情结束后都要重新识别左上角的挑战目标。
+脚本交战中每隔至少 0.4 秒检查当前画面。
+敌人血条或剧情跳过图标可见时，完整 OCR 的间隔延长到 2 秒。
+血条消失且没有剧情图标时恢复读取目标。横幅的暗底和亮字只用于提前调度失败标题 OCR，仍按实际文字判负。
+换波时以剧情图标调节扫描频率，不点击跳过。托管操作后的首帧、提交领取后和结算返回时沿用原有检查节奏。
+
 `RaidNavigator` 根据地图 ID、当前调查点、标记投影和米数调整方向。调查点数量来自
 `worldmap_<id>` 中的 `spawnerId == 6021401`。新增多调查点地图时需复核转弯和障碍位置。
 

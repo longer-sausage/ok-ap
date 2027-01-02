@@ -2,9 +2,9 @@
 
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from src.account.store import account_key
+from src.account.context import server_account_key
 from src.data.home_orders import BACKPACK_ITEMS, SALE_PRICES, MarketEvent
 from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market, optimization
@@ -32,6 +32,15 @@ class _Sale:
     amount: int
     weekly: tuple[int, int]
     custom: bool
+    offers: dict[int, _Offer] = field(default_factory=dict, compare=False)
+
+
+class _SaleVerificationError(HomeReadError):
+    """选货或结算的截图循环未能核实结果。只有点过出售才携带原单。"""
+
+    def __init__(self, message: str, submitted: _Sale | None = None):
+        super().__init__(message)
+        self.submitted = submitted
 
 
 def _quantities(offers: dict[int, _Offer], requested: dict[int, int] | set[int], budget: int) -> dict[int, int]:
@@ -134,26 +143,34 @@ class HomeSales:
 
     def leave(self):
         """出售页不在通用页面图中。仅在看见空箱时退出，下一帧重新核对。"""
-        if not self.opened:
-            return
+        if self.opened:
+            self._back(self.account(), market.market_day())
+
+    def _back(self, account: str, day: str, *, refresh: _SaleVerificationError | None = None):
+        """刷新时允许退出未核实的货箱，游戏会撤销本页尚未出售的选货。"""
         task = self.task
         next_input = 0.0
-        for frame in task.loop(12, raise_if_time_out=HomeReadError("Could not exit sales")):
-            if frame is None or task.is_loading_screen(frame) or self._handle_confirm(frame):
+        for frame in task.loop(12, raise_if_time_out=refresh or HomeReadError("Could not exit sales")):
+            if frame is None or task.is_loading_screen(frame):
+                continue
+            if refresh and (day != market.market_day() or account != self.account()):
+                raise HomeReadError("Day or account changed during sale")
+            if self._handle_confirm(frame):
                 continue
             image = reference_frame(frame)
             if view.sale_mode(image) is None:
-                if any(task._ui_page_appear_in_frame(p, frame) for p in (page_home, page_home_order, page_main)):
+                if refresh and task._ui_page_appear_in_frame(page_claim_popup, frame):
+                    if task.active_time() >= next_input:
+                        task.handle_claim_popup(frame)
+                        next_input = task.active_time() + 0.6
+                elif any(task._ui_page_appear_in_frame(p, frame) for p in (page_home, page_home_order, page_main)):
                     return
-            elif task.active_time() >= next_input and _cart(task, image, {}, 0):
+            elif task.active_time() >= next_input and (refresh or _cart(task, image, {}, 0)):
                 task.send_key("esc")
                 next_input = task.active_time() + 0.6
 
     def account(self) -> str:
-        window = getattr(self.task.executor.device_manager, "hwnd_window", None)
-        exe = str(getattr(window, "exe_full_path", "")).lower()
-        server = "jp" if exe.endswith("azurpromiliajp.exe") else "cn"
-        return f"{server}:{account_key(self.task.current_account_id)}"
+        return server_account_key(self.task)
 
     def market(self) -> MarketEvent:
         """读取当期全部涨价物品。同一账号命中当期缓存时不操作游戏。"""
@@ -201,18 +218,28 @@ class HomeSales:
             market.check_pending(account)
         if market.weekly_full(account):
             return 0
-        self.open()
-        if day != market.market_day() or account != self.account():
-            raise HomeReadError("Day or account changed before sale selection")
-        sale = self._prepare(requested, require_increase=require_increase)
-        if sale is None:
-            if self.account() != account:
-                raise HomeReadError("Account changed during sale")
-            market.remember_weekly_full(account, day)
-            return 0
-        credited = self._submit(account, day, sale, fixed_quantity=fixed_quantity)
-        self.last_sold = sale.items
-        return credited
+
+        def sell_once(submitted: _Sale | None = None) -> int:
+            self.open()
+            if day != market.market_day() or account != self.account():
+                raise HomeReadError("Day or account changed before sale selection")
+            sale = self._prepare(requested, require_increase=require_increase, submitted=submitted)
+            if sale is None:
+                if self.account() != account:
+                    raise HomeReadError("Account changed during sale")
+                market.remember_weekly_full(account, day)
+                return 0
+            credited = self._submit(account, day, sale, fixed_quantity=fixed_quantity, submitted=submitted is not None)
+            self.last_sold = sale.items
+            return credited
+
+        try:
+            return sell_once()
+        except _SaleVerificationError as error:
+            self.task.logger.info(f"{error}, reopening sales to retry")
+            self._back(account, day, refresh=error)
+            submitted = error.submitted
+        return sell_once(submitted)
 
     def open(self, *, need_market=False) -> MarketEvent | None:
         """处理首次进入时的昨日出货结算和手记。只在需要行情且缓存未命中时主动打开手记。"""
@@ -287,16 +314,21 @@ class HomeSales:
         raise HomeReadError("Sales unavailable")
 
     def _prepare(
-        self, requested: dict[int, int] | set[int], *, require_increase: frozenset[int] = frozenset()
+        self,
+        requested: dict[int, int] | set[int],
+        *,
+        require_increase: frozenset[int] = frozenset(),
+        submitted: _Sale | None = None,
     ) -> _Sale | None:
         """先核对周收入和本箱报价，再按当前帧重新定位。已满时保持空箱。"""
         task = self.task
         account, day = self.account(), market.market_day()
         weekly = None
-        offers: dict[int, _Offer] = {}
-        quantities = {}
-        custom = False
-        remaining = set(requested)
+        # 已提交过的单只恢复原报价和数量，卡片位置按重进后的新帧查找。
+        offers: dict[int, _Offer] = submitted.offers if submitted else {}
+        quantities = submitted.items if submitted else {}
+        custom = submitted.custom if submitted else False
+        remaining = set(quantities or requested)
         placed = {}
         amount = 0
         offer = None
@@ -368,31 +400,36 @@ class HomeSales:
                         # 最优组合中少卖任何一件都达不到上限。提交前再按实际装箱金额校验。
                         if weekly is None or weekly[0] + amount - min(offers[k].unit for k in placed) >= weekly[1]:
                             raise HomeReadError("Unnecessary items in the final weekly sale")
-                        return _Sale(placed, amount, weekly, custom)
+                        return _Sale(placed, amount, weekly, custom, offers)
                     continue
                 if adding:
                     continue
 
             # 最大模式下若点击被吞，只有原箱、原货品和原库存都未变才允许补点。
             sample = image[285:855:4, 660:1300:4]
-            planning = not placed and not offer
+            first_item = not placed and not offer
             if settle is None:
                 settle = RegionSettle(sample, now, settle_seconds=0.10, min_wait=0)
-                if planning:
+                if first_item:
                     weekly = _weekly(task, image)
             if not settle.update(sample, now) or now < next_input:
                 continue
-            if planning and view.cart_numbers(image, ()) is None:
+            if first_item and view.cart_numbers(image, ()) is None:
                 raise HomeReadError("The shipping box must be empty before a sale")
             if not _cart(task, image, placed, amount):
                 continue
             cards = view.sale_cards(image)
             found = None
-            if planning:
+            if first_item:
                 current_weekly = _weekly(task, image)
                 if not current_weekly or current_weekly != weekly:
                     weekly = current_weekly
                     continue
+                if submitted and current_weekly != submitted.weekly:
+                    # 收入已变，直接核实原单到账（含最后一单封顶），不再选货。
+                    return submitted
+            planning = first_item and submitted is None
+            if planning:
                 used, limit = current_weekly
                 if used >= limit:
                     return None
@@ -432,19 +469,21 @@ class HomeSales:
                     if direction > 0:
                         break
                     direction = 1
-                task.scroll_relative(0.46, 0.56, direction * 10)
+                # 出售列表每行约 127 px。分四批翻约 403 px，给列表留出加载下一行的时间，避免整段回弹。
+                task.scroll_relative(0.46, 0.56, direction * 12, step=3, step_sleep=0.06)
             settle = RegionSettle(sample, task.active_time(), min_wait=0.55)
             next_input = task.active_time() + 0.25
-        raise HomeReadError(f"Could not verify sale selection for {remaining}")
+        raise _SaleVerificationError(f"Could not verify sale selection for {remaining}")
 
-    def _submit(self, account: str, day: str, sale: _Sale, *, fixed_quantity: bool = True) -> int:
+    def _submit(
+        self, account: str, day: str, sale: _Sale, *, fixed_quantity: bool = True, submitted: bool = False
+    ) -> int:
         """逐帧核对原箱和到账金额。定量出售的所有重试共用一笔待核对记录。"""
         task = self.task
         placed, amount = sale.items, sale.amount
         used, limit = sale.weekly
         expected = used + amount
         icons = []
-        submitted = False
         credited_at = None
         credited_weekly = None
         next_input = 0.0
@@ -520,6 +559,7 @@ class HomeSales:
                 submitted = True
             task.click(1582 / 1920, 875 / 1080)
             next_input = task.active_time() + 1
-        raise HomeReadError(
-            "Could not verify sale proceeds" if submitted else "Could not verify sale before submission"
+        raise _SaleVerificationError(
+            "Could not verify sale proceeds" if submitted else "Could not verify sale before submission",
+            sale if submitted else None,
         )

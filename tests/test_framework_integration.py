@@ -28,9 +28,11 @@ from src.core.base_game_task import BaseGameTask
 from src.core.base_mixin.map_mixin import WaypointLockedError
 from src.data.crisis_raid import RaidPlan
 from src.data.game_map import map_catalog
+from src.data.weekly import WeeklyQueue
 from src.gui.account_config_tab import AccountConfigTab, InMemoryConfig
 from src.patches import task_config_lock_patch
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
+from src.tasks.onetime.commission_weekly_task import QUEUE_KEY, CommissionWeeklyTask
 from src.tasks.onetime.crisis_raid_task import PLAN_KEY, CrisisRaidTask
 from src.tasks.onetime.daily_task import DailyTask
 from src.tasks.test.test_teleport_task import TestTeleportTask
@@ -420,11 +422,12 @@ class TestFrameworkIntegration(unittest.TestCase):
                 self.assertEqual(field["kind"], kind)
                 self.assertEqual(field["options"], task.config_type[key].get("options"))
 
-    def test_daily_form_inserts_raid_after_commission_for_existing_configs(self):
+    def test_daily_form_inserts_weekly_and_raid_around_commission_for_existing_configs(self):
         app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
         with TemporaryDirectory() as folder, patch.object(og, "app", SimpleNamespace(tr=str)):
             task = DailyTask(Mock(), og.app)
             previous = {**task.default_config, "委托每日": True, "自动送礼": True}
+            previous.pop("自动周本")
             previous.pop("危机讨伐")
             Config("daily", previous, folder=folder)
             task.config = Config("daily", task.default_config, folder=folder)
@@ -432,12 +435,30 @@ class TestFrameworkIntegration(unittest.TestCase):
                 task, task.config, task.default_config, task.config_description, task.config_type
             )
             index = form.config_keys.index("委托每日")
-            self.assertEqual(form.config_keys[index : index + 3], ["委托每日", "危机讨伐", "自动送礼"])
+            self.assertEqual(form.config_keys[index - 1 : index + 3], ["自动周本", "委托每日", "危机讨伐", "自动送礼"])
             self.assertNotIn("刷危机讨伐评分", form.config_keys)
-            switch = form.config_widget_by_key["危机讨伐"].switch_button
-            self.assertFalse(switch.isChecked())
-            switch.click()
-            self.assertEqual(dict(Config("daily", task.default_config, folder=folder)), {**previous, "危机讨伐": True})
+            for key in ("自动周本", "危机讨伐"):
+                switch = form.config_widget_by_key[key].switch_button
+                self.assertFalse(switch.isChecked())
+                switch.click()
+            self.assertEqual(
+                dict(Config("daily", task.default_config, folder=folder)),
+                {**previous, "自动周本": True, "危机讨伐": True},
+            )
+            form.deleteLater()
+            app.sendPostedEvents(form, QEvent.Type.DeferredDelete)
+
+    def test_weekly_queue_can_be_edited_in_account_form(self):
+        app = QApplication.instance() or QApplication(["test", "-platform", "offscreen"])
+        with patch.object(og, "app", SimpleNamespace(tr=str)):
+            task = CommissionWeeklyTask(Mock(), og.app)
+            values = InMemoryConfig(task.default_config, task.default_config)
+            option = ConfigOption(task.name, config_description=task.config_description, config_type=task.config_type)
+            form = ConfigSection(values, option)
+            editor = form.config_widget_by_key[QUEUE_KEY]
+            editor.grid.itemAtPosition(3, 0).widget().click()
+            self.assertEqual(WeeklyQueue.load(values[QUEUE_KEY]), WeeklyQueue(cursor=1))
+            self.assertEqual(WeeklyQueue.load(task.default_config[QUEUE_KEY]), WeeklyQueue())
             form.deleteLater()
             app.sendPostedEvents(form, QEvent.Type.DeferredDelete)
 

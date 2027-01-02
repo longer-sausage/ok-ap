@@ -16,6 +16,7 @@ from src.tasks.daily.daily_summary import create_task_summary_report, open_local
 from src.tasks.daily.daily_task_runner import DailyTaskRunner
 from src.tasks.onetime.claim_daily_task import ClaimDailyTask
 from src.tasks.onetime.commission_daily_task import CommissionDailyTask
+from src.tasks.onetime.commission_weekly_task import CommissionWeeklyTask, weekly_claims_exhausted
 from src.tasks.onetime.crisis_raid_task import CrisisRaidFailed, CrisisRaidTask
 from src.tasks.onetime.gift_task import GiftTask
 from src.tasks.onetime.home_daily_task import HomeDailyTask
@@ -30,6 +31,7 @@ class DailyTask(AccountMixin, BaseGameTask):
     子任务（如家园每日）经 DailyFeature 组合接入，不继承业务逻辑。
     """
 
+    task_group = "日常"
     # 允许「多账户独立配置」按账号覆盖本任务的参数
     support_multi_account = True
     suspend_trigger_tasks = True
@@ -59,6 +61,7 @@ class DailyTask(AccountMixin, BaseGameTask):
         # 家园每日和库存更新只下单，最后由等待制作出售统一接手。
         self.home_daily = DailyFeature(self, HomeDailyTask, switch_key="家园每日", run_method="prepare")
         self.incubate = DailyFeature(self, HomeIncubateTask, switch_key="孵化奇波")
+        self.commission_weekly = DailyFeature(self, CommissionWeeklyTask, switch_key="自动周本")
         self.commission_daily = DailyFeature(self, CommissionDailyTask, switch_key="委托每日")
         self.crisis_raid = DailyFeature(self, CrisisRaidTask, switch_key="危机讨伐")
         self.gift = DailyFeature(self, GiftTask, switch_key="自动送礼")
@@ -76,6 +79,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             {
                 "家园每日": True,
                 "孵化奇波": True,
+                "自动周本": False,
                 "委托每日": False,
                 "危机讨伐": False,
                 "自动送礼": False,
@@ -90,6 +94,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             {
                 "家园每日": self.tr("先收菜，再按「家园每日」页的设置执行。"),
                 "孵化奇波": self.tr("领取已孵化的奇波。开启自动孵蛋后，按顺序用星结卡补满空位。"),
+                "自动周本": self.tr("在「委托每日」前按周本队列挑战。领奖次数用完后，自动跳过至北京时间下周一 04:00。"),
                 "委托每日": "执行委托每日：消耗体力刷选定的每日委托（需先解锁自动战斗）",
                 "危机讨伐": self.tr("按「危机讨伐」页的设置，先刷惊喜副本，再刷常驻副本，消耗对应钥石领取奖励。"),
                 "自动送礼": self.tr("按「自动送礼」页的名单、次数上限和喜好设置送礼。"),
@@ -109,7 +114,15 @@ class DailyTask(AccountMixin, BaseGameTask):
         """多账户需先在登录页切号；有启用子任务时由 DailyTaskRunner 归位并记入汇总。"""
         if self.config.get("多账户模式", False):
             return False
-        return not any(self.config.get(key, False) for key, _ in self.build_task_plan())
+        return not any(self.config.get(key, False) for key, *_ in self.build_task_plan())
+
+    def _should_run_weekly(self) -> bool:
+        if not self.config.get(self.commission_weekly.switch_key, False):
+            return False
+        if weekly_claims_exhausted(self):
+            self.log_info(self.tr("本周领奖次数已用完，跳过自动周本。"))
+            return False
+        return True
 
     def _run_incubation(self):
         try:
@@ -172,6 +185,7 @@ class DailyTask(AccountMixin, BaseGameTask):
             (self.home_daily.switch_key, lambda: self._run_home_step(self.home_daily)),
             (self.incubate.switch_key, self._run_incubation),
             # 先完成委托、讨伐与送礼，再统一领取活跃和任务奖励。
+            (self.commission_weekly.switch_key, self.commission_weekly.run, self._should_run_weekly),
             self.commission_daily.plan_item(),
             (self.crisis_raid.switch_key, self._run_crisis_raid),
             self.gift.plan_item(),

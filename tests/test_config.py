@@ -1,5 +1,7 @@
 import importlib
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 class TestConfig(unittest.TestCase):
@@ -11,6 +13,44 @@ class TestConfig(unittest.TestCase):
                 module = importlib.import_module(module_path)
                 task_class = getattr(module, class_name)
                 self.assertTrue(callable(task_class))
+
+    def test_task_page_groups(self):
+        from ok import TriggerTask
+        from ok.ui.qt.tasks import tasks_page
+
+        from src.config import config
+        from src.patches.task_group_order_patch import install_task_group_order_patch
+        from src.tasks.daily.daily_feature import DailyFeature
+        from src.tasks.onetime.daily_task import DailyTask
+
+        executor = SimpleNamespace(scene=None, debug=True)
+        app = SimpleNamespace(tr=str, locale="zh_CN", debug=True)
+        for key in ("onetime_tasks", "trigger_tasks"):
+            tasks = [getattr(importlib.import_module(module), name)(executor, app) for module, name in config[key]]
+            setattr(executor, key, tasks)
+
+        onetime, triggers = tasks_page.visible_tasks(executor)
+        tasks = onetime + triggers
+        self.enterContext(patch.object(tasks_page, "task_groups", tasks_page.task_groups))
+        install_task_group_order_patch()
+        self.assertEqual(list(tasks_page.task_groups(tasks)), ["日常", "刷本与活动", "其他"])
+        test_tasks = [task for task in onetime if type(task).__module__.startswith("src.tasks.test.")]
+        self.assertTrue(test_tasks)
+        self.assertEqual(tasks_page.task_groups(triggers + test_tasks), {})
+
+        def members(group):
+            key = tasks_page.GROUP_PREFIX + group
+            return {
+                type(task).__name__
+                for task in tasks
+                if tasks_page.matches_filter(task, key, isinstance(task, TriggerTask))
+            }
+
+        daily = next(task for task in onetime if isinstance(task, DailyTask))
+        subtasks = {item.task_class.__name__ for item in vars(daily).values() if isinstance(item, DailyFeature)}
+        self.assertEqual(members("日常"), subtasks | {"DailyTask"})
+        self.assertEqual(members("刷本与活动"), {"AbyssTask", "CrisisRaidScoreTask", "ChiyoTask"})
+        self.assertEqual(members("其他"), {"ShinyTreasureTask", "KiboSkillTask", "PamiPostTask", "KiboHutLockTask"})
 
     def test_config_required_keys(self):
         from src.config import config

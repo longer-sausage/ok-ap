@@ -735,6 +735,7 @@ class HutSlot:
 class KiboHutLockTask(BaseGameTask):
     """从当前页扫到第 N 页锁定达标奇波；解锁需双重确认且保护奇特奇波。"""
 
+    task_group = "其他"
     ensure_main_on_start = False
     ALLOW_UNLOCK = True  # 允许解锁，但仅在双重确认开启且奇波非奇特时执行。
 

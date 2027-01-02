@@ -7,6 +7,7 @@ from src.image import pami_post as ui
 class PamiPostTask(BaseGameTask):
     """从主界面、目录或邮局内继续，按当前帧的红点选择下一步。"""
 
+    task_group = "其他"
     ensure_main_on_start = False
 
     def __init__(self, *args, **kwargs):

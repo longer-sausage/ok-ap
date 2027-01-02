@@ -11,10 +11,12 @@ from src.combat import CharDeadException, Combat
 from src.combat.flash_defense import FlashDefenseSettings
 from src.core.detector.ocr_detector import OcrPoll, restore_ocr_slash
 from src.data.crisis_raid import LEVELS, RAIDS, Raid, RaidPlan, choices
+from src.data.feature_list import FeatureList
 from src.data.page import page_login, page_main
 from src.gui.crisis_raid_editor import CrisisRaidEditor
 from src.icons import Icons
-from src.image.crisis_raid import difficulty_rows, key_matches, stage_rows
+from src.image.combat_hud import battle_visible
+from src.image.crisis_raid import difficulty_rows, failure_banner_hint, key_matches, stage_rows
 from src.tasks.crisis_navigation import RaidNavigator
 from src.tasks.onetime.commission_daily_task import (
     CHEST_CLAIM_BOX,
@@ -34,6 +36,7 @@ TEAM_KEYS = (1432, 11, 1827, 87)
 CHEST_KEYS = (1488, 11, 1910, 94)
 AUTO_POLL_INTERVAL = 1.0
 SETTLE_POLL_INTERVAL = 0.5
+BATTLE_OCR_INTERVAL = 2.0
 
 
 class CrisisRaidFailed(RuntimeError):
@@ -261,6 +264,12 @@ class CrisisRaidBase(CommissionTask):
     def _chest_prompt(self, frame):
         return self._label(frame, (1115, 505, 1560, 650), "interact", module=self.lang.crisis_raid)
 
+    def _battle_or_cutscene(self, frame, *, fighting):
+        # 赶路也有挑战计时条。只用敌人血条和剧情图标调节采样，阶段仍由目标文字决定。
+        return (fighting and battle_visible(frame, detect_timer=False)) or bool(
+            self.find_one(FeatureList.skip_dialog, frame=frame)
+        )
+
     def _route(self, raid, *, score_travel=None):
         """刷奖励时允许全程托管。刷评分时仅用托管赶路，出现宝箱目标就退出。"""
         auto = self.get_task_by_class(AutoCombatTask)
@@ -270,29 +279,40 @@ class CrisisRaidBase(CommissionTask):
             flash_settings=auto._flash_settings if auto is not None else FlashDefenseSettings,
         )
         deadline = self.active_time() + 900
-        next_check = 0.0
+        combat_check = OcrPoll(0.4)
+        combat_ocr = OcrPoll(BATTLE_OCR_INTERVAL)
 
         def combat_over():
-            # 赶路时也有挑战计时条，必须使用实际的委托目标结束本波战斗。
-            nonlocal next_check
             now = self.active_time()
             if now >= deadline:
                 return True
-            if now < next_check:
+            if not combat_check.due(now):
                 return False
-            next_check = now + 0.4
             frame = self.frame
-            return frame is not None and (self._phase(frame) in ("travel", "reward") or self._failed(frame))
+            if frame is None:
+                return False
+            check_failure = combat_ocr.due(now) or failure_banner_hint(frame)
+            if not check_failure and self._battle_or_cutscene(frame, fighting=True):
+                return False
+            return self._phase(frame) in ("travel", "reward") or (check_failure and self._failed(frame))
 
         combat.combat_end_condition = combat_over
         checkpoint = 0
         navigator = None
         wave_entry = None
         poll = OcrPoll()
+        cutscene_ocr = OcrPoll(BATTLE_OCR_INTERVAL)
         for frame in self.loop(900):
             if frame is None or self.is_loading_screen(frame):
                 continue
-            if not poll.due(self.active_time()):
+            now = self.active_time()
+            if not poll.due(now):
+                continue
+            if (
+                not cutscene_ocr.due(now)
+                and self._battle_or_cutscene(frame, fighting=False)
+                and not failure_banner_hint(frame)
+            ):
                 continue
             if self._failed(frame):
                 return False
@@ -365,6 +385,7 @@ class CrisisRaidBase(CommissionTask):
 
 
 class CrisisRaidTask(CrisisRaidBase):
+    task_group = "日常"
     sub_task_config_name = "CrisisRaidTask"
     sub_task_default_config = {PLAN_KEY: RaidPlan.default(max(LEVELS)).dump()}
 
@@ -419,6 +440,7 @@ class CrisisRaidTask(CrisisRaidBase):
         """处理游戏托管和手动开箱，回到讨伐列表即结束本次挑战。"""
         submitted = changed = False
         next_input = next_ocr = 0.0
+        battle_ocr = OcrPoll(BATTLE_OCR_INTERVAL)
         for frame in self.loop(900, raise_if_time_out=False):
             if frame is None:
                 continue
@@ -429,23 +451,31 @@ class CrisisRaidTask(CrisisRaidBase):
             now = self.active_time()
             if now < next_ocr:
                 continue
-            # 演出、领取后的过渡帧和结算页都要降频。发送操作后立即用新帧核对一次。
+            # 只在托管战斗和演出期间减频。操作后首帧、领取和结算仍按原节奏检查。
+            before_claim = not submitted and not changed
+            enabled = self._game_auto_combat_enabled(frame) if before_claim else None
+            immediate = next_ocr == 0.0
             next_ocr = now + SETTLE_POLL_INTERVAL
+            if (
+                before_claim
+                and not battle_ocr.due(now)
+                and not immediate
+                and self._battle_or_cutscene(frame, fighting=enabled is True)
+                and not failure_banner_hint(frame)
+            ):
+                continue
             if self._failed(frame):
                 return False
             if self._board_open(frame):
                 return True
-            enabled = None
-            if not submitted and not changed:
-                enabled = self._game_auto_combat_enabled(frame)
-                if enabled is not None and self._phase(frame):
-                    if not enabled and now >= next_input:
-                        self.send_key("f1")
-                        next_input = self.active_time() + 1.5
-                        next_ocr = 0.0
-                    elif enabled:
-                        next_ocr = now + AUTO_POLL_INTERVAL
-                    continue
+            if enabled is not None and self._phase(frame):
+                if not enabled and now >= next_input:
+                    self.send_key("f1")
+                    next_input = self.active_time() + 1.5
+                    next_ocr = 0.0
+                elif enabled:
+                    next_ocr = now + AUTO_POLL_INTERVAL
+                continue
 
             if result := self._result(frame, raid):
                 changed = True

@@ -31,6 +31,7 @@ class _Stable:
 
 
 class GiftTask(BaseGameTask):
+    task_group = "日常"
     sub_task_config_name = "GiftTask"
     sub_task_default_config = {"送礼名单": []}
     ensure_main_on_start = False

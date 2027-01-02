@@ -7,7 +7,7 @@ from collections.abc import Callable, Collection, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from heapq import merge
-from threading import RLock
+from threading import Lock, RLock
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -29,6 +29,8 @@ Confirm = Callable[[Collection[int]], None]
 Consume = Callable[["BaseGameTask", Inputs, Confirm], None]
 CONSUMERS: dict[str, Consume] = {}
 _ACCOUNT_LOCKS = defaultdict(RLock)
+# 所有账号共用 terminal.json，Windows 下要等读句柄关闭后才能替换文件。
+_FILE_LOCK = Lock()
 _CURRENT = object()
 
 
@@ -225,9 +227,11 @@ def _consume(stock, costs):
 
 def _accounts():
     try:
-        data = json.loads(HOME_TERMINAL_FILE.read_bytes())
+        with _FILE_LOCK:
+            raw = HOME_TERMINAL_FILE.read_bytes()
     except FileNotFoundError:
         return {}
+    data = json.loads(raw)
     if not isinstance(data, dict):
         raise ValueError("Invalid home ledger")
     if "accounts" not in data and "version" in data:
@@ -359,7 +363,8 @@ class HomeTerminal:
                 if data["revision"] == current:
                     return
                 accounts[self.account] = data
-                atomic_write(path, json.dumps({"accounts": accounts}, ensure_ascii=False, allow_nan=False).encode())
+                payload = json.dumps({"accounts": accounts}, ensure_ascii=False, allow_nan=False).encode()
+                atomic_write(path, payload, replace_lock=_FILE_LOCK)
             finally:
                 lock.unlock()
 

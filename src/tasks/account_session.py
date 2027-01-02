@@ -1,4 +1,4 @@
-"""Resolve the account before any terminal operation on the game."""
+"""任务当前账号与家园终端归属。"""
 
 from src.account.store import account_key
 from src.home.terminal import HomeTerminal

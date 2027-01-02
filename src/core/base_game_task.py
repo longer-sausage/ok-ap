@@ -59,6 +59,8 @@ CONFIRM_REMEMBER_SCORE_MARGIN = 0.10
 
 RAID_NOTICE_MAX_EXTENSION = 90
 
+_TASK_GROUP_ICONS = {"日常": "calendar", "刷本与活动": "gamepad", "其他": "grid"}
+
 type ConfirmDialogAction = Literal["checkbox", "confirm", "ambiguous"]
 type TaskConfigValue = bool | int | float | str | list[str] | list[dict[str, int]] | None
 
@@ -94,6 +96,7 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
     ``BaseGameTask, TriggerTask``。
     """
 
+    task_group: str | None = None
     previous_trigger_config: str | None = None
     support_multi_account = False
     needs_frame: bool = True
@@ -121,6 +124,10 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # 用中文 msgid 保存筛选键，框架显示标签时再由 app.tr 翻译。
+        if self.task_group is not None:
+            self.group_name = self.task_group
+            self.group_icon = _TASK_GROUP_ICONS[self.task_group]
         self.default_config_group = {}  # 配置项分组信息，格式为 { "分组名称": ["配置项1", "配置项2"] }
         self.box = ScreenPosition(self)  # 屏幕位置辅助对象，提供top/bottom/left/right等边界
 

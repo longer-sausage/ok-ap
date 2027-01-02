@@ -29,6 +29,7 @@ from src.tasks.onetime.home_inventory_task import HomeProductionTask, update_inv
 
 
 class HomeDailyTask(BaseGameTask):
+    task_group = "日常"
     uses_home = True
     custom_account_editor = True
     scroll_cursor_delay = 0.06

@@ -80,6 +80,7 @@ def update_inventory(task, terminal, issued, scanned, *, collected_at=None):
 
 
 class HomeInventoryTask(BaseGameTask):
+    task_group = "日常"
     uses_home = True
     scroll_cursor_delay = 0.06
     once_sleep_time = 0.45
@@ -122,6 +123,7 @@ class HomeInventoryTask(BaseGameTask):
 class HomeProductionTask(BaseGameTask):
     """一次性任务、家园终端和一键日常共用的制作与出售入口。"""
 
+    task_group = "日常"
     scroll_cursor_delay = 0.06
     once_sleep_time = 0.45
     ensure_main_on_start = False
