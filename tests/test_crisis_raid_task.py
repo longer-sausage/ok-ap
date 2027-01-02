@@ -364,6 +364,13 @@ class RaidScreenTests(unittest.TestCase):
                 self.assertIsNone(read_marker(task, fight))
                 self.assertEqual(task._phase(screenshot("waves", width)), "fight")
 
+    def test_chest_distance_with_bright_background_beside_digits(self):
+        # 这个缩放比例下，宽框里的角色衣饰会干扰 1m 的识别。
+        self.task.executor.method.width, self.task.executor.method.height = 2752, 1548
+        marker = read_marker(self.task, screenshot("chest", 2752), chest=True)
+        assert marker is not None
+        self.assertEqual(marker.distance, 1)
+
 
 def sequence(task, *frames, interval=1.5):
     """只把脚本中声明的帧交给真实状态机。耗尽时模拟 self.loop 的超时。"""

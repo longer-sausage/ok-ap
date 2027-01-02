@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
+from src.account.context import server_account_key
 from src.data.home_orders import BACKPACK_ITEMS, SALE_PRICES, MarketEvent
 from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
 from src.home import market, optimization
@@ -11,7 +12,6 @@ from src.home.reading import HomeReadError, item_name, recognize
 from src.image import home_sales as view
 from src.image.home_items import reference_frame
 from src.image.stability import RegionSettle
-from src.tasks.account_session import server_account_key
 
 # 国服和日服的 HOME_EXCHANGE_SELL_LIMIT。卡片单价最多五位，末单溢出不足一件。
 WEEKLY_LIMIT = 10_000_000

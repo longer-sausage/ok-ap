@@ -10,6 +10,13 @@ from src.account.store import account_key, load_overrides
 ACCOUNT_CONTROLS = frozenset({"账号列表", "多账户模式", "多账户独立配置"})
 
 
+def server_account_key(task) -> str:
+    window = getattr(task.executor.device_manager, "hwnd_window", None)
+    exe = str(getattr(window, "exe_full_path", "")).lower()
+    server = "jp" if exe.endswith("azurpromiliajp.exe") else "cn"
+    return f"{server}:{account_key(task.current_account_id)}"
+
+
 def coerce_value(base_value, override_value):
     if base_value is None or override_value is None:
         return override_value

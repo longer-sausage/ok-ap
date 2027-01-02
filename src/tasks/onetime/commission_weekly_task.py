@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from ok import find_boxes_by_name
 from ok.util.file import read_json_file
 
+from src.account.context import server_account_key
 from src.account.store import set_account_task_overrides
 from src.combat import Combat
 from src.combat.flash_defense import FlashDefenseSettings
@@ -17,7 +18,6 @@ from src.data.page import page_login, page_main
 from src.data.weekly import WeeklyBoss, WeeklyQueue
 from src.gui.weekly_queue_editor import WeeklyQueueEditor
 from src.icons import Icons
-from src.tasks.account_session import server_account_key
 from src.tasks.onetime.commission_daily_task import (
     BOARD_POWER_BOX,
     CHEST_CLAIM_BOX,

@@ -21,9 +21,14 @@ def read_marker(task, frame, *, chest=False) -> Marker | None:
         return None
     boxes = []
     for x, y in points:
-        # 标记转到左侧时，距离可能和固定的 Tab 提示相邻，宽框会把 57m 读成 ab57m。
-        half = 25 if x < 390 and 400 <= y <= 455 else 31
-        boxes.append(task.box_of_screen((x - half) / 1920, (y + 13) / 1080, (x + half) / 1920, (y + 43) / 1080))
+        if chest:
+            # 宝箱距离最多两位数，收紧文字框，减少近处角色衣饰对短读数的干扰。
+            half, top, bottom = 21, 17, 39
+        else:
+            # 标记转到左侧时，距离可能和固定的 Tab 提示相邻，宽框会把 57m 读成 ab57m。
+            half = 25 if x < 390 and 400 <= y <= 455 else 31
+            top, bottom = 13, 43
+        boxes.append(task.box_of_screen((x - half) / 1920, (y + top) / 1080, (x + half) / 1920, (y + bottom) / 1080))
     hits = task.ocr_batch(boxes, frame=frame, threshold=0.76)
     for (x, y), text in zip(points, hits, strict=True):
         if text and (match := re.fullmatch(r"(\d{1,3})\s*[mM]", text.name.strip())):
