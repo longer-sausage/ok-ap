@@ -725,7 +725,9 @@ def trial_menu(view):
     return (
         count(view[267:285, 605:693], RED) > 938
         and count(view[346:366, 718:763], ((39, 21, 39), (143, 86, 153))) > 216
-        and count(view[20:142, 119:481]) > 10830
+        # Bright transition clouds can cover most of the key art (CN client):
+        # keep a lower floor while the three functional markers identify the page.
+        and count(view[20:142, 119:481]) > 1200
         and count(view[210:262, 544:740]) > 6320
     )
 
