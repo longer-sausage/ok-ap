@@ -437,6 +437,7 @@ class ScoreRunTests(unittest.TestCase):
 class ScoreTravelTests(unittest.TestCase):
     def setUp(self):
         self.t = t = make_task(CrisisRaidScoreTask)
+        t.find_one = Mock(return_value=None)
         t.log_info = Mock()
         t.get_task_by_class = Mock(return_value=None)
         t._phase = lambda f: f.split("-")[0] if f != "unknown" else None
